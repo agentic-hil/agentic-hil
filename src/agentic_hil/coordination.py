@@ -974,7 +974,7 @@ class HardwareCoordinator:
         # the run began (see `UartDevice.lock_keys`). The lease still takes them
         # all.
         claimed = sorted({key for key in declared_keys(resources) if key})
-        shared_discovery = not exclusive_discovery and _probe_effect(normalized)
+        shared_discovery = not exclusive_discovery and self._shares_discovery(normalized)
         with self._guard, self._project_update(normalized):
             self._require_open()
             self.settle_external_recovery()
@@ -1136,7 +1136,7 @@ class HardwareCoordinator:
         second time, and its bench hold is counted once more, the way a call
         inside a run counts the run's."""
         normalized = sorted({resource for resource in resources if resource})
-        shared_discovery = _probe_effect(normalized)
+        shared_discovery = self._shares_discovery(normalized)
         with self._guard:
             self._require_open()
             held = {resource for lease in self.leases.values() for resource in lease.resources}
@@ -2167,22 +2167,7 @@ class HardwareCoordinator:
     def _bench_owners(self, project: JsonObject | None = None) -> dict[str, JsonObject]:
         if project is None:
             project = self._read_record(self.project_key)
-        owners = (project or {}).get("owners", {})
-        if not isinstance(owners, dict) or any(
-            not isinstance(record, dict)
-            or record.get("owner_marker") != marker
-            or not self._record_matches_project(record)
-            or not isinstance(record.get("state"), str)
-            or not isinstance(record.get("resources"), list)
-            or any(not isinstance(resource, str) for resource in record["resources"])
-            for marker, record in owners.items()
-        ):
-            raise CoordinationError({
-                "ok": False, "error_type": "coordination_state_invalid",
-                "summary": "Bench owner records are invalid and require operator recovery.",
-                "resource": self.project_key, **remediation_fields("coordination_state_invalid"),
-            })
-        return dict(owners)
+        return dict((project or {}).get("owners", {}))
 
     def _replace_bench_owner(self, marker: str, record: JsonObject) -> None:
         """Update one owner and retain a single bench incident for status and recovery."""
@@ -2593,11 +2578,7 @@ class HardwareCoordinator:
                         retire.append((resource, "unreadable"))
                         continue
                     if resource == self.project_key and record and "owners" in record:
-                        try:
-                            owners = self._bench_owners(record)
-                        except CoordinationError:
-                            retire.append((resource, "unreadable"))
-                            continue
+                        owners = self._bench_owners(record)
                         if any(self._owner_is_live(marker) for marker in owners):
                             return {"ok": False, "tool": "hardware_recover", "error_type": "resource_busy", "summary": "Live owner still holds project resources.", **remediation_fields("resource_busy")}
                         if owners and record.get("state") == "released":
@@ -2772,6 +2753,15 @@ class HardwareCoordinator:
                     }
                 ) from error
 
+    def _shares_discovery(self, resources: Sequence[str]) -> bool:
+        # A standalone workspace keeps discovery in its probe incident records.
+        # On a served bench, a named-probe incident must not claim peer probes.
+        return (
+            self.concurrent_bench
+            and DEBUGGER_DISCOVERY_RESOURCE in resources
+            and any(is_physical_resource(resource) for resource in resources)
+        )
+
     def _lock_resource(self, resource: str, requested: list[str], shared_discovery: bool) -> _LifetimeLock:
         if shared_discovery and resource == DEBUGGER_DISCOVERY_RESOURCE:
             return self._acquire_lock(resource, requested, shared=True)
@@ -2866,7 +2856,8 @@ class HardwareCoordinator:
         # The record's absolute path lives under the environment-derived state_root
         # and must never appear in a result destined for an operator/MCP sink; the
         # resource name identifies the record safely for diagnostics.
-        return _read_record_at(self._record_path(resource), resource)
+        ownership = self.ownership if resource == self.project_key else None
+        return _read_record_at(self._record_path(resource), resource, ownership=ownership)
 
     def _write_record(self, resource: str, record: JsonObject) -> None:
         # Masked before it reaches the disk, except the fields a record is matched
@@ -3012,7 +3003,7 @@ class HardwareCoordinator:
                 lock.release()
 
 
-def _read_record_at(path: Path, resource: str) -> JsonObject | None:
+def _read_record_at(path: Path, resource: str, *, ownership: BenchOwnership | None = None) -> JsonObject | None:
     try:
         text = safe_read_text(path)
     except FileNotFoundError:
@@ -3031,13 +3022,30 @@ def _read_record_at(path: Path, resource: str) -> JsonObject | None:
             value["quarantine_id"] = legacy_quarantine_id(value)
     state = value.get("state")
     resources_field = value.get("resources", [])
+    owners = value.get("owners", {})
+    project_fields = ("project_resource", "workspace", "config_path")
     typed = (
         (state is None or isinstance(state, str))
         and isinstance(resources_field, list)
         and all(isinstance(item, str) for item in resources_field)
         and all(value.get(field) is None or isinstance(value.get(field), str) for field in ("quarantine_id", "project_resource", "workspace", "config_path", "config_sha256", "owner_marker", "recovered_quarantine_id"))
     )
-    if not typed:
+    owners_valid = isinstance(owners, dict) and (
+        not owners or (
+            all(isinstance(value.get(field), str) for field in project_fields)
+            and (ownership is None or all(value[field] == getattr(ownership, field) for field in project_fields))
+            and all(
+                isinstance(owner, dict)
+                and owner.get("owner_marker") == marker
+                and isinstance(owner.get("state"), str)
+                and isinstance(owner.get("resources"), list)
+                and all(isinstance(item, str) for item in owner["resources"])
+                and all(owner.get(field) == value[field] for field in project_fields)
+                for marker, owner in owners.items()
+            )
+        )
+    )
+    if not (typed and owners_valid):
         raise CoordinationError({"ok": False, "error_type": "coordination_state_invalid", "summary": "Hardware coordination state has invalid field types and requires operator recovery.", "resource": resource, **remediation_fields("coordination_state_invalid")})
     return value
 
@@ -3234,10 +3242,6 @@ def _bound_debugger_device(config: AgenticHILConfig) -> DebuggerDevice:
 
 def debugger_resource(config: AgenticHILConfig) -> str:
     return _bound_debugger_device(config).lock_key
-
-
-def _probe_effect(resources: Sequence[str]) -> bool:
-    return DEBUGGER_DISCOVERY_RESOURCE in resources and any(is_physical_resource(resource) for resource in resources)
 
 
 def debugger_effect_resources(config: AgenticHILConfig) -> tuple[str, ...]:
