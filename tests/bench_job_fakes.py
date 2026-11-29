@@ -14,6 +14,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import os
 import time
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
@@ -253,11 +254,26 @@ def wait_until(predicate: Callable[[], bool], what: str) -> None:
         pause.wait(scaled_time_bound(0.05))
 
 
+def read_snapshot_text(bench: JobBench) -> str:
+    """Read the complete queue snapshot while the scheduler may be replacing it."""
+    snapshot = bench.job_root / "queue.json"
+    deadline = time.monotonic() + 0.25
+    while True:
+        try:
+            return snapshot.read_text(encoding="utf-8")
+        except PermissionError:
+            remaining = deadline - time.monotonic()
+            if os.name != "nt" or remaining <= 0:
+                raise
+            time.sleep(min(0.005, remaining))
+
+
 def stored_jobs(bench: JobBench) -> dict[str, JsonObject]:
     """The job records of the store's snapshot, as the store wrote them to `<job_root>/queue.json`."""
-    snapshot = bench.job_root / "queue.json"
-    if not snapshot.exists():
+    try:
+        text = read_snapshot_text(bench)
+    except FileNotFoundError:
         return {}
-    jobs = json.loads(snapshot.read_text(encoding="utf-8"))["jobs"]
+    jobs = json.loads(text)["jobs"]
     assert isinstance(jobs, dict)
     return jobs

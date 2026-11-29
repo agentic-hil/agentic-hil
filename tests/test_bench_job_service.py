@@ -29,6 +29,7 @@ from bench_job_fakes import (
     job_bench,
     open_service,
     plan,
+    read_snapshot_text,
     serving,
     stored_jobs,
     wait_for_state,
@@ -77,10 +78,11 @@ def test_submit_and_check_plan_go_through_the_real_scheduler(tmp_path: Path, mon
         job_id, token = submitted["job_id"], submitted["job_token"]
         assert submitted["state"] in {"queued", "starting", "running"}, submitted
         assert submitted["missing_artifacts"] == []
-        record = stored_jobs(bench)[job_id]
+        snapshot = read_snapshot_text(bench)
+        record = json.loads(snapshot)["jobs"][job_id]
         # Only a digest of the token is kept, never the token.
         assert record["token_sha256"] == hashlib.sha256(token.encode("utf-8")).hexdigest()
-        assert token not in (bench.job_root / "queue.json").read_text(encoding="utf-8")
+        assert token not in snapshot
         assert record["submitter_label"] == "alice"
         running = wait_for_state(service, job_id, {"running"})
         assert running["user"] == "alice"
