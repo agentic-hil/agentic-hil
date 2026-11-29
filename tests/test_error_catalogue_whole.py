@@ -778,7 +778,9 @@ COLLECTED_TYPE_COUNT = 260
 # `bench_unreachable`, `_missing_artifact` `remote_artifact_missing` and
 # `_stored_token` `job_token_missing`. `server_not_configured` moves from
 # `cli.serve` to `cli.bench_server`, which changes no count.
-PRODUCER_COUNT = 774
+# #951 removes one `resource_quarantined` producer because `serverjobs.run_job`
+# reuses `HardwareCoordinator.standing_incident_refusal()`.
+PRODUCER_COUNT = 773
 
 
 def pin_problems(inventory: Inventory) -> list[str]:
