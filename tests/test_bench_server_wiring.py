@@ -8,14 +8,13 @@ nothing starts a process or reaches a device.
 
 from __future__ import annotations
 
-import json
 import time
 from dataclasses import replace
 from pathlib import Path
 from threading import Event, Thread
 
 import pytest
-from bench_job_fakes import FakeWorkerSource, job_bench, plan
+from bench_job_fakes import FakeWorkerSource, job_bench, plan, stored_jobs
 from httpserver_fakes import mcp_call, mcp_initialize, request
 from support import scaled_time_bound
 
@@ -50,7 +49,7 @@ def test_serve_wires_the_bench_view_the_mcp_reads_and_the_job_store(tmp_path: Pa
             submitted = request(server, "POST", "/v1/jobs", body=plan(name="held wired"), headers={"Content-Type": "application/yaml", "From": "alice"})
             assert submitted.status == 202, submitted
             job_id = submitted.json()["job_id"]
-            assert job_id in json.loads((bench.job_root / "queue.json").read_text(encoding="utf-8"))["jobs"]
+            assert job_id in stored_jobs(bench)
 
             # Once it runs nothing moves it, and HTTP and /mcp report the same status.
             deadline = time.monotonic() + scaled_time_bound(30)
