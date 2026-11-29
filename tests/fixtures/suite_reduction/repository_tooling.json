@@ -3163,6 +3163,15 @@
       }
     },
     {
+      "module": "tests/test_bench_job_snapshot_reads.py",
+      "tests_before": null,
+      "tests_after": null,
+      "seconds_before": null,
+      "seconds_after": null,
+      "status_before": "absent",
+      "status_after": "absent"
+    },
+    {
       "module": "tests/test_bench_mutex.py",
       "tests_before": 31,
       "tests_after": 31,
@@ -4517,6 +4526,15 @@
         "windows-latest/3.15": 0.012,
         "windows-latest/3.x": 0.009000000000000001
       }
+    },
+    {
+      "module": "tests/test_concurrent_bench_jobs.py",
+      "tests_before": null,
+      "tests_after": null,
+      "seconds_before": null,
+      "seconds_after": null,
+      "status_before": "absent",
+      "status_after": "absent"
     },
     {
       "module": "tests/test_config_adopt.py",
