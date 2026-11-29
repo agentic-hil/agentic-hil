@@ -725,12 +725,12 @@ def test_a_session_whose_release_did_not_confirm_goes_on_refusing_the_reload(tmp
 
 # Where the reason is allowed to appear, and why. The two source files are the
 # only places it is written, and this file is the one that has to name what it
-# forbids. Everything else in the tracked tree is a place a reader would take it
-# as a promise that the line can arrive, and it cannot.
+# forbids. The changelog and suite inventory have narrower allowances below.
+GUARD_MODULE = "tests/test_config_reloaded_unreachable.py"
 ALLOWED_TO_NAME_IT: dict[str, str] = {
     "src/agentic_hil/comports.py": "the loop that would write it, and the comment above it saying it is unreachable",
     "src/agentic_hil/can.py": "the same loop for a CAN session",
-    "tests/test_config_reloaded_unreachable.py": "this file, which cannot check for a string without spelling it",
+    GUARD_MODULE: "this file, which cannot check for a string without spelling it",
 }
 
 # The changelog is walked like everything else, but line by line rather than as
@@ -746,6 +746,52 @@ CHANGELOG_PROMISE = re.compile(
     r"\b(log|logs|logged|reach|reaches|reached|reachable|observable|observed|arrive|arrives|written|writes|emit|emits|emitted)\b",
     re.IGNORECASE,
 )
+
+SUITE_REDUCTION_INVENTORY = "tests/fixtures/suite_reduction/repository_tooling.json"
+
+
+def mask_inventory_module_references(text: str) -> str:
+    """Mask only the approved JSON string tokens, preserving the line numbers."""
+    try:
+        json.loads(text)
+    except json.JSONDecodeError:
+        return text
+
+    decoder = json.JSONDecoder()
+    whitespace = re.compile(r"[ \t\r\n]*")
+    spans: list[tuple[int, int]] = []
+
+    def skip_space(offset: int) -> int:
+        return whitespace.match(text, offset).end()
+
+    def visit(offset: int, field: str | None = None) -> int:
+        start = skip_space(offset)
+        opening = text[start]
+        if opening not in "{[":
+            value, end = decoder.raw_decode(text, start)
+            if field == "module" and value == GUARD_MODULE:
+                spans.append((start, end))
+            return end
+
+        # The JSON was validated above. Follow its delimiters to keep offsets
+        # for individual values, including when multiple values share a line.
+        closing = "}" if opening == "{" else "]"
+        inner = skip_space(start + 1)
+        while text[inner] != closing:
+            if opening == "{":
+                key, key_end = decoder.raw_decode(text, inner)
+                end = visit(skip_space(key_end) + 1, key)
+            else:
+                end = visit(inner, "module" if field == "discovered_modules" else None)
+            inner = skip_space(end)
+            if text[inner] == ",":
+                inner = skip_space(inner + 1)
+        return inner + 1
+
+    visit(0)
+    for start, end in reversed(spans):
+        text = text[:start] + '""' + text[end:]
+    return text
 
 
 def tracked_files() -> list[str]:
@@ -772,22 +818,17 @@ def tracked_files() -> list[str]:
     return [name for name in listing.stdout.split("\0") if name]
 
 
-def test_the_stop_reason_is_written_down_in_no_tracked_file() -> None:
-    """No document, no schema, no fixture, no example, no test but this one.
-
-    A reason nobody can reach is a reason nobody may be told to wait for. The day
-    the reload is taught to take the sections no open hold covers is the day this
-    fails, and that failure is the reminder to write the line down where the
-    person reading a session log will look for it.
-    """
+def scan_stop_reason_mentions(root: Path, paths: list[str]) -> dict[str, list[int]]:
     carriers: dict[str, list[int]] = {}
-    for relative in tracked_files():
+    for relative in paths:
         if relative in ALLOWED_TO_NAME_IT:
             continue
         try:
-            text = (REPOSITORY_ROOT / relative).read_text(encoding="utf-8")
+            text = (root / relative).read_text(encoding="utf-8")
         except (UnicodeDecodeError, OSError):
             continue
+        if relative == SUITE_REDUCTION_INVENTORY and STOP_REASON in text:
+            text = mask_inventory_module_references(text)
         lines = []
         for number, line in enumerate(text.split("\n"), 1):
             if STOP_REASON not in line:
@@ -797,6 +838,18 @@ def test_the_stop_reason_is_written_down_in_no_tracked_file() -> None:
             lines.append(number)
         if lines:
             carriers[relative] = lines
+    return carriers
+
+
+def test_the_stop_reason_is_written_down_in_no_tracked_file() -> None:
+    """Guard tracked files against claims about the unreachable stop reason.
+
+    A reason nobody can reach is a reason nobody may be told to wait for. The day
+    the reload is taught to take the sections no open hold covers is the day this
+    fails, and that failure is the reminder to write the line down where the
+    person reading a session log will look for it.
+    """
+    carriers = scan_stop_reason_mentions(REPOSITORY_ROOT, tracked_files())
 
     assert not carriers, (
         f"{STOP_REASON} is a stop reason nothing can reach, and it now appears in "
@@ -806,6 +859,16 @@ def test_the_stop_reason_is_written_down_in_no_tracked_file() -> None:
         f"{CHANGELOG} a line may name the symbol; what it may not do is say the "
         f"stop can arrive, be reached, or turn up in a log."
     )
+
+
+def test_inventory_guard_reports_a_false_reachable_stop_claim(tmp_path: Path) -> None:
+    inventory = tmp_path / SUITE_REDUCTION_INVENTORY
+    inventory.parent.mkdir(parents=True)
+    inventory.write_text(
+        json.dumps({"module": GUARD_MODULE, "note": f"{STOP_REASON} can appear in a session log"}),
+        encoding="utf-8",
+    )
+    assert scan_stop_reason_mentions(tmp_path, [SUITE_REDUCTION_INVENTORY]) == {SUITE_REDUCTION_INVENTORY: [1]}
 
 
 def test_every_file_allowed_to_name_it_still_names_it() -> None:
