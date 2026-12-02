@@ -5,6 +5,7 @@
 [![PyPI version](https://img.shields.io/pypi/v/agentic-hil)](https://pypi.org/project/agentic-hil/)
 [![CI](https://img.shields.io/github/actions/workflow/status/agentic-hil/agentic-hil/ci.yml?branch=master&label=CI)](https://github.com/agentic-hil/agentic-hil/actions/workflows/ci.yml)
 [![License](https://img.shields.io/github/license/agentic-hil/agentic-hil)](LICENSE)
+[![agentic-hil/agentic-hil MCP server](https://glama.ai/mcp/servers/agentic-hil/agentic-hil/badges/score.svg)](https://glama.ai/mcp/servers/agentic-hil/agentic-hil)
 
 **Connect your AI to reality.**
 
