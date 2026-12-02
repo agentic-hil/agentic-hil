@@ -393,7 +393,8 @@ Try one observable check in your existing firmware project, then share a
 [first run report](https://github.com/agentic-hil/agentic-hil/issues/new?template=first-run.yml).
 A green run, a failing check, or a stop during installation or setup is welcome.
 Name your coding agent, board with its probe/backend, host OS and version, and
-how you flashed firmware before. Optionally describe the last real firmware bug
+how you flashed firmware before, and pick how you heard about Agentic HIL.
+Optionally describe the last real firmware bug
 you wanted the agent to investigate.
 
 Lead with the decisive line, as the walkthrough above does: the line that says

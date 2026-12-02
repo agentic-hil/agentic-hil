@@ -190,13 +190,40 @@ def test_the_first_run_form_asks_for_what_a_report_has_to_carry() -> None:
 
     assert form["labels"] == ["first-run"]
     required = {name for name, field in element.items() if (field.get("validations") or {}).get("required")}
-    assert required == {"agent", "probe", "host_os", "previous_flow", "what_happened"}
+    assert required == {"agent", "probe", "host_os", "previous_flow", "what_happened", "source"}
     assert element["agent"]["type"] == "dropdown"
     assert element["agent"]["attributes"]["options"] == ["Claude Code", "Codex", "opencode", "other"]
     # Optional on purpose: it is the field a reader may not have an answer to,
     # and refusing the report over it would cost the whole report.
     assert "last_real_bug" in element
     assert not (element["last_real_bug"].get("validations") or {}).get("required")
+
+
+def test_the_first_run_form_asks_where_the_reader_heard_of_the_project_after_the_bench() -> None:
+    """One short choice, asked only once the technical fields are answered.
+
+    The traffic graph cannot say which channel led to any single run, so the report
+    asks. The choice is required, its free-text companion is not, and neither asks
+    for anything personal.
+    """
+    form = first_run_form()
+    element = fields(form)
+    order = [entry["id"] for entry in form["body"] if entry.get("id")]
+
+    assert element["source"]["type"] == "dropdown"
+    assert element["source"]["attributes"]["options"] == [
+        "Talk or live demo",
+        "Video or recording",
+        "Search engine",
+        "MCP directory or registry",
+        "GitHub (a list, trending, another repository)",
+        "An AI assistant suggested it",
+        "Recommendation from a person",
+        "other",
+    ]
+    assert order.index("source") == order.index("what_happened") + 1
+    assert order[order.index("source") + 1] == "source_detail"
+    assert not (element["source_detail"].get("validations") or {}).get("required")
 
 
 def test_the_first_run_form_asks_for_the_decisive_line_and_the_doctor_output() -> None:

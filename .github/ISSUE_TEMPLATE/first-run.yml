@@ -60,6 +60,30 @@ body:
         agentic-hil doctor:
     validations:
       required: true
+  - type: dropdown
+    id: source
+    attributes:
+      label: How you heard about Agentic HIL
+      description: Pick the closest one. It tells us which channels lead people to a first run.
+      options:
+        - Talk or live demo
+        - Video or recording
+        - Search engine
+        - MCP directory or registry
+        - GitHub (a list, trending, another repository)
+        - An AI assistant suggested it
+        - Recommendation from a person
+        - other
+    validations:
+      required: true
+  - type: input
+    id: source_detail
+    attributes:
+      label: Which one (optional)
+      description: The talk, video, directory, list or repository, if you remember it. No names of people needed.
+      placeholder: "The talk title, a video link, the directory's name"
+    validations:
+      required: false
   - type: textarea
     id: evidence
     attributes:
