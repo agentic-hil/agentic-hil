@@ -101,9 +101,20 @@ also collects and replays the focused tests after extracting the sdist.
 
 ### Fresh defmt parity verification
 
-From the repository root, fetch both locked dependency sets while crates.io is
-available. The verification builds run offline, so they cannot fetch missing
-crates. Then generate the retained evidence and verify it:
+The reference decoder does not use the crates.io `defmt-decoder` 1.2.0 release.
+`tests/fixtures/defmt/reference-decoder/Cargo.toml` patches `defmt-decoder` to
+commit `bf71a1903e97479b983de7cc1e58416755379d02` of `knurling-rs/defmt`, the
+head of knurling-rs/defmt#1125, through `[patch.crates-io]`. The crates.io
+1.2.0 release pulls in the unmaintained `chrono` crate through `cbor-edn`
+0.0.6 (RUSTSEC-2026-0543). That commit moves `cbor-edn` to 0.0.12, which uses
+`jiff` instead, so the reference decoder locks no `chrono`. The pin returns to
+the crates.io release once a release of `defmt-decoder` contains #1125. Until
+then, `--verify` refuses any decoder lock that takes `defmt-decoder` from a
+version or source other than this pin.
+
+From the repository root, fetch both locked dependency sets while crates.io and
+GitHub are available. The verification builds run offline, so they cannot fetch
+missing crates or git checkouts. Then generate the retained evidence and verify it:
 
 ```bash
 cargo fetch --locked --manifest-path tests/fixtures/defmt/reference-decoder/Cargo.toml
@@ -131,7 +142,8 @@ evidence file in the repository; generated images and build products stay
 under the Cargo target directory, and regenerated streams stay in the isolated
 workspace. Verification needs
 Cargo, the `thumbv7em-none-eabihf` target and the dependencies fetched by the
-two locked fetch commands. The first fetch needs crates.io access. Evidence
+two locked fetch commands. The reference decoder fetch needs GitHub access for
+the pinned `knurling-rs/defmt` checkout, as well as crates.io access. Evidence
 describes the recorded toolchain and pinned crates;
 rebuilt image bytes can vary with the Rust toolchain. The firmware is never
 run, so this check does not establish board runtime or transport behavior.

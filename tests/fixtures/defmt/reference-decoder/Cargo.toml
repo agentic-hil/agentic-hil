@@ -7,3 +7,11 @@ edition = "2024"
 anyhow = "1.0.104"
 defmt-decoder = "=1.2.0"
 serde_json = "1.0.154"
+
+[patch.crates-io]
+# crates.io defmt-decoder 1.2.0 pulls in the unmaintained chrono crate through
+# cbor-edn 0.0.6 (RUSTSEC-2026-0543). This patch takes defmt-decoder from
+# knurling-rs/defmt at commit bf71a1903e97479b983de7cc1e58416755379d02, the head of
+# knurling-rs/defmt#1125, which moves cbor-edn to 0.0.12 and so drops chrono. The pin
+# returns to the crates.io release once one contains knurling-rs/defmt#1125.
+defmt-decoder = { git = "https://github.com/knurling-rs/defmt", rev = "bf71a1903e97479b983de7cc1e58416755379d02" }

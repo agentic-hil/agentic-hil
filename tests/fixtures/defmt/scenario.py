@@ -5,7 +5,7 @@ arguments a board running that image would send, and for some statements a
 second set that reaches another branch of the same rule (a negative value, an
 enum's other variant, a value that crosses a unit boundary). `streams()` turns
 them into the bytes on the wire for each fixture image; `expected-*.jsonl` is
-what the official `defmt-decoder` 1.2 printed for exactly those bytes.
+what the official `defmt-decoder` 1.2.0 printed for exactly those bytes. That decoder is the 1.2.0 crate taken from knurling-rs/defmt at commit bf71a1903e97479b983de7cc1e58416755379d02, the head of knurling-rs/defmt#1125, through `[patch.crates-io]`, because the crates.io 1.2.0 release pulls in the unmaintained chrono crate (RUSTSEC-2026-0543). The pin goes back to the crates.io release once a release contains #1125.
 """
 
 from __future__ import annotations

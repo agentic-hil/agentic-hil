@@ -27,6 +27,14 @@ TARGET = "thumbv7em-none-eabihf"
 # (stream name, cargo features)
 VARIANTS = [("rzcobs", "ts"), ("raw", "raw")]
 EXPECTED_COUNTS = {"rzcobs": 46, "raw": 46, "errors": 9}
+# The reference decoder takes defmt-decoder from the head of knurling-rs/defmt#1125 through
+# [patch.crates-io] in reference-decoder/Cargo.toml, because crates.io defmt-decoder 1.2.0 pulls in
+# the unmaintained chrono crate (RUSTSEC-2026-0543). The pin returns to the crates.io release once a
+# release contains #1125. The lock must hold exactly one defmt-decoder package, with exactly this
+# version and source.
+DECODER_VERSION = "1.2.0"
+DECODER_COMMIT = "bf71a1903e97479b983de7cc1e58416755379d02"
+DECODER_SOURCE = f"git+https://github.com/knurling-rs/defmt?rev={DECODER_COMMIT}#{DECODER_COMMIT}"
 ORACLE_FILES = {
     "stream_rzcobs": FIXTURES / "stream-rzcobs.bin",
     "stream_raw": FIXTURES / "stream-raw.bin",
@@ -135,14 +143,17 @@ def run_command(command: list[str], *, cwd: Path, environment: dict[str, str]) -
     return result.stdout
 
 
-def locked_decoder_version(lockfile: Path) -> str | None:
+def locked_decoder_packages(lockfile: Path) -> list[tuple[str | None, str | None]]:
+    """The (version, source) of every defmt-decoder package in a Cargo.lock file, in file order."""
     text = lockfile.read_text(encoding="utf-8")
+    decoders = []
     for match in re.finditer(r"(?ms)^\[\[package\]\]\s*\n(.*?)(?=^\[\[package\]\]|\Z)", text):
         package = match.group(1)
         if re.search(r'^name = "defmt-decoder"$', package, re.MULTILINE):
             version = re.search(r'^version = "([^"]+)"$', package, re.MULTILINE)
-            return version.group(1) if version else None
-    return None
+            source = re.search(r'^source = "([^"]+)"$', package, re.MULTILINE)
+            decoders.append((version.group(1) if version else None, source.group(1) if source else None))
+    return decoders
 
 
 def official_records(decoder: Path, image: Path, stream_path: Path) -> list[dict]:
@@ -191,10 +202,15 @@ def verify(evidence_path: Path, target_dir: Path, *, write: bool) -> int:
         return 2
 
     before_hashes = {name: file_hash(path) for name, path in ORACLE_FILES.items()}
-    decoder_version = locked_decoder_version(ORACLE_FILES["decoder_cargo_lock"])
-    if decoder_version != "1.2.0":
-        print(f"reference Cargo.lock pins defmt-decoder {decoder_version!r}, expected '1.2.0'", file=sys.stderr)
+    decoders = locked_decoder_packages(ORACLE_FILES["decoder_cargo_lock"])
+    if decoders != [(DECODER_VERSION, DECODER_SOURCE)]:
+        print(
+            f"reference Cargo.lock must lock exactly one defmt-decoder {DECODER_VERSION!r} from {DECODER_SOURCE!r}, "
+            f"found {decoders!r}",
+            file=sys.stderr,
+        )
         return 1
+    decoder_version = DECODER_VERSION
 
     try:
         cargo_version = run_command([cargo, "--version"], cwd=ROOT, environment=os.environ.copy()).strip()

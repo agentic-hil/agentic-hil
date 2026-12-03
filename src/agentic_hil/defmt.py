@@ -14,7 +14,7 @@ typed arguments, and a claim about it is made against those fields. The text a
 `defmt-print` would have printed is still produced, from the same rules, for a
 person reading the result.
 
-What is implemented, and checked against the official `defmt-decoder` 1.2 on a
+What is implemented, and checked against the official `defmt-decoder` 1.2.0 on a
 real cross-compiled image (`tests/fixtures/defmt/`):
 
 * the wire format of defmt 0.3 and 1.x (wire versions 3 and 4): the 16-bit
@@ -29,6 +29,12 @@ real cross-compiled image (`tests/fixtures/defmt/`):
 What is not: the `:cbor` hint renders the bytes rather than CBOR diagnostic
 notation, and source locations are not read (they come from DWARF, which a
 release build with `strip = "debuginfo"` does not carry either).
+
+The official decoder is `defmt-decoder` 1.2.0 taken from knurling-rs/defmt at
+commit bf71a1903e97479b983de7cc1e58416755379d02 (the head of knurling-rs/defmt#1125)
+through `[patch.crates-io]`, because the crates.io 1.2.0 release pulls in the
+unmaintained `chrono` crate (RUSTSEC-2026-0543). The pin returns to the crates.io
+release once a release contains #1125.
 
 Nothing here guesses. A frame whose index the table does not carry, an rzCOBS
 frame that does not decode, an argument that runs past the end of its frame,

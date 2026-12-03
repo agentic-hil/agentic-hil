@@ -8,8 +8,12 @@ developer sees in their terminal would not match what the bench sees.
 
 The firmware source and the recorded streams and expectations are under
 `tests/fixtures/defmt/`. The tests build each firmware variant from that source,
-then hold the Python decoder to the records `defmt-decoder` 1.2 printed for
-those bytes, without using a board.
+then hold the Python decoder to the records the official `defmt-decoder` printed
+for those bytes, without using a board. That decoder is the 1.2.0 crate taken
+from knurling-rs/defmt at commit bf71a1903e97479b983de7cc1e58416755379d02, the
+head of knurling-rs/defmt#1125, through `[patch.crates-io]`, because the crates.io
+1.2.0 release pulls in the unmaintained chrono crate (RUSTSEC-2026-0543). The pin
+goes back to the crates.io release once a release contains #1125.
 """
 
 from __future__ import annotations
