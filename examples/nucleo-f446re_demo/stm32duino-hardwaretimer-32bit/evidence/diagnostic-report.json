@@ -1,0 +1,579 @@
+{
+  "provenance": "Agentic HIL MCP test_reactor_report diagnostic",
+  "report": {
+    "ok": true,
+    "cleanup_ok": true,
+    "audit_ok": true,
+    "name": "HQ727 F446 HardwareTimer wrap",
+    "tool": "test_reactor_run",
+    "job_id": "job-82c3a6629987f573",
+    "run": "run-96031376ae365b47",
+    "test_config_sha256": "b91ae90479d41611d17b250cdfd8a48c95b514f20931c52295ded18702570dca",
+    "steps": [
+      {
+        "index": 1,
+        "action": "flash",
+        "route": "f446re",
+        "elapsed_ms": 1532,
+        "result": {
+          "ok": true,
+          "tool": "flash_firmware",
+          "artifact": {
+            "source": "path",
+            "path": "runner-firmware/pristine-f446.elf",
+            "sha256": "053c97f2c64be1785ba9809488c21972fa391fc036278817b1e3629904b0c8fa"
+          },
+          "backend": "openocd",
+          "started_at": "2026-12-04T08:35:16.665Z",
+          "finished_at": "2026-12-04T08:35:18.055Z",
+          "processes_reaped": true,
+          "safe_state_confirmed": true,
+          "verify": true
+        }
+      },
+      {
+        "index": 2,
+        "action": "repeat",
+        "route": "-",
+        "elapsed_ms": 2870,
+        "result": {
+          "ok": true,
+          "tool": "test_reactor_run"
+        },
+        "iterations": [
+          {
+            "iteration": 1,
+            "steps": [
+              {
+                "index": 1,
+                "action": "uart_open",
+                "route": "f446re_vcp",
+                "elapsed_ms": 84,
+                "result": {
+                  "ok": true,
+                  "tool": "com_session_start",
+                  "processes_reaped": false,
+                  "safe_state_confirmed": false
+                }
+              },
+              {
+                "index": 2,
+                "action": "debug_start",
+                "route": "f446re",
+                "elapsed_ms": 490,
+                "result": {
+                  "ok": true,
+                  "tool": "debug_start_session",
+                  "artifact": {
+                    "source": "path",
+                    "path": "runner-firmware/pristine-f446.elf",
+                    "sha256": "053c97f2c64be1785ba9809488c21972fa391fc036278817b1e3629904b0c8fa"
+                  },
+                  "backend": "openocd",
+                  "mode": "reset_halt",
+                  "started_at": "2026-12-04T08:35:18.260Z",
+                  "finished_at": "2026-12-04T08:35:18.668Z",
+                  "target_stop_reason": "reset",
+                  "processes_reaped": false,
+                  "safe_state_confirmed": false
+                }
+              },
+              {
+                "index": 3,
+                "action": "run_until_breakpoint",
+                "route": "f446re",
+                "elapsed_ms": 410,
+                "result": {
+                  "ok": true,
+                  "tool": "test_reactor_run",
+                  "stop_reason": "breakpoint_hit",
+                  "breakpoint": {
+                    "id": 1,
+                    "backend_id": "1",
+                    "location": {
+                      "symbol": "hq727_measurement_complete"
+                    },
+                    "gdb_location": "hq727_measurement_complete"
+                  }
+                }
+              },
+              {
+                "index": 4,
+                "action": "uart_read",
+                "route": "f446re_vcp",
+                "elapsed_ms": 44,
+                "result": {
+                  "ok": true,
+                  "tool": "com_read",
+                  "bytes_read": 704,
+                  "overflow_bytes": 0,
+                  "buffer_remaining_bytes": 0,
+                  "data": {
+                    "hex": "485137323720424547494e20313430303030303320393030303030303020393030303030303020310d0a57206c696d69742066666666666666652030203465316620302034653230203120643866353237313664386635323731366438663532373136643866353237313664386635323731366438663532373136643866353237313664386635323731366438663532373136643866353237313664386635323731366438663532373136643866353237313664386635323731366438663532373136643866353237313664386635323731366438663532373136643866353237313664386635323731360d0a57207265662066666666666666662030203465316620302034653230203020643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731360d0a572074696d332030303030666666662030203465316620302034653230203020643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731360d0a41203130303030303030302030303030303030302030303030303030303120666666666666666620306666666666666666203130303030203131203020303020300d0a48513732372052454144590d0a",
+                    "text": "HQ727 BEGIN 14000003 90000000 90000000 1\r\nW limit fffffffe 0 4e1f 0 4e20 1 d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716\r\nW ref ffffffff 0 4e1f 0 4e20 0 d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716\r\nW tim3 0000ffff 0 4e1f 0 4e20 0 d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716\r\nA 100000000 00000000 000000001 ffffffff 0ffffffff 10000 11 0 00 0\r\nHQ727 READY\r\n",
+                    "encoding": "utf-8"
+                  },
+                  "processes_reaped": false,
+                  "safe_state_confirmed": false
+                }
+              },
+              {
+                "index": 5,
+                "action": "read_symbol",
+                "route": "f446re",
+                "elapsed_ms": 151,
+                "result": {
+                  "ok": true,
+                  "tool": "test_reactor_run",
+                  "symbol": "hq727_baseline_ok",
+                  "size_bytes": 4,
+                  "comparator": {
+                    "equals": 1
+                  },
+                  "value_unsigned": 1,
+                  "value_signed": 1,
+                  "hex": "01000000"
+                }
+              },
+              {
+                "index": 6,
+                "action": "debug_stop",
+                "route": "f446re",
+                "elapsed_ms": 149,
+                "result": {
+                  "ok": true,
+                  "tool": "debug_stop_session",
+                  "backend": "openocd",
+                  "processes_reaped": true,
+                  "safe_state_confirmed": true
+                }
+              },
+              {
+                "index": 7,
+                "action": "uart_close",
+                "route": "f446re_vcp",
+                "elapsed_ms": 75,
+                "result": {
+                  "ok": true,
+                  "tool": "com_session_stop",
+                  "processes_reaped": true,
+                  "safe_state_confirmed": true
+                }
+              }
+            ]
+          },
+          {
+            "iteration": 2,
+            "steps": [
+              {
+                "index": 1,
+                "action": "uart_open",
+                "route": "f446re_vcp",
+                "elapsed_ms": 109,
+                "result": {
+                  "ok": true,
+                  "tool": "com_session_start",
+                  "processes_reaped": false,
+                  "safe_state_confirmed": false
+                }
+              },
+              {
+                "index": 2,
+                "action": "debug_start",
+                "route": "f446re",
+                "elapsed_ms": 472,
+                "result": {
+                  "ok": true,
+                  "tool": "debug_start_session",
+                  "artifact": {
+                    "source": "path",
+                    "path": "runner-firmware/pristine-f446.elf",
+                    "sha256": "053c97f2c64be1785ba9809488c21972fa391fc036278817b1e3629904b0c8fa"
+                  },
+                  "backend": "openocd",
+                  "mode": "reset_halt",
+                  "started_at": "2026-12-04T08:35:19.732Z",
+                  "finished_at": "2026-12-04T08:35:20.100Z",
+                  "target_stop_reason": "reset",
+                  "processes_reaped": false,
+                  "safe_state_confirmed": false
+                }
+              },
+              {
+                "index": 3,
+                "action": "run_until_breakpoint",
+                "route": "f446re",
+                "elapsed_ms": 396,
+                "result": {
+                  "ok": true,
+                  "tool": "test_reactor_run",
+                  "stop_reason": "breakpoint_hit",
+                  "breakpoint": {
+                    "id": 1,
+                    "backend_id": "1",
+                    "location": {
+                      "symbol": "hq727_measurement_complete"
+                    },
+                    "gdb_location": "hq727_measurement_complete"
+                  }
+                }
+              },
+              {
+                "index": 4,
+                "action": "uart_read",
+                "route": "f446re_vcp",
+                "elapsed_ms": 44,
+                "result": {
+                  "ok": true,
+                  "tool": "com_read",
+                  "bytes_read": 704,
+                  "overflow_bytes": 0,
+                  "buffer_remaining_bytes": 0,
+                  "data": {
+                    "hex": "485137323720424547494e20313430303030303320393030303030303020393030303030303020310d0a57206c696d69742066666666666666652030203465316620302034653230203120643866353237313664386635323731366438663532373136643866353237313664386635323731366438663532373136643866353237313664386635323731366438663532373136643866353237313664386635323731366438663532373136643866353237313664386635323731366438663532373136643866353237313664386635323731366438663532373136643866353237313664386635323731360d0a57207265662066666666666666662030203465316620302034653230203020643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731360d0a572074696d332030303030666666662030203465316620302034653230203020643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731360d0a41203130303030303030302030303030303030302030303030303030303120666666666666666620306666666666666666203130303030203131203020303020300d0a48513732372052454144590d0a",
+                    "text": "HQ727 BEGIN 14000003 90000000 90000000 1\r\nW limit fffffffe 0 4e1f 0 4e20 1 d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716\r\nW ref ffffffff 0 4e1f 0 4e20 0 d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716\r\nW tim3 0000ffff 0 4e1f 0 4e20 0 d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716\r\nA 100000000 00000000 000000001 ffffffff 0ffffffff 10000 11 0 00 0\r\nHQ727 READY\r\n",
+                    "encoding": "utf-8"
+                  },
+                  "processes_reaped": false,
+                  "safe_state_confirmed": false
+                }
+              },
+              {
+                "index": 5,
+                "action": "read_symbol",
+                "route": "f446re",
+                "elapsed_ms": 160,
+                "result": {
+                  "ok": true,
+                  "tool": "test_reactor_run",
+                  "symbol": "hq727_baseline_ok",
+                  "size_bytes": 4,
+                  "comparator": {
+                    "equals": 1
+                  },
+                  "value_unsigned": 1,
+                  "value_signed": 1,
+                  "hex": "01000000"
+                }
+              },
+              {
+                "index": 6,
+                "action": "debug_stop",
+                "route": "f446re",
+                "elapsed_ms": 165,
+                "result": {
+                  "ok": true,
+                  "tool": "debug_stop_session",
+                  "backend": "openocd",
+                  "processes_reaped": true,
+                  "safe_state_confirmed": true
+                }
+              },
+              {
+                "index": 7,
+                "action": "uart_close",
+                "route": "f446re_vcp",
+                "elapsed_ms": 75,
+                "result": {
+                  "ok": true,
+                  "tool": "com_session_stop",
+                  "processes_reaped": true,
+                  "safe_state_confirmed": true
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "index": 3,
+        "action": "flash",
+        "route": "f446re",
+        "elapsed_ms": 1491,
+        "result": {
+          "ok": true,
+          "tool": "flash_firmware",
+          "artifact": {
+            "source": "path",
+            "path": "runner-firmware/candidate-f446.elf",
+            "sha256": "2346632e3ead7c0ca726fa178d05180e324afc614fa54ff09ecbe6673ba43d55"
+          },
+          "backend": "openocd",
+          "started_at": "2026-12-04T08:35:21.056Z",
+          "finished_at": "2026-12-04T08:35:22.428Z",
+          "processes_reaped": true,
+          "safe_state_confirmed": true,
+          "verify": true
+        }
+      },
+      {
+        "index": 4,
+        "action": "uart_open",
+        "route": "f446re_vcp",
+        "elapsed_ms": 116,
+        "result": {
+          "ok": true,
+          "tool": "com_session_start",
+          "processes_reaped": false,
+          "safe_state_confirmed": false
+        }
+      },
+      {
+        "index": 5,
+        "action": "debug_start",
+        "route": "f446re",
+        "elapsed_ms": 484,
+        "result": {
+          "ok": true,
+          "tool": "debug_start_session",
+          "artifact": {
+            "source": "path",
+            "path": "runner-firmware/candidate-f446.elf",
+            "sha256": "2346632e3ead7c0ca726fa178d05180e324afc614fa54ff09ecbe6673ba43d55"
+          },
+          "backend": "openocd",
+          "mode": "reset_halt",
+          "started_at": "2026-12-04T08:35:22.668Z",
+          "finished_at": "2026-12-04T08:35:23.065Z",
+          "target_stop_reason": "reset",
+          "processes_reaped": false,
+          "safe_state_confirmed": false
+        }
+      },
+      {
+        "index": 6,
+        "action": "run_until_breakpoint",
+        "route": "f446re",
+        "elapsed_ms": 532,
+        "result": {
+          "ok": true,
+          "tool": "test_reactor_run",
+          "stop_reason": "breakpoint_hit",
+          "breakpoint": {
+            "id": 1,
+            "backend_id": "1",
+            "location": {
+              "symbol": "hq727_measurement_complete"
+            },
+            "gdb_location": "hq727_measurement_complete"
+          }
+        }
+      },
+      {
+        "index": 7,
+        "action": "uart_read",
+        "route": "f446re_vcp",
+        "elapsed_ms": 43,
+        "result": {
+          "ok": true,
+          "tool": "com_read",
+          "bytes_read": 898,
+          "overflow_bytes": 0,
+          "buffer_remaining_bytes": 0,
+          "data": {
+            "hex": "485137323720424547494e20313430303030303320393030303030303020393030303030303020310d0a572066756c6c2066666666666666662030203465316620302034653230203020643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731360d0a57206c696d69742066666666666666652030203465316620302034653230203120643866353237313664386635323731366438663532373136643866353237313664386635323731366438663532373136643866353237313664386635323731366438663532373136643866353237313664386635323731366438663532373136643866353237313664386635323731366438663532373136643866353237313664386635323731366438663532373136643866353237313664386635323731360d0a57207265662066666666666666662030203465316620302034653230203020643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731360d0a572074696d332030303030666666662030203465316620302034653230203020643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731360d0a41203130303030303030302066666666666666662031303030303030303020666666666666666620306666666666666666203130303030203131203120313120310d0a48513732372052454144590d0a",
+            "text": "HQ727 BEGIN 14000003 90000000 90000000 1\r\nW full ffffffff 0 4e1f 0 4e20 0 d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716\r\nW limit fffffffe 0 4e1f 0 4e20 1 d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716\r\nW ref ffffffff 0 4e1f 0 4e20 0 d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716\r\nW tim3 0000ffff 0 4e1f 0 4e20 0 d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716\r\nA 100000000 ffffffff 100000000 ffffffff 0ffffffff 10000 11 1 11 1\r\nHQ727 READY\r\n",
+            "encoding": "utf-8"
+          },
+          "processes_reaped": false,
+          "safe_state_confirmed": false
+        }
+      },
+      {
+        "index": 8,
+        "action": "read_symbol",
+        "route": "f446re",
+        "elapsed_ms": 138,
+        "result": {
+          "ok": true,
+          "tool": "test_reactor_run",
+          "symbol": "hq727_full_api_arr",
+          "size_bytes": 4,
+          "comparator": {
+            "equals": 4294967295
+          },
+          "value_unsigned": 4294967295,
+          "value_signed": -1,
+          "hex": "ffffffff"
+        }
+      },
+      {
+        "index": 9,
+        "action": "read_symbol",
+        "route": "f446re",
+        "elapsed_ms": 135,
+        "result": {
+          "ok": true,
+          "tool": "test_reactor_run",
+          "symbol": "hq727_candidate_ok",
+          "size_bytes": 4,
+          "comparator": {
+            "equals": 1
+          },
+          "value_unsigned": 1,
+          "value_signed": 1,
+          "hex": "01000000"
+        }
+      },
+      {
+        "index": 10,
+        "action": "debug_stop",
+        "route": "f446re",
+        "elapsed_ms": 155,
+        "result": {
+          "ok": true,
+          "tool": "debug_stop_session",
+          "backend": "openocd",
+          "processes_reaped": true,
+          "safe_state_confirmed": true
+        }
+      },
+      {
+        "index": 11,
+        "action": "uart_close",
+        "route": "f446re_vcp",
+        "elapsed_ms": 77,
+        "result": {
+          "ok": true,
+          "tool": "com_session_stop",
+          "processes_reaped": true,
+          "safe_state_confirmed": true
+        }
+      },
+      {
+        "index": 12,
+        "action": "uart_open",
+        "route": "f446re_vcp",
+        "elapsed_ms": 106,
+        "result": {
+          "ok": true,
+          "tool": "com_session_start",
+          "processes_reaped": false,
+          "safe_state_confirmed": false
+        }
+      },
+      {
+        "index": 13,
+        "action": "debug_start",
+        "route": "f446re",
+        "elapsed_ms": 509,
+        "result": {
+          "ok": true,
+          "tool": "debug_start_session",
+          "artifact": {
+            "source": "path",
+            "path": "runner-firmware/candidate-f446.elf",
+            "sha256": "2346632e3ead7c0ca726fa178d05180e324afc614fa54ff09ecbe6673ba43d55"
+          },
+          "backend": "openocd",
+          "mode": "reset_halt",
+          "started_at": "2026-12-04T08:35:24.370Z",
+          "finished_at": "2026-12-04T08:35:24.780Z",
+          "target_stop_reason": "reset",
+          "processes_reaped": false,
+          "safe_state_confirmed": false
+        }
+      },
+      {
+        "index": 14,
+        "action": "run_until_breakpoint",
+        "route": "f446re",
+        "elapsed_ms": 1107,
+        "result": {
+          "ok": true,
+          "tool": "test_reactor_run",
+          "stop_reason": "breakpoint_hit",
+          "breakpoint": {
+            "id": 1,
+            "backend_id": "1",
+            "location": {
+              "symbol": "hq727_measurement_complete"
+            },
+            "gdb_location": "hq727_measurement_complete"
+          }
+        }
+      },
+      {
+        "index": 15,
+        "action": "uart_read",
+        "route": "f446re_vcp",
+        "elapsed_ms": 133,
+        "result": {
+          "ok": true,
+          "tool": "com_read",
+          "bytes_read": 898,
+          "overflow_bytes": 0,
+          "buffer_remaining_bytes": 0,
+          "data": {
+            "hex": "485137323720424547494e20313430303030303320393030303030303020393030303030303020310d0a572066756c6c2066666666666666662030203465316620302034653230203020643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731360d0a57206c696d69742066666666666666652030203465316620302034653230203120643866353237313664386635323731366438663532373136643866353237313664386635323731366438663532373136643866353237313664386635323731366438663532373136643866353237313664386635323731366438663532373136643866353237313664386635323731366438663532373136643866353237313664386635323731366438663532373136643866353237313664386635323731360d0a57207265662066666666666666662030203465316620302034653230203020643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731360d0a572074696d332030303030666666662030203465316620302034653230203020643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731366438663632373136643866363237313664386636323731360d0a41203130303030303030302066666666666666662031303030303030303020666666666666666620306666666666666666203130303030203131203120313120310d0a48513732372052454144590d0a",
+            "text": "HQ727 BEGIN 14000003 90000000 90000000 1\r\nW full ffffffff 0 4e1f 0 4e20 0 d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716\r\nW limit fffffffe 0 4e1f 0 4e20 1 d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716d8f52716\r\nW ref ffffffff 0 4e1f 0 4e20 0 d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716\r\nW tim3 0000ffff 0 4e1f 0 4e20 0 d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716d8f62716\r\nA 100000000 ffffffff 100000000 ffffffff 0ffffffff 10000 11 1 11 1\r\nHQ727 READY\r\n",
+            "encoding": "utf-8"
+          },
+          "processes_reaped": false,
+          "safe_state_confirmed": false
+        }
+      },
+      {
+        "index": 16,
+        "action": "read_symbol",
+        "route": "f446re",
+        "elapsed_ms": 345,
+        "result": {
+          "ok": true,
+          "tool": "test_reactor_run",
+          "symbol": "hq727_full_api_arr",
+          "size_bytes": 4,
+          "comparator": {
+            "equals": 4294967295
+          },
+          "value_unsigned": 4294967295,
+          "value_signed": -1,
+          "hex": "ffffffff"
+        }
+      },
+      {
+        "index": 17,
+        "action": "read_symbol",
+        "route": "f446re",
+        "elapsed_ms": 223,
+        "result": {
+          "ok": true,
+          "tool": "test_reactor_run",
+          "symbol": "hq727_candidate_ok",
+          "size_bytes": 4,
+          "comparator": {
+            "equals": 1
+          },
+          "value_unsigned": 1,
+          "value_signed": 1,
+          "hex": "01000000"
+        }
+      },
+      {
+        "index": 18,
+        "action": "debug_stop",
+        "route": "f446re",
+        "elapsed_ms": 213,
+        "result": {
+          "ok": true,
+          "tool": "debug_stop_session",
+          "backend": "openocd",
+          "processes_reaped": true,
+          "safe_state_confirmed": true
+        }
+      },
+      {
+        "index": 19,
+        "action": "uart_close",
+        "route": "f446re_vcp",
+        "elapsed_ms": 92,
+        "result": {
+          "ok": true,
+          "tool": "com_session_stop",
+          "processes_reaped": true,
+          "safe_state_confirmed": true
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "builds": [
+    {
+      "name": "pristine-f446",
+      "sketch": "sketches/timer_wrap",
+      "core": "pristine",
+      "fqbn": "STMicroelectronics:stm32:Nucleo_64:pnum=NUCLEO_F446RE"
+    },
+    {
+      "name": "candidate-f446",
+      "sketch": "sketches/timer_wrap",
+      "core": "patched",
+      "fqbn": "STMicroelectronics:stm32:Nucleo_64:pnum=NUCLEO_F446RE"
+    },
+    {
+      "name": "candidate-g474",
+      "sketch": "sketches/compile_smoke",
+      "core": "patched",
+      "fqbn": "STMicroelectronics:stm32:Nucleo_64:pnum=NUCLEO_G474RE"
+    }
+  ]
+}

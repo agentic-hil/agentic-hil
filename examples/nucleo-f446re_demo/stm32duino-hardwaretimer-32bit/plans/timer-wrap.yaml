@@ -1,0 +1,67 @@
+version: 7
+name: HQ727 F446 HardwareTimer wrap
+steps:
+  # 1–2. A fresh pristine boot per repeat iteration.
+  - action: flash
+    debugger: f446re
+    image_path: validation/hq-727/firmware/out/pristine-f446.elf
+  - action: repeat
+    count: 2
+    steps:
+      - {action: uart_open, port_id: f446re_vcp, clear_buffer: true}
+      - action: debug_start
+        debugger: f446re
+        image_path: validation/hq-727/firmware/out/pristine-f446.elf
+        mode: reset_halt
+      - &measure
+        action: run_until_breakpoint
+        debugger: f446re
+        location: hq727_measurement_complete
+        timeout_s: 15
+      - &console
+        # The breakpoint follows Serial.flush(). Keep the whole raw transcript
+        # in the report and use the explicit symbol comparators for verdicts.
+        action: uart_read
+        port_id: f446re_vcp
+        timeout_s: 5
+      - action: read_symbol
+        debugger: f446re
+        symbol: hq727_baseline_ok
+        size_bytes: 4
+        comparator: {equals: 1}
+      - &stop {action: debug_stop, debugger: f446re}
+      - &close {action: uart_close, port_id: f446re_vcp}
+  # 3–8. The first candidate boot exposes live ARR before the verdict check.
+  - action: flash
+    debugger: f446re
+    image_path: validation/hq-727/firmware/out/candidate-f446.elf
+  - &open {action: uart_open, port_id: f446re_vcp, clear_buffer: true}
+  - &candidate
+    action: debug_start
+    debugger: f446re
+    image_path: validation/hq-727/firmware/out/candidate-f446.elf
+    mode: reset_halt
+  - *measure
+  - *console
+  - &full_arr
+    action: read_symbol
+    debugger: f446re
+    symbol: hq727_full_api_arr
+    size_bytes: 4
+    comparator: {equals: 4294967295}
+  - &candidate_ok
+    action: read_symbol
+    debugger: f446re
+    symbol: hq727_candidate_ok
+    size_bytes: 4
+    comparator: {equals: 1}
+  - *stop
+  - *close
+  - *open
+  - *candidate
+  - *measure
+  - *console
+  - *full_arr
+  - *candidate_ok
+  - *stop
+  - *close

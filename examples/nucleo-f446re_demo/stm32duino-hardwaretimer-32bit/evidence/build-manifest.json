@@ -1,0 +1,32 @@
+{
+  "upstream": "https://github.com/stm32duino/Arduino_Core_STM32",
+  "upstream_sha": "3ceb5e212ca8048055f5cb9d09cef19c0633184b",
+  "arduino_cli": "arduino-cli  Version: 1.6.0 Commit: 50a0e80da Date: 2026-11-10T15:30:50Z",
+  "patch_sha256": "ab466b6730ef41f04ccbe775a748095302892088d4bcda333cea8431c4ea3749",
+  "builds": [
+    {
+      "name": "pristine-f446",
+      "sketch": "sketches/timer_wrap",
+      "core": "pristine",
+      "fqbn": "STMicroelectronics:stm32:Nucleo_64:pnum=NUCLEO_F446RE",
+      "elf": "out/pristine-f446.elf",
+      "elf_sha256": "053c97f2c64be1785ba9809488c21972fa391fc036278817b1e3629904b0c8fa"
+    },
+    {
+      "name": "candidate-f446",
+      "sketch": "sketches/timer_wrap",
+      "core": "patched",
+      "fqbn": "STMicroelectronics:stm32:Nucleo_64:pnum=NUCLEO_F446RE",
+      "elf": "out/candidate-f446.elf",
+      "elf_sha256": "2346632e3ead7c0ca726fa178d05180e324afc614fa54ff09ecbe6673ba43d55"
+    },
+    {
+      "name": "candidate-g474",
+      "sketch": "sketches/compile_smoke",
+      "core": "patched",
+      "fqbn": "STMicroelectronics:stm32:Nucleo_64:pnum=NUCLEO_G474RE",
+      "elf": "out/candidate-g474.elf",
+      "elf_sha256": "98b5d4ce8d7d06f52f7be8a03b297dc08a845b72b0e6950ab465cb8ec382dbf0"
+    }
+  ]
+}

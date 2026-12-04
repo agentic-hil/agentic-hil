@@ -1,0 +1,11 @@
+{
+  "source": "https://api.github.com/repos/stm32duino/Arduino_Core_STM32/branches/main",
+  "observed_at": "2026-12-04T08:33:52Z",
+  "ref": "refs/heads/main",
+  "commit": "3ceb5e212ca8048055f5cb9d09cef19c0633184b",
+  "tree": "6e11f6f357249ef5de8addd04756620f15a8b426",
+  "verified_file_blobs": {
+    "cores/arduino/stm32/HardwareTimer.cpp": "504bc350fb221ef8d962713886948078642c0761",
+    "libraries/SrcWrapper/inc/HardwareTimer.h": "356e5c62c90ba9696b0483d36c919f9f05fbfa88"
+  }
+}

@@ -1,0 +1,6 @@
+# The evidence, the plan and both patches are checked byte for byte against
+# recorded SHA-256 sums and console captures: no line-ending conversion.
+evidence/** -text
+plans/** -text
+firmware/core/*.patch -text
+stm32examples.patch -text
