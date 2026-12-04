@@ -1,0 +1,11 @@
+Frequency = 0    Dutycycle = 0
+Frequency = 2000    Dutycycle = 25
+Frequency = 2000    Dutycycle = 25
+Frequency = 2000    Dutycycle = 25
+Frequency = 2000    Dutycycle = 25
+Frequency = 2000    Dutycycle = 25
+Frequency = 2000    Dutycycle = 25
+Frequency = 2000    Dutycycle = 25
+Frequency = 2000    Dutycycle = 25
+Frequency = 2000    Dutycycle = 25
+Frequency = 2000    Dutycycle = 25

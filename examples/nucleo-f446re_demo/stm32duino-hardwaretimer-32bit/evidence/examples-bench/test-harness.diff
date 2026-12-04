@@ -1,0 +1,116 @@
+--- InputCapture.ino (patched example)
++++ sketches/ic_2khz/ic_2khz.ino
+@@ -15,7 +15,7 @@
+ #error "Due to API change, this sketch is compatible with STM32_CORE_VERSION  >= 0x01090000"
+ #endif
+ 
+-#define pin  D2
++#define pin  PB10  // bench test: was D2; PB10 = TIM2_CH3, jumpered to PC7
+ 
+ uint32_t channel;
+ volatile uint32_t FrequencyMeasured, LastCapture = 0, CurrentCapture;
+@@ -84,6 +84,17 @@
+ 
+   // Compute this scale factor only once
+   input_freq = MyTim->getTimerClkFreq() / MyTim->getPrescaleFactor();
++
++  // --- Bench test only, not part of the example ---
++  // Signal source 2 kHz, 25 %: TIM3_CH2 PWM1 on PC7, jumpered to PB10
++  // (CN10-19 <-> CN10-25). Period 1 * 45000 TIM3 ticks, high time
++  // 1 * 11250 ticks; TIM2 and TIM3 share the APB1 timer clock.
++  HardwareTimer *Gen = new HardwareTimer(TIM3);
++  Gen->setMode(2, TIMER_OUTPUT_COMPARE_PWM1, PC7);
++  Gen->setPrescaleFactor(1);
++  Gen->setOverflow(45000, TICK_FORMAT);
++  Gen->setCaptureCompare(2, 11250, TICK_COMPARE_FORMAT);
++  Gen->resume();
+ }
+ 
+ 
+--- InputCapture.ino (patched example)
++++ sketches/ic_1hz/ic_1hz.ino
+@@ -15,7 +15,7 @@
+ #error "Due to API change, this sketch is compatible with STM32_CORE_VERSION  >= 0x01090000"
+ #endif
+ 
+-#define pin  D2
++#define pin  PB10  // bench test: was D2; PB10 = TIM2_CH3, jumpered to PC7
+ 
+ uint32_t channel;
+ volatile uint32_t FrequencyMeasured, LastCapture = 0, CurrentCapture;
+@@ -84,6 +84,17 @@
+ 
+   // Compute this scale factor only once
+   input_freq = MyTim->getTimerClkFreq() / MyTim->getPrescaleFactor();
++
++  // --- Bench test only, not part of the example ---
++  // Signal source 1 Hz, 25 %: TIM3_CH2 PWM1 on PC7, jumpered to PB10
++  // (CN10-19 <-> CN10-25). Period 1500 * 60000 TIM3 ticks, high time
++  // 1500 * 15000 ticks; TIM2 and TIM3 share the APB1 timer clock.
++  HardwareTimer *Gen = new HardwareTimer(TIM3);
++  Gen->setMode(2, TIMER_OUTPUT_COMPARE_PWM1, PC7);
++  Gen->setPrescaleFactor(1500);
++  Gen->setOverflow(60000, TICK_FORMAT);
++  Gen->setCaptureCompare(2, 15000, TICK_COMPARE_FORMAT);
++  Gen->resume();
+ }
+ 
+ 
+--- Frequency_Dutycycle_measurement.ino (patched example)
++++ sketches/fd_2khz/fd_2khz.ino
+@@ -17,7 +17,7 @@
+ #error "Due to API change, this sketch is compatible with STM32_CORE_VERSION  >= 0x01090000"
+ #endif
+ 
+-#define pin  D2
++#define pin  PB10  // bench test: was D2; PB10 = TIM2_CH3, jumpered to PC7
+ 
+ uint32_t channelRising, channelFalling;
+ volatile uint32_t FrequencyMeasured, DutycycleMeasured, LastPeriodCapture = 0, CurrentCapture;
+@@ -127,6 +127,17 @@
+ 
+   // Compute this scale factor only once
+   input_freq = MyTim->getTimerClkFreq() / MyTim->getPrescaleFactor();
++
++  // --- Bench test only, not part of the example ---
++  // Signal source 2 kHz, 25 %: TIM3_CH2 PWM1 on PC7, jumpered to PB10
++  // (CN10-19 <-> CN10-25). Period 1 * 45000 TIM3 ticks, high time
++  // 1 * 11250 ticks; TIM2 and TIM3 share the APB1 timer clock.
++  HardwareTimer *Gen = new HardwareTimer(TIM3);
++  Gen->setMode(2, TIMER_OUTPUT_COMPARE_PWM1, PC7);
++  Gen->setPrescaleFactor(1);
++  Gen->setOverflow(45000, TICK_FORMAT);
++  Gen->setCaptureCompare(2, 11250, TICK_COMPARE_FORMAT);
++  Gen->resume();
+ }
+ 
+ 
+--- Frequency_Dutycycle_measurement.ino (patched example)
++++ sketches/fd_1hz/fd_1hz.ino
+@@ -17,7 +17,7 @@
+ #error "Due to API change, this sketch is compatible with STM32_CORE_VERSION  >= 0x01090000"
+ #endif
+ 
+-#define pin  D2
++#define pin  PB10  // bench test: was D2; PB10 = TIM2_CH3, jumpered to PC7
+ 
+ uint32_t channelRising, channelFalling;
+ volatile uint32_t FrequencyMeasured, DutycycleMeasured, LastPeriodCapture = 0, CurrentCapture;
+@@ -127,6 +127,17 @@
+ 
+   // Compute this scale factor only once
+   input_freq = MyTim->getTimerClkFreq() / MyTim->getPrescaleFactor();
++
++  // --- Bench test only, not part of the example ---
++  // Signal source 1 Hz, 25 %: TIM3_CH2 PWM1 on PC7, jumpered to PB10
++  // (CN10-19 <-> CN10-25). Period 1500 * 60000 TIM3 ticks, high time
++  // 1500 * 15000 ticks; TIM2 and TIM3 share the APB1 timer clock.
++  HardwareTimer *Gen = new HardwareTimer(TIM3);
++  Gen->setMode(2, TIMER_OUTPUT_COMPARE_PWM1, PC7);
++  Gen->setPrescaleFactor(1500);
++  Gen->setOverflow(60000, TICK_FORMAT);
++  Gen->setCaptureCompare(2, 15000, TICK_COMPARE_FORMAT);
++  Gen->resume();
+ }
+ 
+ 

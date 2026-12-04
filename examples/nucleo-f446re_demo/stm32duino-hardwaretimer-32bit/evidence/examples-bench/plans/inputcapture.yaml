@@ -1,0 +1,127 @@
+version: 7
+name: HQ727 STM32Examples InputCapture on F446 (PB10 capture, PC7 source)
+steps:
+- action: flash
+  debugger: f446re
+  image_path: out/ic-2khz-pristine.elf
+  reset_after_flash: true
+- action: uart_open
+  port_id: f446re_vcp
+  clear_buffer: true
+- action: reset
+  debugger: f446re
+  mode: run
+- action: repeat
+  count: 1
+  steps:
+  - action: delay
+    port_id: f446re_vcp
+    duration_ms: 10000
+  - action: uart_read
+    port_id: f446re_vcp
+    timeout_s: 2
+- action: delay
+  port_id: f446re_vcp
+  duration_ms: 3000
+- action: uart_read
+  port_id: f446re_vcp
+  timeout_s: 2
+  comparator: &id001
+    pattern: (?m)^Frequency = (\d+)\r?$
+    range:
+      min: 1999
+      max: 2001
+- action: uart_close
+  port_id: f446re_vcp
+- action: flash
+  debugger: f446re
+  image_path: out/ic-2khz-patched.elf
+  reset_after_flash: true
+- action: uart_open
+  port_id: f446re_vcp
+  clear_buffer: true
+- action: reset
+  debugger: f446re
+  mode: run
+- action: repeat
+  count: 1
+  steps:
+  - action: delay
+    port_id: f446re_vcp
+    duration_ms: 10000
+  - action: uart_read
+    port_id: f446re_vcp
+    timeout_s: 2
+- action: delay
+  port_id: f446re_vcp
+  duration_ms: 3000
+- action: uart_read
+  port_id: f446re_vcp
+  timeout_s: 2
+  comparator: *id001
+- action: uart_close
+  port_id: f446re_vcp
+- action: flash
+  debugger: f446re
+  image_path: out/ic-1hz-pristine.elf
+  reset_after_flash: true
+- action: uart_open
+  port_id: f446re_vcp
+  clear_buffer: true
+- action: reset
+  debugger: f446re
+  mode: run
+- action: repeat
+  count: 1
+  steps:
+  - action: delay
+    port_id: f446re_vcp
+    duration_ms: 10000
+  - action: uart_read
+    port_id: f446re_vcp
+    timeout_s: 2
+- action: delay
+  port_id: f446re_vcp
+  duration_ms: 3000
+- action: uart_read
+  port_id: f446re_vcp
+  timeout_s: 2
+  comparator:
+    pattern: (?m)^Frequency = (\d+)\r?$
+    range:
+      min: 0
+      max: 0
+- action: uart_close
+  port_id: f446re_vcp
+- action: flash
+  debugger: f446re
+  image_path: out/ic-1hz-patched.elf
+  reset_after_flash: true
+- action: uart_open
+  port_id: f446re_vcp
+  clear_buffer: true
+- action: reset
+  debugger: f446re
+  mode: run
+- action: repeat
+  count: 11
+  steps:
+  - action: delay
+    port_id: f446re_vcp
+    duration_ms: 10000
+  - action: uart_read
+    port_id: f446re_vcp
+    timeout_s: 2
+- action: delay
+  port_id: f446re_vcp
+  duration_ms: 3000
+- action: uart_read
+  port_id: f446re_vcp
+  timeout_s: 2
+  comparator:
+    pattern: (?m)^Frequency = (\d+)\r?$
+    range:
+      min: 1
+      max: 1
+- action: uart_close
+  port_id: f446re_vcp

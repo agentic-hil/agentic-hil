@@ -1,0 +1,72 @@
+{
+  "upstream": "https://github.com/stm32duino/Arduino_Core_STM32",
+  "upstream_sha": "3ceb5e212ca8048055f5cb9d09cef19c0633184b",
+  "arduino_cli": "arduino-cli  Version: 1.6.0 Commit: 50a0e80da Date: 2026-11-10T15:30:50Z",
+  "patch_sha256": "2f85970fc5b21aa6c8a25cc4a7a636ef91b9bea02f2f836814f1f7635410e9be",
+  "builds": [
+    {
+      "name": "ic-2khz-patched",
+      "sketch": "sketches/ic_2khz",
+      "core": "patched",
+      "fqbn": "STMicroelectronics:stm32:Nucleo_64:pnum=NUCLEO_F446RE",
+      "elf": "out/ic-2khz-patched.elf",
+      "elf_sha256": "b67736cf07365d21adb4df28fca3423d209d5f52e1a3f9b7f98befafef9c6a33"
+    },
+    {
+      "name": "ic-1hz-patched",
+      "sketch": "sketches/ic_1hz",
+      "core": "patched",
+      "fqbn": "STMicroelectronics:stm32:Nucleo_64:pnum=NUCLEO_F446RE",
+      "elf": "out/ic-1hz-patched.elf",
+      "elf_sha256": "30f1d5f61c8a8b3b9b7749f72f3b049d7c3d4cbce95255bf12fc0b050d799ca6"
+    },
+    {
+      "name": "fd-2khz-patched",
+      "sketch": "sketches/fd_2khz",
+      "core": "patched",
+      "fqbn": "STMicroelectronics:stm32:Nucleo_64:pnum=NUCLEO_F446RE",
+      "elf": "out/fd-2khz-patched.elf",
+      "elf_sha256": "5300fd50f5137c557d435c703fc98c2ad19f44f29024ca38bf528d458de1bf7a"
+    },
+    {
+      "name": "fd-1hz-patched",
+      "sketch": "sketches/fd_1hz",
+      "core": "patched",
+      "fqbn": "STMicroelectronics:stm32:Nucleo_64:pnum=NUCLEO_F446RE",
+      "elf": "out/fd-1hz-patched.elf",
+      "elf_sha256": "1179ca8138c9f97c693b70af216cdc1f5f6c93dbabd105ec0f39163ca4d9e78d"
+    },
+    {
+      "name": "ic-2khz-pristine",
+      "sketch": "sketches/ic_2khz",
+      "core": "pristine",
+      "fqbn": "STMicroelectronics:stm32:Nucleo_64:pnum=NUCLEO_F446RE",
+      "elf": "out/ic-2khz-pristine.elf",
+      "elf_sha256": "8926b0d5b45dfe0bfa352ff600e405dacd1c07ae310720c6695f5c02ea96f645"
+    },
+    {
+      "name": "ic-1hz-pristine",
+      "sketch": "sketches/ic_1hz",
+      "core": "pristine",
+      "fqbn": "STMicroelectronics:stm32:Nucleo_64:pnum=NUCLEO_F446RE",
+      "elf": "out/ic-1hz-pristine.elf",
+      "elf_sha256": "51bab3142a0ab24876b17bf36175b81906a6296e8bb6ce287b679818d74dfb76"
+    },
+    {
+      "name": "fd-2khz-pristine",
+      "sketch": "sketches/fd_2khz",
+      "core": "pristine",
+      "fqbn": "STMicroelectronics:stm32:Nucleo_64:pnum=NUCLEO_F446RE",
+      "elf": "out/fd-2khz-pristine.elf",
+      "elf_sha256": "28becac0f5210bd19407fcd36938c54aa5a1cbdd13f98a04778e513ec653644c"
+    },
+    {
+      "name": "fd-1hz-pristine",
+      "sketch": "sketches/fd_1hz",
+      "core": "pristine",
+      "fqbn": "STMicroelectronics:stm32:Nucleo_64:pnum=NUCLEO_F446RE",
+      "elf": "out/fd-1hz-pristine.elf",
+      "elf_sha256": "93eb7d4304e3b48a70ed1d30330b0dfc4b6fadb7295faa329ebd6c0a35904182"
+    }
+  ]
+}

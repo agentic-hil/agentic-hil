@@ -146,6 +146,10 @@ The analyzer checks the comparators and cleanup, validates the four UART
 captures and reconstructs both raw timestamps. It reports the expected
 interval and both measured deltas, modulo ARR + 1 and modulo counter width.
 
+### Example sketches on the board
+
+Both capture sketches from [stm32examples.patch](stm32examples.patch) also ran on this F446 (jobs `job-486ca2795e0168e0` and `job-89174b70ba197bf1`, both `ok`). A TIM3_CH2 source on PC7 drove the PB10 capture input at 2 kHz and at 1 Hz, both with 25 % duty. With the unmodified core the sketches print 2000 Hz / 25 % at 2 kHz and 0 at 1 Hz. With the patched core they print 1 Hz / 25 % in 110 of 110 lines across two TIM2 wraps. For the test, only the input pin (D2 to PB10) and the signal source were changed; [test-harness.diff](evidence/examples-bench/test-harness.diff) shows the difference to the submitted examples. Details: [evidence/examples-bench/results.md](evidence/examples-bench/results.md).
+
 ## The product-gate run
 
 After the diagnostic run (job `job-82c3a6629987f573`, run
@@ -176,6 +180,8 @@ is kept byte for byte (SHA-256
 
 ## Redactions
 
+The two job reports in `evidence/examples-bench/` are redacted the same way (local paths and the probe serial).
+
 The three files in `evidence/gate-job-0a882127aabd77d7/` are redacted copies.
 Local paths of the bench host were replaced by `<runner-state>`,
 `<config-dir>`, `<bench-host>` and `<home>`, and the serial number of the
@@ -205,6 +211,7 @@ All other files are byte-identical to the private record.
 | [evidence/diagnostic-measurements.csv](evidence/diagnostic-measurements.csv) | the before/after table, 280 pairs |
 | [evidence/diagnostic-report.json](evidence/diagnostic-report.json) | the diagnostic run's report |
 | [evidence/gate-job-0a882127aabd77d7/](evidence/gate-job-0a882127aabd77d7/) | the product-gate run (redacted, see above) |
+| [evidence/examples-bench/](evidence/examples-bench/) | the STM32Examples sketches on the board (reports redacted) |
 | `evidence/*.uart.txt` | the four console captures |
 | [evidence/build-manifest.json](evidence/build-manifest.json) | upstream pin, Arduino CLI, patch and image hashes |
 | [evidence/upstream-main.json](evidence/upstream-main.json) | the observation of upstream `main` and the verified file blobs |
