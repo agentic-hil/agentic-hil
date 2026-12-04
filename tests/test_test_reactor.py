@@ -2803,7 +2803,9 @@ def test_uart_open_wait_stops_on_identity_mismatch(tmp_path: Path, monkeypatch: 
     if result.get("error_type") != "com_port_identity_mismatch":
         raise AssertionError("uart_open did not report com_port_identity_mismatch for a different serial number")
     assert board.opens == 0
-    assert result["steps"][0]["result"]["waited_present_s"] < min(scaled_time_bound(1.0), wait_window / 4)
+    # Allow timing slack up to a quarter of the configured window.
+    base_ceiling = min(1.0, wait_window / (4 * scaled_time_bound(1.0)))
+    assert result["steps"][0]["result"]["waited_present_s"] < scaled_time_bound(base_ceiling)
 
 
 def test_plan_v7_refuses_uart_open_wait_present_s(tmp_path: Path) -> None:
