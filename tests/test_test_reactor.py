@@ -14,6 +14,7 @@ from parameter_rows import check_parameter_rows, parameter_rows
 from support import scaled_time_bound
 from test_flash_capture import Board, BoardBackend
 
+from agentic_hil import comports
 from agentic_hil.backends.gdbdebug import decode_symbol_value
 from agentic_hil.cli import build_parser, entrypoint
 from agentic_hil.config import ConfigError, load_config
@@ -2734,6 +2735,89 @@ def test_uart_open_refuses_a_non_boolean_clean_buffer(tmp_path: Path) -> None:
     assert refused.value.error_type == "test_config_invalid"
     assert refused.value.details["field"] == "steps[0].clear_buffer"
     assert refused.value.details["validator"] == "type"
+
+
+UART_WAIT_SERIAL = "REACTOR-WAIT-BOARD"
+
+
+def run_uart_open_presence_plan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wait_window: float, serials: tuple[str | None, ...],
+) -> tuple[dict, Board, int]:
+    device = "COM_REACTOR_WAIT"
+    config_path = write_config(
+        tmp_path, com_ports_yaml=f"com_ports:\n  dut_uart:\n    device: {device}\n    serial_number: {UART_WAIT_SERIAL}\n",
+    )
+    plan_path = write_test_config(
+        tmp_path,
+        f"version: 8\nsteps:\n  - {{port_id: dut_uart, action: uart_open, wait_present_s: {wait_window}}}\n",
+    )
+    board = Board()
+    monkeypatch.setitem(sys.modules, "serial", SimpleNamespace(Serial=board.construct))
+    scripted_serials = iter(serials)
+    listing_reads = 0
+
+    def list_ports(tool: str = "com_ports_available") -> dict:
+        nonlocal listing_reads
+        listing_reads += 1
+        # The final listing persists for the session start's own identity check.
+        serial = next(scripted_serials, serials[-1])
+        return {"ok": True, "tool": tool, "ports": [] if serial is None else [{"device": device, "serial_number": serial}]}
+
+    monkeypatch.setattr(comports, "list_available_com_ports", list_ports)
+    config = load_config(str(config_path))
+    service = AgenticHILToolService(config)
+    try:
+        result = TestReactor(config, service).run(load_test_config(str(plan_path), str(tmp_path)))
+    finally:
+        service.close()
+    return result, board, listing_reads
+
+
+def test_uart_open_waits_for_matching_port(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    wait_window = scaled_time_bound(2.0)
+    result, board, listing_reads = run_uart_open_presence_plan(tmp_path, monkeypatch, wait_window, (None, None, UART_WAIT_SERIAL))
+
+    if result["ok"] is not True:
+        raise AssertionError("uart_open did not succeed when the matching port appeared within the window")
+    assert board.opens == 1
+    assert 0 < result["steps"][0]["result"]["waited_present_s"] < wait_window
+    assert listing_reads >= 3
+
+
+def test_uart_open_wait_times_out_when_port_is_absent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    wait_window = 0.5
+    result, board, _ = run_uart_open_presence_plan(tmp_path, monkeypatch, wait_window, (None,))
+
+    if result.get("error_type") != "com_port_identity_unverified":
+        raise AssertionError("uart_open did not report com_port_identity_unverified for a port absent throughout the window")
+    step_result = result["steps"][0]["result"]
+    assert step_result["identity"]["status"] == "port_not_enumerated"
+    assert board.opens == 0
+    assert wait_window <= step_result["waited_present_s"] < scaled_time_bound(1.0)
+
+
+def test_uart_open_wait_stops_on_identity_mismatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    wait_window = 10.0
+    result, board, _ = run_uart_open_presence_plan(tmp_path, monkeypatch, wait_window, ("REACTOR-WAIT-OTHER-BOARD",))
+
+    if result.get("error_type") != "com_port_identity_mismatch":
+        raise AssertionError("uart_open did not report com_port_identity_mismatch for a different serial number")
+    assert board.opens == 0
+    assert result["steps"][0]["result"]["waited_present_s"] < min(scaled_time_bound(1.0), wait_window / 4)
+
+
+def test_plan_v7_refuses_uart_open_wait_present_s(tmp_path: Path) -> None:
+    path = write_test_config(tmp_path, "version: 7\nsteps:\n  - {port_id: dut_uart, action: uart_open, wait_present_s: 0.5}\n")
+
+    try:
+        load_test_config(str(path), str(tmp_path))
+    except ConfigError as refused:
+        assert refused.error_type == "test_config_invalid"
+        assert refused.details["value"] == "wait_present_s"
+        assert refused.details["plan_version"] == 7
+        assert refused.details["requires_plan_version"] == 8
+    else:
+        raise AssertionError("the loader accepted wait_present_s in a version 7 plan")
 
 
 def test_uart_expect_pattern_matches_a_value_split_across_two_reads(tmp_path: Path) -> None:
