@@ -19,6 +19,9 @@ README = REPOSITORY_ROOT / "README.md"
 REACH_HEADING = "## Reach the tools through the MCP server"
 VERSION_CHECK = "agentic-hil --version"
 INSTALLED_LABEL = "**Installed but not loaded:**"
+UNREGISTERED_LABEL = "**Installed but not registered:**"
+REGISTRATION_CHECK = "claude mcp get agentic-hil"
+AGENT_INSTALL = "agentic-hil agent-install --agent claude"
 NOT_INSTALLED_LABEL = "**Not installed:**"
 MARKETPLACE_ADD = "/plugin marketplace add agentic-hil/agentic-hil"
 MARKETPLACE_INSTALL = "/plugin install agentic-hil@agentic-hil"
@@ -44,7 +47,8 @@ def _section(text: str) -> str:
 def _branch(section: str, label: str) -> str:
     """One branch of the section: from its label to the next branch label, or to the section end."""
     start = section.find(label)
-    later = [at for at in (section.find(INSTALLED_LABEL), section.find(NOT_INSTALLED_LABEL)) if at > start]
+    labels = (INSTALLED_LABEL, UNREGISTERED_LABEL, NOT_INSTALLED_LABEL)
+    later = [at for at in (section.find(label) for label in labels) if at > start]
     return section[start : min(later, default=len(section))]
 
 
@@ -70,6 +74,25 @@ def _gives_the_install_line(text: str) -> bool:
         return False
     installed = _branch(section, INSTALLED_LABEL)
     return "restart" in installed.lower() and not any(line in installed for line in INSTALL_LINES)
+
+
+def _sends_an_unregistered_server_to_agent_install(text: str) -> bool:
+    """Whether the shared section checks the registration first and names agent-install for a missing one.
+
+    `agentic-hil --version` only proves that a package is installed. The section checks
+    `claude mcp get agentic-hil` before it, and the branch for an installed but
+    unregistered server gives `agentic-hil agent-install --agent claude` and then a restart.
+    """
+    section = _section(text)
+    if REGISTRATION_CHECK not in section or UNREGISTERED_LABEL not in section:
+        return False
+    if section.find(REGISTRATION_CHECK) > section.find(VERSION_CHECK):
+        return False
+    branch = _branch(section, UNREGISTERED_LABEL)
+    at = branch.find(AGENT_INSTALL)
+    if at == -1:
+        return False
+    return any(word in branch[at:].lower() for word in RESTART_WORDS)
 
 
 def _readme_passage(text: str) -> str:
@@ -123,3 +146,16 @@ def test_the_readme_plugin_passage_states_the_skills_steps() -> None:
     text = README.read_text(encoding="utf-8")
     if not _readme_passage_states_the_steps(text):
         raise AssertionError("the README plugin passage does not state the install line")
+
+
+def test_the_skill_sends_an_unregistered_server_to_agent_install() -> None:
+    """A package without an MCP registration is not fixed by a restart.
+
+    Both copies of the shared section check `claude mcp get agentic-hil` before
+    `agentic-hil --version` and give `agentic-hil agent-install --agent claude` for a
+    server that is installed but not registered, or registered with a command that
+    does not start.
+    """
+    copies = (PLUGIN_SKILL.read_text(encoding="utf-8"), PACKAGED_SKILL.read_text(encoding="utf-8"))
+    if not all(_sends_an_unregistered_server_to_agent_install(text) for text in copies):
+        raise AssertionError("the skill does not send an unregistered server to agent-install")

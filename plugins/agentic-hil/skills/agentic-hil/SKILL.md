@@ -190,13 +190,23 @@ command, with the configuration file, or with the CLI.
 Use the `agentic-hil` MCP server, not the command line. That is the interface
 `setup` registers, the one an operator can reason about, and the one whose calls
 are coordinated and reported as hardware actions. Agent CLIs load MCP servers
-when they start, so when the server is missing, check the command first with
-`agentic-hil --version`. That check tells two cases apart, and each has its own
-step. Never answer the hardware question another way.
+when they start, so when the server is missing, check the registration first.
+In Claude Code that is `claude mcp get agentic-hil`; other agent CLIs list their
+MCP servers in their own way. Then check the command with
+`agentic-hil --version`. Together the two checks tell three cases apart, and
+each has its own step. `agentic-hil --version` alone proves only that a package
+is installed, not that this agent can start the server. Never answer the
+hardware question another way.
 
-- **Installed but not loaded:** `agentic-hil --version` prints a version, so the
-  server was installed but is not loaded yet, typically in the session that just
-  installed it. Say so and ask the user to restart the agent.
+- **Installed but not loaded:** the registration exists and names an
+  `agentic-hil` command that starts (`claude mcp get agentic-hil` does not
+  report `Failed to connect`), typically in the session that just installed it.
+  Say so and ask the user to restart the agent.
+- **Installed but not registered:** `claude mcp get agentic-hil` finds no
+  server, or reports `Failed to connect`, while `agentic-hil --version` prints a
+  version. A restart alone does not help. Ask the user to run
+  `agentic-hil agent-install --agent claude` (user scope), then to restart the
+  agent.
 - **Not installed:** `agentic-hil --version` is not found, so the package was
   never installed and no restart brings the server. Give the user the installer
   line for their system as the one step, then a new session. On Linux and macOS
