@@ -190,9 +190,20 @@ command, with the configuration file, or with the CLI.
 Use the `agentic-hil` MCP server, not the command line. That is the interface
 `setup` registers, the one an operator can reason about, and the one whose calls
 are coordinated and reported as hardware actions. Agent CLIs load MCP servers
-when they start, so when the server is missing (typically in the session that
-just installed it), say so and ask the user to restart the agent rather than
-answering the hardware question another way.
+when they start, so when the server is missing, check the command first with
+`agentic-hil --version`. That check tells two cases apart, and each has its own
+step. Never answer the hardware question another way.
+
+- **Installed but not loaded:** `agentic-hil --version` prints a version, so the
+  server was installed but is not loaded yet, typically in the session that just
+  installed it. Say so and ask the user to restart the agent.
+- **Not installed:** `agentic-hil --version` is not found, so the package was
+  never installed and no restart brings the server. Give the user the installer
+  line for their system as the one step, then a new session. On Linux and macOS
+  the line is `curl -LsSf https://agentic-hil.github.io/install.sh | sh`. On
+  Windows, in PowerShell, it is `irm https://agentic-hil.github.io/install.ps1 | iex`.
+  The installer installs the package and registers this server at user level,
+  and the tools arrive in the new session.
 
 The CLI installs, configures, and diagnoses: `agentic-hil agent-install`,
 `agentic-hil init`, `agentic-hil setup`, and `agentic-hil doctor` report what is

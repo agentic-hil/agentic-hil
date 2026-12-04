@@ -43,7 +43,17 @@ For a guided first run, try [the STM32 starter](https://github.com/agentic-hil/s
 
 Claude Code can also install the skill from the plugin marketplace:
 `/plugin marketplace add agentic-hil/agentic-hil`, then `/plugin install agentic-hil@agentic-hil`.
-The install command above still provides and registers the MCP server, with a verified absolute executable path outside your repository.
+The plugin carries the skill only. If Agentic HIL is not installed yet, also run the installer line for your system:
+
+```bash
+curl -LsSf https://agentic-hil.github.io/install.sh | sh
+```
+
+```powershell
+irm https://agentic-hil.github.io/install.ps1 | iex
+```
+
+Then start a new session. The installer registers the MCP server once, at user level, with a verified absolute executable path outside your repository.
 
 See [installation](docs/installation.md) for `cmd.exe`, registering one agent, using your own package manager, setting up an attached bench, optional components, and upgrades. The same installer command can repair an installation when `agentic-hil upgrade` fails. [Troubleshooting](TROUBLESHOOTING.md) covers startup problems.
 
