@@ -306,8 +306,10 @@ def test_defmt_plan_timeout_and_generated_references(service: AgenticHILToolServ
     ))
 
     contract = (Path(__file__).resolve().parents[1] / "docs" / "test-plan-contract.md").read_text(encoding="utf-8")
-    if "`version:` (2, 3, 4, 5, 6 or 7)" not in contract:
-        raise AssertionError("contract page omits supported plan versions 6 and 7")
+    versions = sorted(schema["properties"]["version"]["enum"])
+    listed = f"`version:` ({', '.join(str(version) for version in versions[:-1])} or {versions[-1]})"
+    if listed not in contract:
+        raise AssertionError(f"contract page does not list every supported plan version: expected {listed!r}")
 
     paragraphs = re.split(r"\n\s*\n", contract)
     actions = [paragraph for paragraph in paragraphs if "`uart_open`" in paragraph and "`uart_write`" in paragraph]
