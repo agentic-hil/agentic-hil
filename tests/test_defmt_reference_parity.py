@@ -131,7 +131,49 @@ def test_reference_decoder_lock_has_no_chrono_and_takes_defmt_decoder_from_the_p
     assert decoders == [("1.2.0", PINNED_SOURCE)]
 
 
-@pytest.mark.parametrize("case", ["pinned", "crates_io", "other_rev", "branch", "other_version"])
+CRATES_IO_VERSION, CRATES_IO_SOURCE = REFUSED_DECODER_LOCKS["crates_io"]
+# Locks holding the pinned entry and a crates.io defmt-decoder entry. TOML reads the unspaced
+# spelling of an entry exactly as it reads the Cargo-spaced one, so the guard must refuse both.
+TWO_DECODER_LOCKS = {
+    "pinned_and_crates_io": f"""version = 4
+
+[[package]]
+name = "defmt-decoder"
+version = "1.2.0"
+source = "{PINNED_SOURCE}"
+
+[[package]]
+name = "defmt-decoder"
+version = "{CRATES_IO_VERSION}"
+source = "{CRATES_IO_SOURCE}"
+""",
+    "pinned_and_crates_io_unspaced": f"""version = 4
+
+[[package]]
+name = "defmt-decoder"
+version = "1.2.0"
+source = "{PINNED_SOURCE}"
+
+[[package]]
+name="defmt-decoder"
+version="{CRATES_IO_VERSION}"
+source="{CRATES_IO_SOURCE}"
+""",
+}
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "pinned",
+        "crates_io",
+        "other_rev",
+        "branch",
+        "other_version",
+        "pinned_and_crates_io",
+        "pinned_and_crates_io_unspaced",
+    ],
+)
 def test_verify_accepts_only_the_pinned_decoder_source(case, tmp_path, monkeypatch):
     monkeypatch.setattr(defmt_reference.shutil, "which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(defmt_reference, "run_command", refuse_command)
@@ -142,12 +184,15 @@ def test_verify_accepts_only_the_pinned_decoder_source(case, tmp_path, monkeypat
         with pytest.raises(CommandRan):
             defmt_reference.verify(evidence, target, write=False)
         return
-    version, source = REFUSED_DECODER_LOCKS[case]
     lock = tmp_path / "Cargo.lock"
-    lock.write_text(
-        f'version = 4\n\n[[package]]\nname = "defmt-decoder"\nversion = "{version}"\nsource = "{source}"\n',
-        encoding="utf-8",
-    )
+    if case in TWO_DECODER_LOCKS:
+        lock.write_text(TWO_DECODER_LOCKS[case], encoding="utf-8")
+    else:
+        version, source = REFUSED_DECODER_LOCKS[case]
+        lock.write_text(
+            f'version = 4\n\n[[package]]\nname = "defmt-decoder"\nversion = "{version}"\nsource = "{source}"\n',
+            encoding="utf-8",
+        )
     monkeypatch.setitem(defmt_reference.ORACLE_FILES, "decoder_cargo_lock", lock)
 
     assert defmt_reference.verify(evidence, target, write=False) == 1

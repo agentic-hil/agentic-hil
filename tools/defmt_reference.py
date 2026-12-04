@@ -14,12 +14,16 @@ import hashlib
 import json
 import os
 import platform
-import re
 import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.10 reads the lock through tomli, which pyproject.toml declares
+    import tomli as tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures" / "defmt"
@@ -144,16 +148,13 @@ def run_command(command: list[str], *, cwd: Path, environment: dict[str, str]) -
 
 
 def locked_decoder_packages(lockfile: Path) -> list[tuple[str | None, str | None]]:
-    """The (version, source) of every defmt-decoder package in a Cargo.lock file, in file order."""
-    text = lockfile.read_text(encoding="utf-8")
-    decoders = []
-    for match in re.finditer(r"(?ms)^\[\[package\]\]\s*\n(.*?)(?=^\[\[package\]\]|\Z)", text):
-        package = match.group(1)
-        if re.search(r'^name = "defmt-decoder"$', package, re.MULTILINE):
-            version = re.search(r'^version = "([^"]+)"$', package, re.MULTILINE)
-            source = re.search(r'^source = "([^"]+)"$', package, re.MULTILINE)
-            decoders.append((version.group(1) if version else None, source.group(1) if source else None))
-    return decoders
+    """The (version, source) of every defmt-decoder package in a Cargo.lock file, parsed as TOML, in file order."""
+    lock = tomllib.loads(lockfile.read_text(encoding="utf-8"))
+    return [
+        (package.get("version"), package.get("source"))
+        for package in lock.get("package", [])
+        if package.get("name") == "defmt-decoder"
+    ]
 
 
 def official_records(decoder: Path, image: Path, stream_path: Path) -> list[dict]:
@@ -202,7 +203,11 @@ def verify(evidence_path: Path, target_dir: Path, *, write: bool) -> int:
         return 2
 
     before_hashes = {name: file_hash(path) for name, path in ORACLE_FILES.items()}
-    decoders = locked_decoder_packages(ORACLE_FILES["decoder_cargo_lock"])
+    try:
+        decoders = locked_decoder_packages(ORACLE_FILES["decoder_cargo_lock"])
+    except tomllib.TOMLDecodeError as error:
+        print(f"reference Cargo.lock is not valid TOML: {error}", file=sys.stderr)
+        return 1
     if decoders != [(DECODER_VERSION, DECODER_SOURCE)]:
         print(
             f"reference Cargo.lock must lock exactly one defmt-decoder {DECODER_VERSION!r} from {DECODER_SOURCE!r}, "
