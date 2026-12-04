@@ -2,13 +2,40 @@
 
 from __future__ import annotations
 
+import re
 import sys
 from copy import deepcopy
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 import defmt_reference  # noqa: E402, I001
+
+
+ROOT = Path(__file__).resolve().parents[1]
+DECODER_DIR = ROOT / "tests" / "fixtures" / "defmt" / "reference-decoder"
+DECODER_MANIFEST = DECODER_DIR / "Cargo.toml"
+DECODER_LOCK = DECODER_DIR / "Cargo.lock"
+# The head of knurling-rs/defmt#1125, which moves cbor-edn to 0.0.12 and so drops chrono.
+PINNED_COMMIT = "bf71a1903e97479b983de7cc1e58416755379d02"
+PINNED_SOURCE = f"git+https://github.com/knurling-rs/defmt?rev={PINNED_COMMIT}#{PINNED_COMMIT}"
+OTHER_COMMIT = "1111111111111111111111111111111111111111"
+PINNED_EXPLANATION_TERMS = ("knurling-rs/defmt", PINNED_COMMIT, "#1125", "chrono", "crates.io")
+EXPLAINING_FILES = {
+    "testing_guide": "docs/testing.md",
+    "decoder_module": "src/agentic_hil/defmt.py",
+    "scenario": "tests/fixtures/defmt/scenario.py",
+    "replay_tests": "tests/test_defmt.py",
+    "decoder_manifest": "tests/fixtures/defmt/reference-decoder/Cargo.toml",
+}
+REFUSED_DECODER_LOCKS = {
+    "crates_io": ("1.2.0", "registry+https://github.com/rust-lang/crates.io-index"),
+    "other_rev": ("1.2.0", f"git+https://github.com/knurling-rs/defmt?rev={OTHER_COMMIT}#{OTHER_COMMIT}"),
+    "branch": ("1.2.0", f"git+https://github.com/knurling-rs/defmt?branch=no-chrono#{PINNED_COMMIT}"),
+    "other_version": ("1.2.1", PINNED_SOURCE),
+}
 
 
 SAMPLE_RECORDS = [
@@ -55,3 +82,81 @@ def test_compare_records_reports_disagreements():
             "actual": "missing",
         },
     ]
+
+
+class CommandRan(Exception):
+    """Verification reached a command after it had read the decoder lock."""
+
+
+def refuse_command(command: list[str], *, cwd: Path, environment: dict[str, str]) -> str:
+    raise CommandRan("verify ran a command after reading the decoder lock")
+
+
+def lock_packages(lockfile: Path) -> list[dict[str, str]]:
+    """The name, version and source of each [[package]] block in a Cargo.lock file."""
+    blocks = re.split(r"(?m)^\[\[package\]\]$", lockfile.read_text(encoding="utf-8"))[1:]
+    return [dict(re.findall(r'(?m)^(name|version|source) = "([^"]*)"$', block)) for block in blocks]
+
+
+def decoder_patch_entry(manifest: str) -> dict[str, str] | None:
+    """The key/value pairs of the defmt-decoder entry in [patch.crates-io], or None."""
+    section = re.search(r"(?ms)^\[patch\.crates-io\]$(.*?)(?=^\[|\Z)", manifest)
+    if section is None:
+        return None
+    entry = re.search(r"(?m)^defmt-decoder\s*=\s*\{([^}]*)\}$", section.group(1))
+    if entry is None:
+        return None
+    return dict(re.findall(r'(\w+)\s*=\s*"([^"]*)"', entry.group(1)))
+
+
+def test_reference_decoder_patches_defmt_decoder_to_the_pinned_commit():
+    entry = decoder_patch_entry(DECODER_MANIFEST.read_text(encoding="utf-8"))
+
+    if entry is None:
+        raise AssertionError("reference decoder Cargo.toml has no [patch.crates-io] entry for defmt-decoder")
+    assert entry == {"git": "https://github.com/knurling-rs/defmt", "rev": PINNED_COMMIT}
+
+
+def test_reference_decoder_lock_has_no_chrono_and_takes_defmt_decoder_from_the_pinned_commit():
+    packages = lock_packages(DECODER_LOCK)
+
+    locked_names = {package.get("name") for package in packages}
+    if "chrono" in locked_names:
+        raise AssertionError("reference decoder Cargo.lock still locks chrono")
+    decoders = [
+        (package.get("version"), package.get("source"))
+        for package in packages
+        if package.get("name") == "defmt-decoder"
+    ]
+    assert decoders == [("1.2.0", PINNED_SOURCE)]
+
+
+@pytest.mark.parametrize("case", ["pinned", "crates_io", "other_rev", "branch", "other_version"])
+def test_verify_accepts_only_the_pinned_decoder_source(case, tmp_path, monkeypatch):
+    monkeypatch.setattr(defmt_reference.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(defmt_reference, "run_command", refuse_command)
+    evidence = tmp_path / "evidence.json"
+    target = tmp_path / "target"
+    if case == "pinned":
+        # The committed lock is the one accepted source, so verify must get past the guard to its first command.
+        with pytest.raises(CommandRan):
+            defmt_reference.verify(evidence, target, write=False)
+        return
+    version, source = REFUSED_DECODER_LOCKS[case]
+    lock = tmp_path / "Cargo.lock"
+    lock.write_text(
+        f'version = 4\n\n[[package]]\nname = "defmt-decoder"\nversion = "{version}"\nsource = "{source}"\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setitem(defmt_reference.ORACLE_FILES, "decoder_cargo_lock", lock)
+
+    assert defmt_reference.verify(evidence, target, write=False) == 1
+
+
+@pytest.mark.parametrize("relative_path", list(EXPLAINING_FILES.values()), ids=list(EXPLAINING_FILES))
+def test_the_pinned_decoder_source_is_explained(relative_path):
+    text = (ROOT / relative_path).read_text(encoding="utf-8")
+
+    explained = all(term in text for term in PINNED_EXPLANATION_TERMS)
+    if not explained:
+        raise AssertionError(f"{relative_path} does not explain the pinned defmt-decoder source")
