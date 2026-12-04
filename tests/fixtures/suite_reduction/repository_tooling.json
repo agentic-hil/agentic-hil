@@ -9135,6 +9135,15 @@
       }
     },
     {
+      "module": "tests/test_plugin_route.py",
+      "tests_before": null,
+      "tests_after": null,
+      "seconds_before": null,
+      "seconds_after": null,
+      "status_before": "absent",
+      "status_after": "absent"
+    },
+    {
       "module": "tests/test_power_supply_interface.py",
       "tests_before": 16,
       "tests_after": 16,
