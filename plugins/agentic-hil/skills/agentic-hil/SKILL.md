@@ -190,9 +190,20 @@ command, with the configuration file, or with the CLI.
 Use the `agentic-hil` MCP server, not the command line. That is the interface
 `setup` registers, the one an operator can reason about, and the one whose calls
 are coordinated and reported as hardware actions. Agent CLIs load MCP servers
-when they start, so when the server is missing (typically in the session that
-just installed it), say so and ask the user to restart the agent rather than
-answering the hardware question another way.
+when they start, so when the server is missing, check the command first with
+`agentic-hil --version`. That check tells two cases apart, and each has its own
+step. Never answer the hardware question another way.
+
+- **Installed but not loaded:** `agentic-hil --version` prints a version, so the
+  server was installed but is not loaded yet, typically in the session that just
+  installed it. Say so and ask the user to restart the agent.
+- **Not installed:** `agentic-hil --version` is not found, so the package was
+  never installed and no restart brings the server. Give the user the installer
+  line for their system as the one step, then a new session. On Linux and macOS
+  the line is `curl -LsSf https://agentic-hil.github.io/install.sh | sh`. On
+  Windows, in PowerShell, it is `irm https://agentic-hil.github.io/install.ps1 | iex`.
+  The installer installs the package and registers this server at user level,
+  and the tools arrive in the new session.
 
 The CLI installs, configures, and diagnoses: `agentic-hil agent-install`,
 `agentic-hil init`, `agentic-hil setup`, and `agentic-hil doctor` report what is
@@ -419,18 +430,23 @@ use `agentic-hil`; Python imports, the pytest plugin, and fixtures use
 ## This plugin ships guidance, not the bridge
 
 A portable plugin cannot embed the verified absolute path of a persistent,
-user-local executable, so it registers no MCP server command. Install the
-package version matching this plugin first:
+user-local executable, so it registers no MCP server command. The one
+registration is the user-level entry the installer line writes, so the plugin
+and the installer never register the server twice. To hold the package at
+exactly this plugin's release instead of the latest one, install that version
+first:
 
 ```bash
 uv tool install --upgrade "agentic-hil==0.29.0"
 agentic-hil --version
 ```
 
-The version check must report exactly `0.29.0`. If `uv` is unavailable or a
-different `agentic-hil` resolves on `PATH`, stop and ask the operator to
-establish the trusted user-local prerequisite; do not substitute `uvx`, a
-workspace virtual environment, or an unversioned package. `invalid peer
+The version check must report exactly `0.29.0`. If `uv` is unavailable, use the
+installer line in the section above instead, then compare `agentic-hil --version`
+with this plugin's release before you rely on this guidance, because that line
+installs the latest release. If a different `agentic-hil` resolves on `PATH`,
+stop and ask the operator to establish the trusted user-local prerequisite; do
+not substitute `uvx`, a workspace virtual environment, or an unversioned package. `invalid peer
 certificate: UnknownIssuer` is not `uv` being unavailable: it is a
 TLS-intercepting proxy, and the same command with `--system-certs` reads the
 operating system's trust store instead of uv's bundled roots.
