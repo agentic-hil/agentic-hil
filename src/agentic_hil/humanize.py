@@ -27,6 +27,7 @@ import shutil
 import textwrap
 from collections.abc import Callable, Iterable, Mapping, Sequence
 
+from agentic_hil.jobreport import compact_report_lines
 from agentic_hil.knowledge import (
     READ_VALIDATION_NEXT_STEP,
     command_line_remediation,
@@ -128,6 +129,10 @@ def write_rendered(stream: object, text: str) -> None:
 
 
 def _render_lines(result: JsonObject, command: str | None) -> list[str]:
+    if command == "remote":
+        compact = compact_report_lines(result)
+        if compact is not None:
+            return compact
     result = _audit_errors_where_they_happened(result)
     result = _one_error_type_answered_once(result)
     # Who is reading, decided once for the whole rendering: a person typed the

@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from bench_job_fakes import TERMINAL, FakeWorkerSource, job_bench, open_service, wait_for_state
 from conftest import DEFAULT_TEST_PERMISSIONS, FAKE_GDB, FAKE_OPENOCD, write_authoritative_config, write_config
 from defmt_wire import build_elf, defmt_symbol, encode_frame, rzcobs_stream
 from parameter_rows import check_parameter_rows, parameter_rows
@@ -28,6 +29,7 @@ from agentic_hil.test_reactor import (
     merge_result_status,
 )
 from agentic_hil.tools import AgenticHILToolService
+from agentic_hil.types import JsonObject
 
 
 class FakeComPortService:
@@ -2765,6 +2767,44 @@ steps:
     # substring expectation nobody wrote.
     assert matched["expected_pattern"] == "temp=\\d+C\\b"
     assert "expected_text" not in matched
+
+
+def test_shared_job_uart_expect_reports_the_match_across_reads(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    bench = job_bench(
+        tmp_path, monkeypatch,
+        com_ports_yaml='com_ports:\n  feedback:\n    device: "COM_MATCH"\n    resource_id: compact-report-match\n',
+    )
+    workers = FakeWorkerSource()
+    uart = RecordingService(uart_reads=[b"boot ok\r\ntemp=23", b"7C\r\n"])
+
+    def hardware(_service: AgenticHILToolService, tool: str, arguments: JsonObject | None = None) -> JsonObject:
+        assert tool in {"com_session_start", "com_read", "com_session_stop"}, tool
+        return uart.call(tool, arguments)
+
+    monkeypatch.setattr(AgenticHILToolService, "call", hardware)
+    plan_bytes = rb"""version: 2
+name: held split UART match
+steps:
+  - {port_id: feedback, action: uart_open}
+  - {port_id: feedback, action: uart_expect, pattern: 'temp=\d+C\b', timeout_s: 5}
+  - {port_id: feedback, action: uart_close}
+"""
+    with open_service(bench, workers) as service:
+        submitted = service.submit(plan_bytes, {}, idempotency_key=None, submitted_by="alice")
+        job_id, token = submitted["job_id"], submitted["job_token"]
+        wait_for_state(service, job_id, {"running"})
+        result = workers.run_prepared_job(bench, job_id)
+        assert result["ok"] is True, result
+        assert result["steps"][1]["result"]["reads"] == 2
+        assert wait_for_state(service, job_id, TERMINAL)["ok"] is True
+
+        report = service.report(job_id, job_token=token)
+        lines = [row for row in report.get("steps", []) if isinstance(row, str) and "uart_expect" in row]
+        if not (
+            len(lines) == 1 and len(lines[0].splitlines()) == 1
+            and re.search(r"\bok\b", lines[0]) and "temp=237C" in lines[0]
+        ):
+            raise AssertionError("compact job report must show the exact uart_expect regex match across reads")
 
 
 def test_uart_expect_pattern_is_anchored_only_where_it_is_written(tmp_path: Path) -> None:

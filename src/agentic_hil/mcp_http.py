@@ -25,6 +25,7 @@ from jsonschema import Draft202012Validator
 from agentic_hil import __version__
 from agentic_hil.contracts import EMPTY_OBJECT_SCHEMA, NONEMPTY_STRING, object_schema, validate_tool_arguments
 from agentic_hil.httpapi import JobService, JobServiceError, McpBenchReads, ServerSettings
+from agentic_hil.jobreport import compact_report_lines
 from agentic_hil.knowledge import remediation_fields
 from agentic_hil.mcp import (
     JSONRPC_INVALID_REQUEST,
@@ -110,11 +111,12 @@ BENCH_MCP_TOOLS: list[JsonObject] = [
     {
         "name": "test_reactor_report",
         "description": (
-            "The report of an ended job, unchanged, with junit_url, evidence_url and logs_url: where its JUnit, evidence "
+            "The compact report of an ended job. Set verbose to true for the full report. Includes junit_url, evidence_url "
+            "and logs_url: where its JUnit, evidence "
             "and logs are fetched with Authorization: Bearer and the job_token. Outside the submitting session pass "
             "job_token."
         ),
-        "inputSchema": object_schema({"run": _RUN, "job_token": _JOB_TOKEN}, required=["run"]),
+        "inputSchema": object_schema({"run": _RUN, "job_token": _JOB_TOKEN, "verbose": {"type": "boolean"}}, required=["run"]),
     },
     {
         "name": "bench_describe",
@@ -408,8 +410,10 @@ def _call_tool(params: Any, call: _McpCall) -> JsonObject:
 
 
 def _tool_result(structured: JsonObject) -> JsonObject:
+    report = structured.get("report")
+    lines = compact_report_lines(report, envelope=structured) if structured.get("tool") == "test_reactor_report" and isinstance(report, dict) else None
     return {
-        "content": [{"type": "text", "text": tool_result_text(structured)}],
+        "content": [{"type": "text", "text": "\n".join(lines) if lines is not None else tool_result_text(structured)}],
         "structuredContent": structured,
         "isError": structured.get("ok") is not True,
     }
@@ -523,7 +527,7 @@ def _withdraw(arguments: JsonObject, call: _McpCall) -> JsonObject:
 
 def _report(arguments: JsonObject, call: _McpCall) -> JsonObject:
     run = str(arguments["run"])
-    report = call.endpoint.service.report(run, job_token=_job_token(call, run, arguments))
+    report = call.endpoint.service.report(run, job_token=_job_token(call, run, arguments), verbose=arguments.get("verbose", False))
     job = _job_url(call, run)
     return {"job_id": run, "report": report, "junit_url": f"{job}/junit", "evidence_url": f"{job}/evidence", "logs_url": f"{job}/logs/{{n}}"}
 

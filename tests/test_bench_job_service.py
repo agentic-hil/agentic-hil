@@ -1,9 +1,8 @@
 """The bench server's job service on the real job store and scheduler (#891).
 
-Every test runs the adapter over the real `JobStore` and `Scheduler` of a
-version 4 bench. The worker source is the one fake (tests/bench_job_fakes.py),
-so no process is started and no device is reached, except in the one test that
-runs the real `serverjobs` worker on a plan that only waits.
+The adapter uses the real `JobStore` and `Scheduler` of a version 4 bench.
+Most tests use the fake worker source in tests/bench_job_fakes.py. Tests of
+worker reporting run the real worker with scripted hardware or a wait-only plan.
 """
 
 from __future__ import annotations
@@ -12,10 +11,12 @@ import hashlib
 import io
 import json
 import os
+import re
 import zipfile
 from concurrent.futures import Future
 from pathlib import Path
 from threading import Event, Thread
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -26,6 +27,7 @@ from bench_job_fakes import (
     LOG_BYTES,
     TERMINAL,
     FakeWorkerSource,
+    is_ok_step_line,
     job_bench,
     open_service,
     plan,
@@ -38,13 +40,16 @@ from bench_job_fakes import (
 from httpserver_fakes import request
 from support import scaled_time_bound
 
-from agentic_hil import httpserver
+from agentic_hil import configstate, httpserver, test_reactor
 from agentic_hil.benchjobs import JobWorkerSource, JobWorkspacePreparer
 from agentic_hil.config import ConfigError, load_authoritative_config
+from agentic_hil.gdbmi import write_intel_hex_file
 from agentic_hil.httpapi import ByteRange, JobServiceError
 from agentic_hil.jobstore import Job, JobStore
 from agentic_hil.knowledge import ERROR_CATALOGUE, lookup_remedy, remediation_fields
 from agentic_hil.report import canonical_run_report_path
+from agentic_hil.test_reactor import UartRunner
+from agentic_hil.tools import AgenticHILToolService
 from agentic_hil.types import JsonObject
 
 REPO = Path(__file__).resolve().parents[1]
@@ -172,6 +177,294 @@ def test_a_job_runs_to_its_report_junit_evidence_and_logs(tmp_path: Path, monkey
         assert beyond.details["total_size"] == len(LOG_BYTES)
         absent = refusal(lambda: service.log(job_id, 5, job_token=token, byte_range=None, follow=False, timeout_s=0.0))
         assert absent.error_type == "job_not_found"
+
+
+def test_job_report_defaults_to_compact_with_header_and_verbose_pointer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    bench = job_bench(tmp_path, monkeypatch)
+    workers = FakeWorkerSource()
+    name = "held two passing steps"
+    plan_bytes = plan(name=name, image=IMAGE_PATH)
+    passed = {"ok": True, "summary": "Tool-level detail.", "elapsed_ms": 14, "audit_ok": True, "lease_state": "released"}
+    steps = [
+        {"index": 1, "route": "dut", "action": "flash", "result": passed},
+        {"index": 2, "route": "dut", "action": "delay", "result": passed},
+    ]
+    with open_service(bench, workers) as service:
+        submitted = submit(service, plan_bytes, "alice", artifacts={IMAGE_PATH: IMAGE})
+        job_id, token = submitted["job_id"], submitted["job_token"]
+        wait_for_state(service, job_id, {"running"})
+        workers.finish(workers.handle_of(job_id), report_fields={"steps": steps})
+        wait_for_state(service, job_id, TERMINAL)
+
+        report = service.report(job_id, job_token=token)
+        rows = report.get("steps")
+        header = {key: value for key, value in report.items() if key != "steps"}
+        report_path = f"/v1/jobs/{job_id}/report"
+        pointer = next((value for value in header.values() if value == f"{report_path}?verbose=1"), "")
+        artifact_digest = hashlib.sha256(IMAGE).hexdigest()
+        artifact_entries = [value[IMAGE_PATH] for value in header.values() if isinstance(value, dict) and IMAGE_PATH in value]
+        artifact_named = any(
+            entry == artifact_digest or (isinstance(entry, dict) and entry.get("sha256") == artifact_digest)
+            for entry in artifact_entries
+        )
+        if not (
+            isinstance(rows, list) and len(rows) == 2
+            and is_ok_step_line(rows[0], 1, "flash")
+            and is_ok_step_line(rows[1], 2, "delay")
+            and header.get("job_id") == job_id
+            and header.get("name", header.get("plan_name")) == name
+            and hashlib.sha256(plan_bytes).hexdigest() in header.values()
+            and artifact_named
+            and header.get("ok") is True
+            and pointer
+        ):
+            raise AssertionError("default job report must show one ok line per no-read step, the job header and a verbose pointer")
+
+        with serving(service) as server:
+            headers = {"Authorization": f"Bearer {token}"}
+            default = request(server, "GET", report_path, headers=headers)
+            assert default.status == 200 and default.json() == report
+            full = request(server, "GET", pointer, headers=headers)
+            assert full.status == 200 and full.json()["steps"] == steps
+
+
+@pytest.mark.parametrize("step_ok", [False, True], ids=["reported-failure", "containment-failure"])
+def test_compact_job_report_keeps_failed_step_and_cleanup_detail(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step_ok: bool,
+) -> None:
+    bench = job_bench(tmp_path, monkeypatch)
+    workers = FakeWorkerSource()
+    failure = {
+        "ok": step_ok,
+        "error_type": "fixture_step_failed",
+        "summary": "Flash outcome is unknown.",
+        "remediation": ["Inspect the recorded flash error."],
+        "side_effect_status": "unknown",
+        "quarantined": True,
+        "cleanup_ok": False,
+        "cleanup_required": True,
+    }
+    cleanup = [{"action": "debug_stop", "result": {"ok": False, "summary": "Debugger did not close."}}]
+    plan_bytes = b"""version: 4
+name: held failed step
+steps:
+  - {device: dut, action: delay, duration_ms: 1}
+  - {debugger: dut, action: flash, image_path: build/app.elf}
+"""
+    with open_service(bench, workers) as service:
+        submitted = submit(service, plan_bytes, "alice", artifacts={IMAGE_PATH: IMAGE})
+        job_id, token = submitted["job_id"], submitted["job_token"]
+        wait_for_state(service, job_id, {"running"})
+        workers.finish(workers.handle_of(job_id), ok=False, report_fields={
+            "steps": [
+                {"index": 1, "route": "dut", "action": "delay", "result": {"ok": True, "summary": "Detailed success."}},
+                {"index": 2, "route": "dut", "action": "flash", "result": failure},
+            ],
+            "failed_step": 2,
+            "error_type": failure["error_type"],
+            "cleanup": cleanup,
+            "cleanup_ok": False,
+        })
+        wait_for_state(service, job_id, TERMINAL)
+
+        report = service.report(job_id, job_token=token)
+        rows = report.get("steps")
+        if not (
+            report.get("ok") is False
+            and isinstance(rows, list) and len(rows) == 2
+            and is_ok_step_line(rows[0], 1, "delay")
+            and isinstance(rows[1], dict) and rows[1].get("result") == failure
+            and report.get("cleanup") == cleanup and report.get("cleanup_ok") is False
+        ):
+            raise AssertionError("compact job report must keep the full failed step and cleanup detail while compacting passing steps")
+
+
+READBACK_CHECKED_AT = "2026-01-02T03:04:05Z"
+
+
+def _pre_change_readback_report(
+    workspace: Path, canonical: Path, config_path: Path, job_id: str, plan_bytes: bytes,
+) -> JsonObject:
+    """The ordered full report captured from 7b0bf2cf with the scripted hardware below."""
+    def step(index: int, route: str, action: str, tool: str, **fields: Any) -> JsonObject:
+        return {"index": index, "route": route, "action": action,
+                "result": {"ok": True, "tool": tool, **fields}, "elapsed_ms": 0}
+
+    config_digest = "sha256:" + hashlib.sha256(config_path.read_bytes()).hexdigest()
+    return {
+        "ok": True,
+        "tool": "test_reactor_run",
+        "name": "held readback",
+        "test_config_path": str(workspace / ".agentic-hil" / "testconfig.yaml"),
+        "test_config_sha256": hashlib.sha256(plan_bytes).hexdigest(),
+        "steps": [
+            step(1, "dut", "flash", "flash_firmware"),
+            step(2, "feedback", "uart_open", "com_session_start"),
+            step(3, "feedback", "uart_read", "com_read", data={
+                "text": "raw UART status", "hex": "726177205541525420737461747573", "encoding": "utf-8",
+            }),
+            step(4, "feedback", "uart_close", "com_session_stop"),
+            step(5, "feedback", "uart_open", "com_session_start"),
+            step(6, "feedback", "uart_read", "com_read", frames=[
+                {"text": "INFO café first\ncontinued", "message": "café first\ncontinued"},
+                {"text": "WARN second frame", "message": "second frame"},
+            ]),
+            step(7, "feedback", "defmt_expect", "test_reactor_run",
+                 port_id="feedback", summary="A matching defmt frame was received.",
+                 frame={"text": "INFO match 731 degrees", "message": "match 731 degrees"},
+                 reads=1, timeout_s=2.0, defmt={}),
+            step(8, "dut_can", "can_open", "can_session_start"),
+            step(9, "dut_can", "can_read", "can_read",
+                 frames=[{"id": 801, "id_hex": "0x321", "data_hex": "dead", "extended": False}]),
+            step(10, "dut", "debug_start", "debug_start_session"),
+            step(11, "dut", "read_symbol", "debug_symbol_value",
+                 symbol="status_register", size_bytes=4, value_unsigned=593, hex="51020000"),
+            step(12, "dut", "dump_memory", "debug_dump_symbol_ihex", symbol="sample",
+                 address="0x20000120", size_bytes=48,
+                 output={"path": "build/sample.hex", "resolved_path": str(workspace / "build" / "sample.hex")}),
+        ],
+        "cleanup": [
+            {"debugger": "dut", "action": "debug_stop", "result": {"ok": True, "tool": "debug_stop_session"}},
+            {"bus_id": "dut_can", "action": "can_close", "result": {"ok": True, "tool": "can_session_stop"}},
+            {"port_id": "feedback", "action": "uart_close", "result": {"ok": True, "tool": "com_session_stop"}},
+        ],
+        "cleanup_ok": True,
+        "cleanup_errors": [],
+        "summary": f"Test reactor sequence completed. This run's own report is kept at {canonical}; later runs do not overwrite it.",
+        "run": canonical.stem,
+        "job_id": job_id,
+        "submitted_by": "alice",
+        "submitted_by_source": "client",
+        "audit_ok": True,
+        "config_in_force": {
+            "path": str(config_path),
+            "digest_algorithm": "sha256",
+            "digest": config_digest,
+            "description_source": "startup",
+            "file_state": "unchanged",
+            "file_digest": config_digest,
+            "diverged_from_file": False,
+            "checked_at": READBACK_CHECKED_AT,
+        },
+        "report_path": ".agentic-hil/reports/last-report.json",
+        "canonical_report_path": str(canonical),
+    }
+
+
+def _compact_readback_matches(rows: object, steps: list[JsonObject], preview: str) -> bool:
+    if not isinstance(rows, list) or len(rows) != len(steps):
+        return False
+    for row, step in zip(rows, steps, strict=True):
+        if not isinstance(row, str) or len(row.splitlines()) != 1:
+            return False
+        words = re.findall(r"\w+", row)
+        if step["index"] in {3, 6, 7, 9, 11, 12}:
+            words = words[:3]
+        if words != [str(step["index"]), step["action"], "ok"]:
+            return False
+
+    raw_uart, decoded_uart, matched_uart, can, symbol, dump = (rows[index] for index in (2, 5, 6, 8, 10, 11))
+    return (
+        "raw UART status" in raw_uart
+        and re.search(r"\bINFO café first(?:\\n|\\u000[aA])continued\b.*\bWARN second frame\b", decoded_uart) is not None
+        and re.search(r"\bINFO match 731 degrees\b", matched_uart) is not None
+        and re.search(r"\b(?:0x321|801)\b", can.lower()) is not None
+        and re.search(r"\bdead\b", can.lower()) is not None
+        and re.search(r"(?<![\w.-])593(?!\w|\.\d)", symbol) is not None
+        and "build/sample.hex" in dump
+        and re.findall(r"\b[0-9a-f]{64,}\b", dump.lower()) == [preview]
+        and re.search(r"\b32\b", dump) is not None and re.search(r"\b48\b", dump) is not None
+    )
+
+
+def test_compact_readback_preserves_pre_change_canonical_and_http_bytes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    bench = job_bench(
+        tmp_path, monkeypatch,
+        com_ports_yaml='com_ports:\n  feedback:\n    device: "COM_REPORT"\n    resource_id: compact-report-uart\n',
+        can_buses_yaml="can_buses:\n  dut_can:\n    adapter: socketcan\n    channel: can0\n    bitrate: 500000\n    resource_id: compact-report-can\n",
+    )
+    workers = FakeWorkerSource()
+    plan_bytes = b"""version: 7
+name: held readback
+steps:
+  - {debugger: dut, action: flash, image_path: build/app.elf}
+  - {port_id: feedback, action: uart_open}
+  - {port_id: feedback, action: uart_read}
+  - {port_id: feedback, action: uart_close}
+  - {port_id: feedback, action: uart_open, defmt: true}
+  - {port_id: feedback, action: uart_read}
+  - {port_id: feedback, action: defmt_expect, text: match 731, timeout_s: 2}
+  - {bus_id: dut_can, action: can_open}
+  - {bus_id: dut_can, action: can_read}
+  - {debugger: dut, action: debug_start, image_path: build/app.elf, mode: attach}
+  - {debugger: dut, action: read_symbol, symbol: status_register}
+  - {debugger: dut, action: dump_memory, symbol: sample, output_path: build/sample.hex}
+"""
+    data = bytes(range(0xA0, 0xD0))
+    serial_results = iter([
+        {"data": {"text": "raw UART status", "hex": b"raw UART status".hex(), "encoding": "utf-8"}},
+        {"frames": [
+            {"text": "INFO café first\ncontinued", "message": "café first\ncontinued"},
+            {"text": "WARN second frame", "message": "second frame"},
+        ]},
+        {"frames": [{"text": "INFO match 731 degrees", "message": "match 731 degrees"}]},
+    ])
+    decoding = (object(), ("fixture", "defmt"), 0, {})
+    monkeypatch.setattr(UartRunner, "_live_defmt", lambda _runner: decoding)
+    monkeypatch.setattr(test_reactor, "time", SimpleNamespace(monotonic=lambda: 100.0))
+    monkeypatch.setattr(configstate, "utc_now", lambda: READBACK_CHECKED_AT)
+
+    def hardware(self: AgenticHILToolService, tool: str, arguments: JsonObject | None = None) -> JsonObject:
+        result: JsonObject = {"ok": True, "tool": tool}
+        if tool == "com_read":
+            result.update(next(serial_results))
+        elif tool == "can_read":
+            result["frames"] = [{"id": 0x321, "id_hex": "0x321", "data_hex": "dead", "extended": False}]
+        elif tool == "debug_symbol_value":
+            result.update({"symbol": "status_register", "size_bytes": 4, "value_unsigned": 593, "hex": "51020000"})
+        elif tool == "debug_dump_symbol_ihex":
+            assert arguments is not None
+            validated = self.artifacts.validate_output_path(arguments["output_path"], tool, create_parent=True)
+            assert validated["ok"], validated
+            output = validated["output"]
+            address = 0x20000120
+            write_intel_hex_file(Path(output["resolved_path"]), address, data, workspace=self.config.work_dir)
+            result.update({"symbol": "sample", "address": hex(address), "size_bytes": len(data), "output": output})
+        else:
+            assert tool in {
+                "flash_firmware", "com_session_start", "com_session_stop", "can_session_start", "can_session_stop",
+                "debug_start_session", "debug_stop_session",
+            }, tool
+        return result
+
+    monkeypatch.setattr(AgenticHILToolService, "call", hardware)
+    with open_service(bench, workers) as service:
+        submitted = submit(service, plan_bytes, "alice", artifacts={IMAGE_PATH: IMAGE})
+        job_id, token = submitted["job_id"], submitted["job_token"]
+        wait_for_state(service, job_id, {"running"})
+        result = workers.run_prepared_job(bench, job_id)
+        assert result["ok"] is True, result
+        assert wait_for_state(service, job_id, TERMINAL)["ok"] is True
+        workspace = bench.job_root / job_id / "workspace"
+        canonical = workers.report_path(job_id)
+        baseline = _pre_change_readback_report(workspace, canonical, bench.config_path, job_id, plan_bytes)
+        canonical_bytes = (json.dumps(baseline, ensure_ascii=True, indent=2) + "\n").encode("utf-8")
+        http_bytes = json.dumps(baseline, ensure_ascii=True).encode("utf-8")
+        assert canonical.read_bytes() == canonical_bytes
+        with serving(service) as server:
+            headers = {"Authorization": f"Bearer {token}"}
+            response = request(server, "GET", f"/v1/jobs/{job_id}/report?verbose=1", headers=headers)
+            assert response.status == 200
+            assert response.body == http_bytes
+
+        # A later reader can still see the captured bytes if the output path is reused.
+        write_intel_hex_file(workspace / "build" / "sample.hex", 0x20000120, b"\x00" * len(data), workspace=workspace)
+
+        report = service.report(job_id, job_token=token)
+        if not _compact_readback_matches(report.get("steps"), baseline["steps"], data[:32].hex()):
+            raise AssertionError("compact rows must show UART data, decoded read and matched frame text, CAN and symbol values, and the bounded dump preview beside its output reference")
+
+        assert canonical.read_bytes() == canonical_bytes
 
 
 def test_uploads_complete_a_job_that_awaits_artifacts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

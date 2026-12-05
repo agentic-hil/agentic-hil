@@ -57,6 +57,7 @@ def run_plan(
     run_handle: str | None = None,
     junit_xml: str | None = None,
     return_failed_report: bool = False,
+    save_readbacks: Callable[[str, JsonObject], None] | None = None,
 ) -> JsonObject:
     """Run a plan to its end and answer with the report.
 
@@ -105,7 +106,7 @@ def run_plan(
         raise
     with registration:
         try:
-            result = run_registered_plan(config, test_config, wait_s=wait_s, registration=registration)
+            result = run_registered_plan(config, test_config, wait_s=wait_s, registration=registration, save_readbacks=save_readbacks)
         except BaseException as error:
             written = getattr(error, "agentic_hil_report", None)
             if isinstance(written, dict):
@@ -136,7 +137,10 @@ def _plan_services(config: AgenticHILConfig) -> tuple[AgenticHILToolService, Cal
     return service, debugger_service_factory
 
 
-def run_registered_plan(config: AgenticHILConfig, test_config: TestConfig, *, wait_s: float, registration: RunRegistration) -> JsonObject:
+def run_registered_plan(
+    config: AgenticHILConfig, test_config: TestConfig, *, wait_s: float, registration: RunRegistration,
+    save_readbacks: Callable[[str, JsonObject], None] | None = None,
+) -> JsonObject:
     service, debugger_service_factory = _plan_services(config)
     # The plan's devices are held from before its first step to after its last,
     # not around each call: between two steps there would otherwise be no lock at
@@ -193,6 +197,7 @@ def run_registered_plan(config: AgenticHILConfig, test_config: TestConfig, *, wa
     # produce a JSON error result and fall through to service.close() below.
     reactor: TestReactor | None = None
     primary_error: BaseException | None = None
+    readbacks: JsonObject | None = {} if save_readbacks is not None else None
     try:
         reactor = TestReactor(
             service.config,
@@ -200,6 +205,7 @@ def run_registered_plan(config: AgenticHILConfig, test_config: TestConfig, *, wa
             service_factory=debugger_service_factory,
             stop_requested=registration.stop_requested,
             on_progress=registration.progress,
+            readbacks=readbacks,
         )
         result = reactor.run(test_config)
     except BaseException as error:
@@ -279,6 +285,8 @@ def run_registered_plan(config: AgenticHILConfig, test_config: TestConfig, *, wa
         if primary_error is None and isinstance(error, (KeyboardInterrupt, SystemExit)):
             primary_error = error
     written = write_report(config, with_run_remediation({**result, "run": registration.handle}))
+    if save_readbacks is not None and readbacks:
+        save_readbacks(registration.handle, readbacks)
     if primary_error is not None:
         if written.get("audit_ok") is False:
             primary_error.args = (*primary_error.args, "Final reactor audit failed.")

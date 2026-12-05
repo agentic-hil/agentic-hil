@@ -7,7 +7,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from agentic_hil.config import atomic_write_text
+from agentic_hil.config import atomic_write_text, safe_read_text
 from agentic_hil.process import spawn_managed_process, terminate_process_tree
 from agentic_hil.types import JsonObject
 
@@ -347,7 +347,9 @@ def intel_hex_record(address16: int, record_type: int, payload: bytes) -> str:
     return f":{record.hex().upper()}{checksum:02X}"
 
 
-def read_intel_hex_file(file_path: Path, start_address: int, size_bytes: int) -> bytes | None:
+def read_intel_hex_file(
+    file_path: Path, start_address: int, size_bytes: int, *, workspace: str | None = None,
+) -> bytes | None:
     """The bytes an Intel HEX file records for exactly ``[start_address, +size_bytes)``.
 
     The inverse of ``write_intel_hex_file``, for the backend that has no other
@@ -367,7 +369,10 @@ def read_intel_hex_file(file_path: Path, start_address: int, size_bytes: int) ->
     if size_bytes <= 0 or start_address < 0:
         return None
     try:
-        text = file_path.read_text(encoding="ascii")
+        text = (
+            file_path.read_text(encoding="ascii") if workspace is None
+            else safe_read_text(file_path, encoding="ascii", workspace=workspace)
+        )
     except (OSError, UnicodeDecodeError, ValueError):
         return None
     window = bytearray(size_bytes)

@@ -101,6 +101,8 @@ from agentic_hil.coordination import (
 from agentic_hil.device_access import backend_opens_an_stlink, port_access, probe_access
 from agentic_hil.devices import config_devices
 from agentic_hil.humanize import JSON_FLAG_HELP, PROTOCOL_COMMANDS, render_result, split_by_usb_identity, write_rendered
+from agentic_hil.jobreport import mask_compact_report, verbose_report_url
+from agentic_hil.jobstore import JOB_ID_PATTERN
 from agentic_hil.junit import detached_junit_refusal, write_refusal_junit_xml
 from agentic_hil.knowledge import (
     CONFIG_GRANT_COMMAND,
@@ -333,6 +335,9 @@ def entrypoint(argv: list[str] | None = None) -> int:
         return 1
     if isinstance(result, int):
         return result
+    job_ok = True
+    if isinstance(result, remote.WaitResult):
+        job_ok, result = result.job_ok, result.report
     if result is not None:
         # A result whose secret-named values redaction could not vouch for is a
         # result neither sink published, so it fails the command closed however
@@ -342,7 +347,7 @@ def entrypoint(argv: list[str] | None = None) -> int:
         withheld = emit_result(result, command, human=human)
         if withheld:
             return 1
-        return 0 if result_succeeded(result) else 1
+        return 0 if job_ok and result_succeeded(result) else 1
     return 0
 
 
@@ -379,7 +384,12 @@ def redact_output(value: object, command: str | None) -> object:
     redacted = redact_sensitive(value)
     if not isinstance(redacted, dict) or command in SUPPLY_SERIALS_IN_CLEAR:
         return redacted
-    return redact_values(redacted, supply_secrets(None))
+    secrets = supply_secrets(None)
+    if command == "remote":
+        job_id = redacted.get("job_id")
+        if isinstance(job_id, str) and JOB_ID_PATTERN.fullmatch(job_id) and redacted.get("verbose_url") == verbose_report_url(job_id):
+            return mask_compact_report(redacted, secrets)
+    return redact_values(redacted, secrets)
 
 
 def emit_result(result: JsonObject, command: str | None, *, human: bool) -> bool:
@@ -615,7 +625,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     remote_submit.add_argument("--bench", default=None, help=bench_help)
     remote_submit.add_argument("--plan", default=DEFAULT_TEST_CONFIG_PATH, help=f"the plan to submit (default: {DEFAULT_TEST_CONFIG_PATH})")
-    remote_submit.add_argument("--wait", action="store_true", help="follow the job to its end, fetch its report and exit with the run's own verdict, as a local test-reactor does")
+    remote_submit.add_argument("--wait", action="store_true", help="follow the job to its end, fetch its report and exit with the job's verdict")
+    remote_submit.add_argument("--verbose", action="store_true", help="with --wait, show the full job report")
     remote_submit.add_argument("--junit-xml", default=None, help="with --wait, write the run's JUnit file to this path")
     remote_submit.add_argument(
         "--user",
@@ -632,6 +643,7 @@ def build_parser() -> argparse.ArgumentParser:
     remote_fetch.add_argument("--bench", default=None, help=bench_help)
     remote_fetch.add_argument("--job", required=True, help="the job id submit answered with")
     remote_fetch.add_argument("--into", required=True, help="the directory the three files are written into")
+    remote_fetch.add_argument("--verbose", action="store_true", help="save the full job report")
     for remote_action in remote_actions.choices.values():
         remote_action.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help=JSON_FLAG_HELP)
 
@@ -789,7 +801,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def dispatch(args: argparse.Namespace) -> JsonObject | int | None:
+def dispatch(args: argparse.Namespace) -> JsonObject | int | remote.WaitResult | None:
     if args.command == "init":
         return init_project(args.config, args.agent, args.force)
     if args.command == "adopt-hardware":

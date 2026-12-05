@@ -8,7 +8,7 @@ from collections import deque
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any, ClassVar, cast
 
 import yaml
 from jsonschema import Draft202012Validator, SchemaError, ValidationError
@@ -39,6 +39,7 @@ from agentic_hil.devices import (
     debugger_device,
     uart_device,
 )
+from agentic_hil.jobreport import dump_preview
 from agentic_hil.knowledge import (
     ALLOW_ALL_SYMBOLS_PERMISSION,
     EXCLUSIVE_PERMISSION_SCOPE,
@@ -57,6 +58,8 @@ from agentic_hil.knowledge import (
 from agentic_hil.knowledge import DEFAULT_TEST_CONFIG_PATH as DEFAULT_TEST_CONFIG_PATH
 from agentic_hil.knowledge import PLAN_FEATURE_VERSION_KEY as PLAN_FEATURE_VERSION_KEY
 from agentic_hil.knowledge import TEST_CONFIG_SCHEMA_RESOURCE as TEST_CONFIG_SCHEMA_RESOURCE
+from agentic_hil.power_supply import supply_secrets
+from agentic_hil.redact import redact_stream_text, redact_values
 from agentic_hil.report import audit_errors, overall_success
 from agentic_hil.tools import (
     AgenticHILToolService,
@@ -1910,6 +1913,7 @@ class UartRunner(SessionDevice):
         self._defmt_session: object | None = None
         self._defmt_identity: tuple[str, str] | None = None
         self._defmt_clear_generation: int | None = None
+        self.on_expect_match: Callable[[str], None] | None = None
 
     def _live_defmt(self) -> tuple[Any, tuple[str, str], int, JsonObject] | None:
         """Read the current decoding binding, including its current proof."""
@@ -2133,8 +2137,7 @@ class UartRunner(SessionDevice):
 
     # --- reading the line ------------------------------------------------
 
-    @staticmethod
-    def _matcher(field_name: str, expected: str) -> Callable[[str, bool], bool]:
+    def _matcher(self, field_name: str, expected: str) -> Callable[[str, bool], bool]:
         """What counts as a match for one of the two v2 expectation kinds.
 
         A pattern is `re.search` over the window of text this step has read, so
@@ -2148,7 +2151,16 @@ class UartRunner(SessionDevice):
         if field_name == "text":
             return lambda decoded, final: expected in decoded
         search = re.compile(expected).search
-        return lambda decoded, final: search(decoded) is not None
+
+        def matches(decoded: str, final: bool) -> bool:
+            match = search(decoded)
+            if match is None:
+                return False
+            if self.on_expect_match is not None:
+                self.on_expect_match(match.group(0))
+            return True
+
+        return matches
 
     def _expect(self, field_name: str, expected: str, timeout_s: float) -> JsonObject:
         """The v2 `uart_expect`, reported under the names a v2 report already
@@ -3295,6 +3307,7 @@ class TestReactor:
         *,
         stop_requested: Callable[[], bool] = never_stopped,
         on_progress: Callable[[JsonObject], None] | None = None,
+        readbacks: JsonObject | None = None,
     ):
         self.config = config
         self.service = service
@@ -3304,6 +3317,8 @@ class TestReactor:
         # stopping existed did.
         self.stop_requested = stop_requested
         self._on_progress = on_progress
+        self._readbacks = readbacks
+        self._uart_match: str | None = None
         # Where the run is, as the thing watching it needs to read it: the
         # top-level step, and, inside a block, which iteration and which step of
         # its subset. Rebuilt at the top level rather than added to, so a block's
@@ -3330,8 +3345,15 @@ class TestReactor:
             device_class.service_for(self, config_id),
             stop_requested=self.stop_requested,
         )
+        if self._readbacks is not None and isinstance(built, UartRunner):
+            built.on_expect_match = self._remember_uart_match
         self.devices[key] = built
         return built
+
+    def _remember_uart_match(self, text: str) -> None:
+        observed = cast(str, redact_values(redact_stream_text(text), supply_secrets(self.config)))
+        kept = observed[:UART_EXPECT_TAIL_BYTES]
+        self._uart_match = kept + ("…" if len(kept) < len(observed) else "")
 
     def runner(self, debugger_id: str) -> DebuggerRunner:
         """The runner for one named probe, built on first use."""
@@ -3396,7 +3418,9 @@ class TestReactor:
             return {"tool": "test_reactor_run", **error.result}
         return device.execute(step)
 
-    def execute_steps(self, steps: Sequence[TestStep], records: list[JsonObject], *, top_level: bool = False) -> StepOutcome | None:
+    def execute_steps(
+        self, steps: Sequence[TestStep], records: list[JsonObject], *, top_level: bool = False, prefix: str = "",
+    ) -> StepOutcome | None:
         """Run one list of steps in order, recording each, and stop at the first
         failure or at the first stop request.
 
@@ -3415,6 +3439,7 @@ class TestReactor:
                 return StepOutcome(index - 1, None)
             self._advance(index, step, top_level=top_level)
             record: JsonObject = {"index": index, "route": step.route, "action": step.action}
+            position = f"{prefix}{index}"
             records.append(record)
             # Every step is timed here, by the one thing that sees every step.
             # A duration used to be whatever the tool underneath happened to
@@ -3429,10 +3454,11 @@ class TestReactor:
             started = time.monotonic()
             try:
                 if step.action == REPEAT_ACTION:
-                    inner = self.execute_repeat(step, record)
+                    inner = self.execute_repeat(step, record, position)
                     if inner is not None:
                         return StepOutcome(index, inner.failure)
                     continue
+                self._uart_match = None
                 failure = self.execute_recorded_step(step, record)
                 if failure is not None:
                     return StepOutcome(index, failure)
@@ -3446,6 +3472,13 @@ class TestReactor:
                     return StepOutcome(index, None)
             finally:
                 record["elapsed_ms"] = int(round((time.monotonic() - started) * 1000))
+            if self._readbacks is not None:
+                if step.action == "dump_memory":
+                    preview = dump_preview(record["result"], self.config.work_dir)
+                    if preview is not None:
+                        self._readbacks[position] = preview
+                elif step.action == "uart_expect" and self._uart_match is not None:
+                    self._readbacks[position] = self._uart_match
         return None
 
     def _advance(self, index: int, step: TestStep, *, top_level: bool) -> None:
@@ -3467,7 +3500,7 @@ class TestReactor:
         record["result"] = result
         return result if result_failed(result) else None
 
-    def execute_repeat(self, step: TestStep, record: JsonObject) -> StepOutcome | None:
+    def execute_repeat(self, step: TestStep, record: JsonObject, position: str) -> StepOutcome | None:
         """Run a block step's subset until one of its bounds is reached.
 
         Implemented here rather than as a device action, because there is no
@@ -3503,7 +3536,7 @@ class TestReactor:
             self._progress = {**self._progress, "iteration": completed + 1}
             nested: list[JsonObject] = []
             iterations.append({"iteration": completed + 1, "steps": nested})
-            aborted = self.execute_steps(step.steps, nested)
+            aborted = self.execute_steps(step.steps, nested, prefix=f"{position}[{completed + 1}].")
             completed += 1
             if aborted is not None and aborted.stopped:
                 record["result"] = {
