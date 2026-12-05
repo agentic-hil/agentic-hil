@@ -15,6 +15,7 @@ The format is based on Keep a Changelog, and this project follows Semantic Versi
   Both recording plans end red by design and keep the stop records in their evidence bundles. The companion plan passed on the same bench using an image built from the same firmware source, without recapturing the fixture. Both recording plans passed the plan check. (#756)
 - Add the Arduino Nano ESP32 demo with reproducible ESP32-S3 A/B images, a native USB shared-bench qualification plan, and sanitized result reporting. (#719)
 - Record NUCLEO-H533RE first flashes with a running watchdog: hot plug failed in all six jobs, and under reset programmed and verified in all five comparable jobs. Document the NRST evidence for that board. (#752)
+- Plan format v8 adds `wait_present_s` to `uart_open` so plans can wait for a USB serial port to reappear after deep sleep or reset. Tests cover the feature with scripted host listings. It has yet to run on a board. (#977)
 
 ### Fixed
 

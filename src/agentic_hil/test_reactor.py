@@ -2005,21 +2005,6 @@ class UartRunner(SessionDevice):
         arguments.pop("wait_present_s", None)
         return arguments
 
-    def _wait_for_port_identity(self, timeout_s: float) -> float:
-        started = time.monotonic()
-        deadline = started + timeout_s
-        while True:
-            result = comports.verify_port_identity(self.service.config, self.id, "com_session_start")
-            if result["ok"] or result.get("error_type") != comports.COM_PORT_IDENTITY_UNVERIFIED:
-                break
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                break
-            time.sleep(min(UART_OPEN_PRESENCE_POLL_S, remaining))
-            if time.monotonic() >= deadline:
-                break
-        return round(time.monotonic() - started, 3)
-
     # --- the actions this kind serves ------------------------------------
 
     @step_action("uart_open", schema="uartOpen", tool="com_session_start", defaults={"clear_buffer": True}, role="open")
@@ -2029,7 +2014,32 @@ class UartRunner(SessionDevice):
         if self._defmt_frames:
             self._sync_defmt()
         wait_s = step.arguments.get("wait_present_s")
-        waited_s = self._wait_for_port_identity(wait_s) if wait_s is not None else None
+        waited_s = None
+        if wait_s is not None:
+            started = time.monotonic()
+            deadline = started + wait_s
+            last_unverified = None
+            while True:
+                identity = comports.verify_port_identity(self.service.config, self.id, "com_session_start")
+                now = time.monotonic()
+                remaining = deadline - now
+                if identity["ok"]:
+                    if remaining <= 0 and identity["identity"]["status"] != "not_declared":
+                        identity = last_unverified or comports.port_identity_listing_timeout(
+                            self.service.config, self.id, "com_session_start"
+                        )
+                    break
+                if remaining <= 0 or identity.get("error_type") != comports.COM_PORT_IDENTITY_UNVERIFIED:
+                    break
+                last_unverified = identity
+                time.sleep(min(UART_OPEN_PRESENCE_POLL_S, remaining))
+                now = time.monotonic()
+                if now >= deadline:
+                    break
+            waited_s = round(now - started, 3)
+            if not identity["ok"]:
+                return {**identity, "waited_present_s": waited_s}
+
         # The session start checks identity again before opening the handle.
         result = self.open_session(step)
         if self._defmt_frames:

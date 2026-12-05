@@ -19,7 +19,7 @@ from agentic_hil.backends.gdbdebug import decode_symbol_value
 from agentic_hil.cli import build_parser, entrypoint
 from agentic_hil.config import ConfigError, load_config
 from agentic_hil.defmt import load_table
-from agentic_hil.knowledge import LISTEN_ONLY_MODE_ERROR
+from agentic_hil.knowledge import LISTEN_ONLY_MODE_ERROR, catalogue_entry, plan_format_document, plan_schema_document
 from agentic_hil.test_reactor import (
     DebuggerRunner,
     TestReactor,
@@ -2820,6 +2820,34 @@ def test_plan_v7_refuses_uart_open_wait_present_s(tmp_path: Path) -> None:
         assert refused.details["requires_plan_version"] == 8
     else:
         raise AssertionError("the loader accepted wait_present_s in a version 7 plan")
+
+
+def test_uart_open_wait_present_s_guidance_reaches_plan_authors() -> None:
+    schema = plan_schema_document()
+    field = schema["$defs"]["uartOpen"]["properties"]["wait_present_s"]
+    assert 8 in schema["properties"]["version"]["enum"]
+    assert field["x-since-version"] == 8
+    assert field["$ref"] == "#/$defs/positiveTimeout"
+    description = field["description"]
+    assert all(term in description.lower() for term in ("deep sleep", "reset", "waited_present_s"))
+
+    reference = plan_format_document()
+    uart_open = reference.split("### `uart_open`\n", 1)[1].split("\n### ", 1)[0].split("\n## ", 1)[0]
+    assert description in uart_open
+    assert "| `wait_present_s` |" in uart_open
+
+    contract = (Path(__file__).resolve().parents[1] / "docs" / "test-plan-contract.md").read_text(encoding="utf-8")
+    contract_has_guidance = any(
+        "wait_present_s" in paragraph and "deep sleep" in " ".join(paragraph.lower().split())
+        for paragraph in re.split(r"\n\s*\n", contract)
+    )
+    entry = catalogue_entry("com_port_identity_unverified")
+    assert entry is not None
+    remediation_has_guidance = any(
+        "wait_present_s" in step and "deep sleep" in step.lower() for step in entry["remediation"]
+    )
+    if not (contract_has_guidance and remediation_has_guidance):
+        raise AssertionError("wait_present_s deep-sleep guidance is missing from the plan contract or COM error remediation")
 
 
 def test_uart_expect_pattern_matches_a_value_split_across_two_reads(tmp_path: Path) -> None:
