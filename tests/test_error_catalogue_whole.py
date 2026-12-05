@@ -680,7 +680,7 @@ SCANNED_MODULE_COUNT = 65
 # `job_not_ended`, `artifact_unreferenced`, `artifact_already_uploaded` and
 # `range_not_satisfiable`, the scheduler `artifact_missing`, and the client
 # `bench_unreachable` and `remote_artifact_missing`.
-COLLECTED_TYPE_COUNT = 260
+COLLECTED_TYPE_COUNT = 261
 # A producer is a type together with a function that writes it. A type many
 # functions write, such as `invalid_argument`, keeps its place among the types
 # when one of those functions drops out of the scan, so the type count alone
@@ -780,7 +780,7 @@ COLLECTED_TYPE_COUNT = 260
 # `cli.serve` to `cli.bench_server`, which changes no count.
 # #951 removes one `resource_quarantined` producer because `serverjobs.run_job`
 # reuses `HardwareCoordinator.standing_incident_refusal()`.
-PRODUCER_COUNT = 773
+PRODUCER_COUNT = 774
 
 
 def pin_problems(inventory: Inventory) -> list[str]:
