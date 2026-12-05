@@ -23,7 +23,7 @@ The plan schema is
 [`src/agentic_hil/schemas/testconfig.schema.json`](https://github.com/agentic-hil/agentic-hil/blob/master/src/agentic_hil/schemas/testconfig.schema.json),
 and it is closed: `additionalProperties: false` at the root and on every step,
 so a key the schema does not name is a refusal rather than something ignored.
-A plan document has exactly three root keys: `version:` (2, 3, 4, 5, 6 or 7), an optional
+A plan document has exactly three root keys: `version:` (2, 3, 4, 5, 6, 7 or 8), an optional
 `name` (defaulting to the file's stem), and `steps`, between 1 and 128 of them.
 
 A step is a route field, an action, and that action's arguments. One step is

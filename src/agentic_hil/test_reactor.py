@@ -13,6 +13,7 @@ from typing import Any, ClassVar
 import yaml
 from jsonschema import Draft202012Validator, SchemaError, ValidationError
 
+from agentic_hil import comports
 from agentic_hil.backends.common import DEBUG_SESSION_WAY_OUT
 from agentic_hil.backends.gdbdebug import INTEGER_VALUE_WIDTHS
 from agentic_hil.can import broker_incident_scope, parse_can_id, parse_hex_bytes
@@ -82,6 +83,7 @@ from agentic_hil.types import (
 # not a `StepDevice` action, and the dispatch that resolves a step to a device
 # never sees it.
 REPEAT_ACTION = "repeat"
+UART_OPEN_PRESENCE_POLL_S = 0.25
 # What a `uart_expect` that timed out answers with: the last of what the line
 # actually said. Capped, because a chatty port must not turn one red step into an
 # unbounded result, but never zero, because a red step that cannot say what the
@@ -811,9 +813,8 @@ def reject_features_newer_than_plan_version(raw: JsonObject, path: str | None = 
     are newer is read off the bundled schema's own `x-since-version` markers
     rather than from a list kept here, so the schema stays the single authority
     on what the format contains and when it arrived."""
-    version = raw.get("version")
-    if not isinstance(version, int):
-        return
+    # The validated enum also accepts numerically equivalent spellings such as 7.0.
+    version = int(raw["version"])
     reject_newer_features_in_steps(raw["steps"], version, test_config_schema(), "steps", path)
 
 
@@ -1998,6 +1999,27 @@ class UartRunner(SessionDevice):
         empty one meet one answer (round 2, finding 2)."""
         return _com_adopt_instruction(config, name)
 
+    @classmethod
+    def call_arguments(cls, config_id: str, step: TestStep) -> JsonObject:
+        arguments = super().call_arguments(config_id, step)
+        arguments.pop("wait_present_s", None)
+        return arguments
+
+    def _wait_for_port_identity(self, timeout_s: float) -> float:
+        started = time.monotonic()
+        deadline = started + timeout_s
+        while True:
+            result = comports.verify_port_identity(self.service.config, self.id, "com_session_start")
+            if result["ok"] or result.get("error_type") != comports.COM_PORT_IDENTITY_UNVERIFIED:
+                break
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            time.sleep(min(UART_OPEN_PRESENCE_POLL_S, remaining))
+            if time.monotonic() >= deadline:
+                break
+        return round(time.monotonic() - started, 3)
+
     # --- the actions this kind serves ------------------------------------
 
     @step_action("uart_open", schema="uartOpen", tool="com_session_start", defaults={"clear_buffer": True}, role="open")
@@ -2006,9 +2028,14 @@ class UartRunner(SessionDevice):
         # not depend on a decoding session being available.
         if self._defmt_frames:
             self._sync_defmt()
+        wait_s = step.arguments.get("wait_present_s")
+        waited_s = self._wait_for_port_identity(wait_s) if wait_s is not None else None
+        # The session start checks identity again before opening the handle.
         result = self.open_session(step)
         if self._defmt_frames:
             self._sync_defmt()
+        if waited_s is not None:
+            return {**result, "waited_present_s": waited_s}
         return result
 
     @step_action("uart_close", schema="uartClose", tool="com_session_stop", role="close")
