@@ -148,11 +148,14 @@ def run_command(command: list[str], *, cwd: Path, environment: dict[str, str]) -
 
 
 def locked_decoder_packages(lockfile: Path) -> list[tuple[str | None, str | None]]:
-    """The (version, source) of every defmt-decoder package in a Cargo.lock file, parsed as TOML, in file order."""
+    """Return decoder (version, source) pairs in lockfile order, or an empty list for a malformed package list."""
     lock = tomllib.loads(lockfile.read_text(encoding="utf-8"))
+    packages = lock.get("package", [])
+    if not isinstance(packages, list) or any(not isinstance(package, dict) for package in packages):
+        return []
     return [
         (package.get("version"), package.get("source"))
-        for package in lock.get("package", [])
+        for package in packages
         if package.get("name") == "defmt-decoder"
     ]
 
@@ -196,12 +199,6 @@ def evidence_differences(expected: object, actual: object, prefix: str = "eviden
 
 
 def verify(evidence_path: Path, target_dir: Path, *, write: bool) -> int:
-    cargo = shutil.which("cargo")
-    rustc = shutil.which("rustc")
-    if cargo is None or rustc is None:
-        print("cargo and rustc must be on PATH for fresh verification", file=sys.stderr)
-        return 2
-
     before_hashes = {name: file_hash(path) for name, path in ORACLE_FILES.items()}
     try:
         decoders = locked_decoder_packages(ORACLE_FILES["decoder_cargo_lock"])
@@ -215,7 +212,12 @@ def verify(evidence_path: Path, target_dir: Path, *, write: bool) -> int:
             file=sys.stderr,
         )
         return 1
-    decoder_version = DECODER_VERSION
+
+    cargo = shutil.which("cargo")
+    rustc = shutil.which("rustc")
+    if cargo is None or rustc is None:
+        print("cargo and rustc must be on PATH for fresh verification", file=sys.stderr)
+        return 2
 
     try:
         cargo_version = run_command([cargo, "--version"], cwd=ROOT, environment=os.environ.copy()).strip()
@@ -331,7 +333,7 @@ def verify(evidence_path: Path, target_dir: Path, *, write: bool) -> int:
                         "host": host,
                         "python": platform.python_version(),
                         "target": TARGET,
-                        "defmt_decoder": decoder_version,
+                        "defmt_decoder": DECODER_VERSION,
                     },
                     "input_sha256_before": before_hashes,
                     "input_sha256_after": after_hashes,
