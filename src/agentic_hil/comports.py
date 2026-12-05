@@ -472,6 +472,22 @@ def _identity_unverified(tool: str, port_id: str, port: ComPortConfig, expectati
     }
 
 
+def port_identity_listing_timeout(config: AgenticHILConfig, port_id: str, tool: str) -> JsonObject:
+    """Report a confirmation that arrived after the window on the first poll."""
+    port = config.com_ports[port_id]
+    expectation = expected_port_identity(config, port_id)
+    assert expectation is not None
+    identity = {
+        "device": port.device,
+        **expectation.fields,
+        "status": "wait_window_elapsed",
+        "summary": "The host confirmed the serial port identity after the wait window elapsed.",
+    }
+    result = _identity_unverified(tool, port_id, port, expectation, identity)
+    result["next_step"] = "Retry with a `wait_present_s` window long enough for identity verification to complete."
+    return result
+
+
 def _identity_mismatch(
     tool: str,
     port_id: str,

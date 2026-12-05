@@ -2793,6 +2793,8 @@ ERROR_CATALOGUE: dict[str, ErrorRemedy] = {
             "lists for it, for `port_not_enumerated`; use an adapter and driver that report the missing serial or USB "
             "ids for `serial_unknown` and `usb_ids_unknown`.",
             "Then call `com_session_start` again. Nothing was touched, so there is nothing to recover.",
+            "If the board is itself the USB serial device and disappears from the host during deep sleep or reset, "
+            "use `wait_present_s` on the plan's `uart_open` (plan format v8) in place of a fixed `delay`.",
         ),
         do_not=(
             "Do not delete `serial_number`, `vid` or `pid` from the entry to get it opened. Drop them only if the "
