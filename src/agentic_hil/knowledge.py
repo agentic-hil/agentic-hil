@@ -1591,6 +1591,18 @@ ERROR_CATALOGUE: dict[str, ErrorRemedy] = {
             "Do not read this as write refusals still in force. They were taken back before the record was reached.",
         ),
     ),
+    "mcp_command_startup_failed": ErrorRemedy(
+        meaning=(
+            "The MCP launcher at `path` passed the filesystem checks. The `--version` probe failed to complete "
+            "successfully with the version of the running installer. `reason` describes the failure. "
+            "Installation stopped before writing the MCP registration."
+        ),
+        remediation=(
+            "Run the launcher at `path` with `--version` in a shell with `PYTHONPATH` unset to inspect the failure.",
+            "Repair the installation at that path or remove the stale launcher from PATH. Then rerun "
+            "`agentic-hil agent-install` with the same agent.",
+        ),
+    ),
     "mcp_command_untrusted": ErrorRemedy(
         meaning=(
             "No Agentic HIL executable passed the check every MCP registration is written from, so nothing was "
