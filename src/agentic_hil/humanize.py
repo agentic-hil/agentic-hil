@@ -32,7 +32,7 @@ from agentic_hil.knowledge import (
     command_line_remediation,
     remediation_fields,
 )
-from agentic_hil.report import conclusive_success
+from agentic_hil.report import compact_report_lines, conclusive_success
 from agentic_hil.types import JsonObject
 
 # What `--json` says on every `--help` page. One text, because the flag is added
@@ -128,6 +128,10 @@ def write_rendered(stream: object, text: str) -> None:
 
 
 def _render_lines(result: JsonObject, command: str | None) -> list[str]:
+    if command == "remote":
+        compact = compact_report_lines(result)
+        if compact is not None:
+            return compact
     result = _audit_errors_where_they_happened(result)
     result = _one_error_type_answered_once(result)
     # Who is reading, decided once for the whole rendering: a person typed the

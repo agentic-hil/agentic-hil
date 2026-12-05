@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import socket
 import stat
 from pathlib import Path
@@ -22,6 +23,7 @@ from bench_job_fakes import (
     IMAGE_PATH,
     TERMINAL,
     FakeWorkerSource,
+    is_ok_step_line,
     job_bench,
     open_service,
     plan,
@@ -104,6 +106,52 @@ def test_submit_waits_for_the_run_and_exits_with_its_verdict(tmp_path: Path, mon
             # The plan and its image went in one submission, under the login name.
             assert stored_jobs(bench)[job_id]["submitter_label"] == "ci-runner"
             assert (bench.job_root / job_id / "workspace" / IMAGE_PATH).read_bytes() == IMAGE
+
+
+def test_remote_job_reports_offer_both_levels_and_document_pull_request_use(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    bench = job_bench(tmp_path, monkeypatch)
+    workers = FakeWorkerSource()
+    with open_service(bench, workers) as service, serving(service) as server:
+        url = f"http://127.0.0.1:{server.server_port}"
+        client = client_workspace(tmp_path, monkeypatch, plan_bytes=plan(name="passing CLI report"), image=False)
+        code, normal, _ = remote(capsys, "submit", "--bench", url, "--wait")
+        rows = normal.get("steps")
+        if not (code == 0 and isinstance(rows, list) and len(rows) == 1 and is_ok_step_line(rows[0], 1, "delay")):
+            raise AssertionError("remote submit --wait must show a compact report by default")
+        job_id = normal["job_id"]
+
+        for flags, directory in (((), "compact"), (("--verbose",), "verbose")):
+            code, fetched, _ = remote(capsys, "fetch", "--bench", url, "--job", job_id, "--into", directory, *flags)
+            assert code == 0, fetched
+            assert {"report.json", "junit.xml", f"{job_id}-evidence.zip"} <= set(fetched["files"])
+        assert json.loads((client / "compact" / "report.json").read_bytes()) == normal
+        full = json.loads(workers.report_path(job_id).read_bytes())
+        assert (client / "verbose" / "report.json").read_bytes() == (json.dumps(full, indent=2, ensure_ascii=False) + "\n").encode()
+
+        # A failing result keeps its exit verdict through verbose retrieval.
+        plan_file = client / ".agentic-hil" / "testconfig.yaml"
+        plan_file.write_bytes(plan(name="failing résumé"))
+        code, detailed, printed = remote(capsys, "submit", "--bench", url, "--wait", "--verbose")
+        assert code == 1
+        token_files = (client / ".agentic-hil" / "remote").glob("job-*.json")
+        (verbose_id,) = [path.stem for path in token_files if path.stem != job_id]
+        full = json.loads(workers.report_path(verbose_id).read_bytes())
+        assert detailed == full
+        assert printed == json.dumps(full, indent=2) + "\n"
+
+        plan_file.write_bytes(plan(name="passing terminal report"))
+        assert cli.entrypoint(["remote", "submit", "--bench", url, "--wait"]) == 0
+        assert sum(is_ok_step_line(line, 1, "delay") for line in capsys.readouterr().out.splitlines()) == 1
+
+    docs_path = Path(__file__).resolve().parents[1] / "docs" / "shared-bench.md"
+    docs = docs_path.read_text(encoding="utf-8").lower()
+    assert all(term in docs for term in ("test_reactor_report", "verbose=1", "--verbose"))
+    paragraphs = [" ".join(paragraph.split()) for paragraph in docs.replace("`", "").split("\n\n")]
+    sentences = [sentence for paragraph in paragraphs for sentence in re.split(r"(?<=[.!?])\s+", paragraph)]
+    assert any("compact" in sentence and "default" in sentence for sentence in sentences)
+    assert "attach the compact report to a pull request." in sentences
 
 
 def test_status_queue_withdraw_and_fetch_use_the_stored_token(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:

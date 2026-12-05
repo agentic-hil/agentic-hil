@@ -15,6 +15,7 @@ import copy
 import hashlib
 import json
 import os
+import re
 import time
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
@@ -35,6 +36,8 @@ from agentic_hil.config import load_authoritative_config
 from agentic_hil.httpapi import JobService, ServerSettings
 from agentic_hil.jobstore import TERMINAL_JOB_STATES
 from agentic_hil.report import canonical_run_report_path
+from agentic_hil.serverjobs import run_job
+from agentic_hil.test_reactor import DEFAULT_TEST_CONFIG_PATH
 from agentic_hil.types import AgenticHILConfig, JsonObject
 
 IMAGE = b"\x7fELFshared-bench-fixture-image"
@@ -69,7 +72,10 @@ class JobBench:
         return self.config
 
 
-def job_bench(tmp_path: Path, monkeypatch: Any, **server: Any) -> JobBench:
+def job_bench(
+    tmp_path: Path, monkeypatch: Any, *,
+    com_ports_yaml: str = "com_ports: {}\n", can_buses_yaml: str = "can_buses: {}\n", **server: Any,
+) -> JobBench:
     """A version 4 bench with two probes, `dut` and `other`, and a server block naming `job_root`."""
     workspace = (tmp_path / "bench").resolve()
     executable = tmp_path / "fake_openocd.py"
@@ -85,6 +91,8 @@ def job_bench(tmp_path: Path, monkeypatch: Any, **server: Any) -> JobBench:
         debugger_executable=executable,
         probe_id=f"JOBBENCH-DUT-{digest}",
         debuggers_yaml=yaml.safe_dump({"debuggers": second}),
+        com_ports_yaml=com_ports_yaml,
+        can_buses_yaml=can_buses_yaml,
     )
     job_root = (tmp_path / "jobs").resolve()
     document = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -119,6 +127,11 @@ def run_report(config: AgenticHILConfig, handle: str, *, name: str, ok: bool) ->
     return report
 
 
+def is_ok_step_line(line: object, index: int, action: str) -> bool:
+    """A plain passing row says which step passed and its verdict."""
+    return isinstance(line, str) and len(line.splitlines()) == 1 and re.findall(r"\w+", line) == [str(index), action, "ok"]
+
+
 class FakeWorkerSource:
     """The scheduler's worker seam, with no process behind it."""
 
@@ -149,20 +162,45 @@ class FakeWorkerSource:
     def perform_pending(self) -> None:
         """Nothing is deferred here: every start above took effect at once."""
 
-    def finish(self, handle: str, *, ok: bool = True, state: str = "finished") -> None:
+    def finish(self, handle: str, *, ok: bool = True, state: str = "finished", report_fields: JsonObject | None = None) -> None:
         """End one attempt the way a worker ends it: its report, its log, then its record."""
         with self.lock:
             config = self.configs[handle]
             record = dict(self.records[handle])
         report_path = canonical_run_report_path(config, handle)
         report_path.parent.mkdir(parents=True, exist_ok=True)
-        report_path.write_text(json.dumps(run_report(config, handle, name=str(record["name"]), ok=ok)), encoding="utf-8")
+        report = run_report(config, handle, name=str(record["name"]), ok=ok)
+        report.update(report_fields or {})
+        report_path.write_text(json.dumps(report), encoding="utf-8")
         logs = Path(config.logs.directory)
         logs.mkdir(parents=True, exist_ok=True)
         (logs / LOG_NAME).write_bytes(LOG_BYTES)
         with self.lock:
             self.records[handle] = {**record, "state": state, "run_ok": ok}
             self.gone.add(handle)
+
+    def run_prepared_job(self, bench: JobBench, job_id: str) -> JsonObject:
+        """Run a held attempt through the real worker with the test's fake hardware."""
+        handle = self.handle_of(job_id)
+        config = self.configs[handle]
+        result = run_job(
+            bench_config_path=str(bench.config_path),
+            bench_workspace=str(bench.workspace),
+            job_id=job_id,
+            submitted_by="alice",
+            plan_name=DEFAULT_TEST_CONFIG_PATH,
+            run_handle=handle,
+        )
+        record = runlifecycle.read_run_record(config, handle)
+        assert record is not None, result
+        with self.lock:
+            self.records[handle] = record
+            self.gone.add(handle)
+        return result
+
+    def report_path(self, job_id: str) -> Path:
+        handle = self.handle_of(job_id)
+        return canonical_run_report_path(self.configs[handle], handle)
 
     def record(self, config: AgenticHILConfig, handle: str) -> JsonObject | None:
         with self.lock:

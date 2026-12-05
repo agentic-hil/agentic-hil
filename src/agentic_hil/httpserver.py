@@ -335,7 +335,8 @@ class _JobRequestHandler(BaseHTTPRequestHandler):
             self._digest(body)
             self._json(201, service.upload_artifact(job_id, unquote("/".join(suffix[1:])), body, job_token=token))
         elif self.command == "GET" and suffix == ["report"]:
-            self._json(200, service.report(job_id, job_token=self._token()))
+            verbose = parse_qs(parsed.query).get("verbose") == ["1"]
+            self._json(200, service.report(job_id, job_token=self._token(), verbose=verbose))
         elif self.command == "GET" and suffix == ["junit"]:
             self._respond(200, service.junit(job_id, job_token=self._token()), "application/xml")
         elif self.command == "GET" and suffix == ["evidence"]:

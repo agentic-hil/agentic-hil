@@ -11,8 +11,20 @@ import re
 import shlex
 import sys
 from pathlib import Path
+from threading import Event
 from urllib.parse import urlsplit
 
+import pytest
+from bench_job_fakes import (
+    TERMINAL,
+    FakeWorkerSource,
+    is_ok_step_line,
+    job_bench,
+    open_service,
+    plan,
+    serving,
+    wait_for_state,
+)
 from httpserver_fakes import (
     IMAGE,
     JOB_ID,
@@ -41,6 +53,7 @@ from httpserver_fakes import (
 )
 from support import scaled_time_bound
 
+from agentic_hil import mcp_http
 from agentic_hil.contracts import MCP_TOOLS
 from agentic_hil.httpapi import JobEvent, JobEvents, JobServiceError, JobStatus
 
@@ -216,6 +229,50 @@ def test_check_run_upload_status_and_report_flow_in_one_session() -> None:
     assert service.calls[1] == Call("submit", (PLAN, {}), {"idempotency_key": None, "submitted_by": MCP_CLIENT_NAME})
     assert service.calls[3] == Call("status", (JOB_ID,), {})
     assert service.calls[5] == Call("report", (JOB_ID,), {"job_token": TOKEN})
+
+
+def test_job_report_tool_offers_compact_and_verbose_modes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    bench = job_bench(tmp_path, monkeypatch)
+    workers = FakeWorkerSource()
+    tool = "test_reactor_report"
+    with open_service(bench, workers) as service:
+        endpoint = mcp_http.McpEndpoint(short_settings(), service)
+        _, session = endpoint.open()
+        call = mcp_http._McpCall(endpoint, session, "http://127.0.0.1:8765", Event())
+        submitted = mcp_http._call_tool({
+            "name": "test_reactor_run",
+            "arguments": {"plan": plan(name="passing MCP report").decode()},
+        }, call)
+        assert submitted["isError"] is False, submitted
+        job_id, token = (submitted["structuredContent"][key] for key in ("job_id", "job_token"))
+        assert wait_for_state(service, job_id, TERMINAL)["ok"] is True
+        full = json.loads(workers.report_path(job_id).read_bytes())
+
+        verbose_arguments = {"run": job_id, "verbose": True}
+        verbose = mcp_http._call_tool({"name": tool, "arguments": verbose_arguments}, call)
+        if verbose.get("isError") is not False or verbose.get("structuredContent", {}).get("report") != full:
+            raise AssertionError("test_reactor_report must accept verbose true with the submitting session token and return the full report")
+
+        with serving(service) as server:
+            session_id, _ = mcp_initialize(server)
+            job_url = f"http://127.0.0.1:{server.server_port}/v1/jobs/{job_id}"
+            expected = {
+                "ok": True, "tool": tool, "job_id": job_id, "report": full,
+                "junit_url": f"{job_url}/junit",
+                "evidence_url": f"{job_url}/evidence",
+                "logs_url": f"{job_url}/logs/{{n}}",
+            }
+            arguments = {"run": job_id, "job_token": token}
+            served_verbose = mcp_call(server, session_id, tool, {**arguments, "verbose": True}, request_id=2)
+            assert served_verbose["structuredContent"] == expected
+            assert served_verbose["content"] == [{"type": "text", "text": json.dumps(expected, separators=(",", ":"))}]
+
+            normal = mcp_call(server, session_id, tool, arguments, request_id=3)
+            assert normal["isError"] is False
+            rows = normal["structuredContent"]["report"]["steps"]
+            assert len(rows) == 1 and is_ok_step_line(rows[0], 1, "delay")
+            lines = normal["content"][0]["text"].splitlines()
+            assert sum(is_ok_step_line(line, 1, "delay") for line in lines) == 1
 
 
 def test_upload_command_names_the_listener_port_when_host_has_none() -> None:
