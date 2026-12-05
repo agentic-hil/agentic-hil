@@ -6318,7 +6318,8 @@ def test_agent_install_rejects_broken_path_launcher(
         monkeypatch.setenv("PATHEXT", ".EXE")
     monkeypatch.setenv("PATH", str(launcher.parent), prepend=os.pathsep)
     monkeypatch.chdir(home)
-    assert mcp_server_command() == str(launcher)
+    expected_launcher = os.path.normcase(str(launcher))
+    assert os.path.normcase(mcp_server_command()) == expected_launcher
     assert not config.exists()
 
     exit_code = entrypoint(["agent-install", "--agent", "claude-code"])
@@ -6326,7 +6327,8 @@ def test_agent_install_rejects_broken_path_launcher(
     if exit_code == 0:
         raise AssertionError("agent-install accepted a broken PATH launcher")
     out, err = capsys.readouterr()
-    assert str(launcher) in " ".join(f"{out}\n{err}".split())
+    diagnostic = " ".join(f"{out}\n{err}".split())
+    assert expected_launcher in os.path.normcase(diagnostic)
     assert not config.exists()
 
 
