@@ -198,6 +198,30 @@ def test_verify_accepts_only_the_pinned_decoder_source(case, tmp_path, monkeypat
     assert defmt_reference.verify(evidence, target, write=False) == 1
 
 
+@pytest.mark.parametrize(
+    "package",
+    [
+        pytest.param("1", id="non-list"),
+        pytest.param(
+            f'''[
+    {{ name = "defmt-decoder", version = "1.2.0", source = "{PINNED_SOURCE}" }},
+    "not a table",
+]''',
+            id="non-table-entry",
+        ),
+    ],
+)
+def test_verify_refuses_malformed_package(package, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(defmt_reference.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(defmt_reference, "run_command", refuse_command)
+    lock = tmp_path / "Cargo.lock"
+    lock.write_text(f"version = 4\npackage = {package}\n", encoding="utf-8")
+    monkeypatch.setitem(defmt_reference.ORACLE_FILES, "decoder_cargo_lock", lock)
+
+    assert defmt_reference.verify(tmp_path / "evidence.json", tmp_path / "target", write=False) == 1
+    assert capsys.readouterr().err.startswith("reference Cargo.lock must lock exactly one defmt-decoder ")
+
+
 @pytest.mark.parametrize("relative_path", list(EXPLAINING_FILES.values()), ids=list(EXPLAINING_FILES))
 def test_the_pinned_decoder_source_is_explained(relative_path):
     text = (ROOT / relative_path).read_text(encoding="utf-8")
