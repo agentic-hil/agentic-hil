@@ -25,7 +25,6 @@ from jsonschema import Draft202012Validator
 from agentic_hil import __version__
 from agentic_hil.contracts import EMPTY_OBJECT_SCHEMA, NONEMPTY_STRING, object_schema, validate_tool_arguments
 from agentic_hil.httpapi import JobService, JobServiceError, McpBenchReads, ServerSettings
-from agentic_hil.jobreport import compact_report_lines
 from agentic_hil.knowledge import remediation_fields
 from agentic_hil.mcp import (
     JSONRPC_INVALID_REQUEST,
@@ -37,6 +36,7 @@ from agentic_hil.mcp import (
     result_response,
     tool_result_text,
 )
+from agentic_hil.report import compact_report_lines
 from agentic_hil.types import JsonObject
 
 if TYPE_CHECKING:

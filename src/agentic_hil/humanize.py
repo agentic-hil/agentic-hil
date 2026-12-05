@@ -27,13 +27,12 @@ import shutil
 import textwrap
 from collections.abc import Callable, Iterable, Mapping, Sequence
 
-from agentic_hil.jobreport import compact_report_lines
 from agentic_hil.knowledge import (
     READ_VALIDATION_NEXT_STEP,
     command_line_remediation,
     remediation_fields,
 )
-from agentic_hil.report import conclusive_success
+from agentic_hil.report import compact_report_lines, conclusive_success
 from agentic_hil.types import JsonObject
 
 # What `--json` says on every `--help` page. One text, because the flag is added

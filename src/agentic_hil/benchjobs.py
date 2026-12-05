@@ -60,7 +60,6 @@ from agentic_hil.httpapi import (
     QueueSnapshot,
     ServerSettings,
 )
-from agentic_hil.jobreport import compact_report, readback_path
 from agentic_hil.jobstore import (
     ACTIVE_JOB_STATES,
     AWAITING_ARTIFACTS,
@@ -86,7 +85,7 @@ from agentic_hil.jobstore import (
 from agentic_hil.junit import junit_xml_document
 from agentic_hil.power_supply import supply_secrets
 from agentic_hil.process import spawn_detached_process, terminate_process_tree
-from agentic_hil.report import canonical_run_report_path, overall_success
+from agentic_hil.report import canonical_run_report_path, compact_report, overall_success, readback_path
 from agentic_hil.runevidence import write_run_evidence
 from agentic_hil.scheduler import QUOTA_JOB_STATES, WORKER_TERMINATE_TIMEOUT_S, RunWorkerSource, Scheduler, WorkerSource
 from agentic_hil.serverjobs import _job_config, prepare_job

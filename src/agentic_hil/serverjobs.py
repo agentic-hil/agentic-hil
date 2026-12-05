@@ -30,10 +30,16 @@ from agentic_hil.config import (
     validated_state_root_paths,
 )
 from agentic_hil.coordination import HardwareCoordinator, project_resource
-from agentic_hil.jobreport import mask_readbacks, readback_path
 from agentic_hil.power_supply import supply_secrets
-from agentic_hil.reactorrun import run_plan
-from agentic_hil.report import job_report_context, overall_success, with_job_fields, write_report
+from agentic_hil.reactorrun import capture_job_readbacks, run_plan
+from agentic_hil.report import (
+    job_report_context,
+    mask_readbacks,
+    overall_success,
+    readback_path,
+    with_job_fields,
+    write_report,
+)
 from agentic_hil.types import AgenticHILConfig, BenchOwnership, JsonObject
 
 
@@ -129,9 +135,8 @@ def run_job(
                     masked = mask_readbacks(readbacks, supply_secrets(job))
                     atomic_write_bytes(readback_path(directory, handle), json.dumps(masked).encode("utf-8"), workspace=directory)
 
-            return with_job_fields(run_plan(
-                job, plan_name, run_handle=run_handle, return_failed_report=True, save_readbacks=save_readbacks,
-            ))
+            with capture_job_readbacks(save_readbacks):
+                return with_job_fields(run_plan(job, plan_name, run_handle=run_handle, return_failed_report=True))
         except ConfigError as error:
             return with_job_fields(error.to_dict())
 

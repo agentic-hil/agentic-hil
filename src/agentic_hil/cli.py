@@ -101,7 +101,6 @@ from agentic_hil.coordination import (
 from agentic_hil.device_access import backend_opens_an_stlink, port_access, probe_access
 from agentic_hil.devices import config_devices
 from agentic_hil.humanize import JSON_FLAG_HELP, PROTOCOL_COMMANDS, render_result, split_by_usb_identity, write_rendered
-from agentic_hil.jobreport import mask_compact_report, verbose_report_url
 from agentic_hil.jobstore import JOB_ID_PATTERN
 from agentic_hil.junit import detached_junit_refusal, write_refusal_junit_xml
 from agentic_hil.knowledge import (
@@ -118,10 +117,12 @@ from agentic_hil.reactorrun import run_plan, start_plan_detached
 from agentic_hil.redact import redact_sensitive, redact_values
 from agentic_hil.report import (
     conclusive_success,
+    mask_compact_report,
     overall_success,
     read_report_state,
     repair_report_state,
     report_state_path,
+    verbose_report_url,
 )
 from agentic_hil.runevidence import write_run_evidence
 from agentic_hil.runlifecycle import request_run_stop, run_status

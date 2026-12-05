@@ -39,7 +39,6 @@ from agentic_hil.devices import (
     debugger_device,
     uart_device,
 )
-from agentic_hil.jobreport import dump_preview
 from agentic_hil.knowledge import (
     ALLOW_ALL_SYMBOLS_PERMISSION,
     EXCLUSIVE_PERMISSION_SCOPE,
@@ -60,7 +59,7 @@ from agentic_hil.knowledge import PLAN_FEATURE_VERSION_KEY as PLAN_FEATURE_VERSI
 from agentic_hil.knowledge import TEST_CONFIG_SCHEMA_RESOURCE as TEST_CONFIG_SCHEMA_RESOURCE
 from agentic_hil.power_supply import supply_secrets
 from agentic_hil.redact import redact_stream_text, redact_values
-from agentic_hil.report import audit_errors, overall_success
+from agentic_hil.report import audit_errors, dump_preview, overall_success
 from agentic_hil.tools import (
     AgenticHILToolService,
     configured_opens_debug_sessions,

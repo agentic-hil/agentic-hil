@@ -16,7 +16,9 @@ two copies were kept in step.
 """
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 from agentic_hil.config import ConfigError
 from agentic_hil.coordination import CoordinationError
@@ -35,6 +37,20 @@ from agentic_hil.test_reactor import (
 )
 from agentic_hil.tools import AgenticHILToolService
 from agentic_hil.types import AgenticHILConfig, JsonObject
+
+_SAVE_JOB_READBACKS: ContextVar[Callable[[str, JsonObject], None] | None] = ContextVar(
+    "save_job_readbacks", default=None,
+)
+
+
+@contextmanager
+def capture_job_readbacks(save: Callable[[str, JsonObject], None]) -> Iterator[None]:
+    """Capture supplemental readbacks during one shared-bench worker run."""
+    token = _SAVE_JOB_READBACKS.set(save)
+    try:
+        yield
+    finally:
+        _SAVE_JOB_READBACKS.reset(token)
 
 
 def start_plan_detached(config: AgenticHILConfig, test_config_path: str | None = None, *, wait_s: float = 0.0, command_line: bool = False) -> JsonObject:
@@ -57,7 +73,6 @@ def run_plan(
     run_handle: str | None = None,
     junit_xml: str | None = None,
     return_failed_report: bool = False,
-    save_readbacks: Callable[[str, JsonObject], None] | None = None,
 ) -> JsonObject:
     """Run a plan to its end and answer with the report.
 
@@ -106,7 +121,7 @@ def run_plan(
         raise
     with registration:
         try:
-            result = run_registered_plan(config, test_config, wait_s=wait_s, registration=registration, save_readbacks=save_readbacks)
+            result = run_registered_plan(config, test_config, wait_s=wait_s, registration=registration)
         except BaseException as error:
             written = getattr(error, "agentic_hil_report", None)
             if isinstance(written, dict):
@@ -137,10 +152,7 @@ def _plan_services(config: AgenticHILConfig) -> tuple[AgenticHILToolService, Cal
     return service, debugger_service_factory
 
 
-def run_registered_plan(
-    config: AgenticHILConfig, test_config: TestConfig, *, wait_s: float, registration: RunRegistration,
-    save_readbacks: Callable[[str, JsonObject], None] | None = None,
-) -> JsonObject:
+def run_registered_plan(config: AgenticHILConfig, test_config: TestConfig, *, wait_s: float, registration: RunRegistration) -> JsonObject:
     service, debugger_service_factory = _plan_services(config)
     # The plan's devices are held from before its first step to after its last,
     # not around each call: between two steps there would otherwise be no lock at
@@ -197,6 +209,7 @@ def run_registered_plan(
     # produce a JSON error result and fall through to service.close() below.
     reactor: TestReactor | None = None
     primary_error: BaseException | None = None
+    save_readbacks = _SAVE_JOB_READBACKS.get()
     readbacks: JsonObject | None = {} if save_readbacks is not None else None
     try:
         reactor = TestReactor(
