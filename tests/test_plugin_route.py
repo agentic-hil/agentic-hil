@@ -18,7 +18,8 @@ PLUGIN_README = REPOSITORY_ROOT / "plugins" / "agentic-hil" / "README.md"
 PACKAGED_SKILL = REPOSITORY_ROOT / "src" / "agentic_hil" / "skills" / "agentic-hil" / "SKILL.md"
 README = REPOSITORY_ROOT / "README.md"
 
-INSTALLATION_GUIDE = "https://github.com/agentic-hil/agentic-hil/blob/master/docs/installation.md"
+REPOSITORY_BLOB = "https://github.com/agentic-hil/agentic-hil/blob/master/"
+INSTALLATION_GUIDE = f"{REPOSITORY_BLOB}docs/installation.md"
 REACH_HEADING = "## Reach the tools through the MCP server"
 VERSION_CHECK = "agentic-hil --version"
 INSTALLED_LABEL = "**Installed but not loaded:**"
@@ -141,6 +142,16 @@ def _readme_passage_states_the_steps(text: str) -> bool:
 def test_the_skill_links_a_missing_package_to_the_installation_guide() -> None:
     for skill in (PLUGIN_SKILL, PACKAGED_SKILL):
         assert _links_to_the_installation_guide(skill.read_text(encoding="utf-8")), skill
+
+
+def test_the_installation_guide_link_names_a_file_in_this_repository() -> None:
+    """The guide the plugin and both skills link for a missing package exists.
+
+    The link names the default branch on GitHub, so a guide that moves or is renamed
+    turns it into a 404 that no other check reads.
+    """
+    guide = REPOSITORY_ROOT / INSTALLATION_GUIDE.removeprefix(REPOSITORY_BLOB)
+    assert guide.is_file(), f"{INSTALLATION_GUIDE} names {guide}, which is not in this repository"
 
 
 def test_plugin_files_link_to_the_guide_without_direct_installer_commands() -> None:
