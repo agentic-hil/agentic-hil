@@ -7,7 +7,7 @@ Every hardware action passes a policy gate. The bench owner decides which boards
 ## What the plugin contains
 
 - The `agentic-hil` skill. It tells the agent how to plan a hardware test, run it on the bench and read the evidence.
-- The Agentic HIL MCP server provides the hardware tools. Install it once with the installer below.
+- The Agentic HIL MCP server provides the hardware tools. Install it once per user account.
 
 ## Install
 
@@ -18,19 +18,7 @@ Add the marketplace and install the plugin in Claude Code:
 /plugin install agentic-hil@agentic-hil
 ```
 
-Install the Agentic HIL command and MCP server for your user. No admin rights are needed.
-
-Linux and macOS:
-
-```bash
-curl -LsSf https://agentic-hil.github.io/install.sh | sh
-```
-
-Windows, in PowerShell:
-
-```powershell
-irm https://agentic-hil.github.io/install.ps1 | iex
-```
+Follow the [installation guide](https://github.com/agentic-hil/agentic-hil/blob/master/docs/installation.md) to install the Agentic HIL command and MCP server for your user account on Linux, macOS or Windows. No admin rights are needed.
 
 Restart Claude Code after the installation so that it loads the server.
 

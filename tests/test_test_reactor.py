@@ -2812,20 +2812,23 @@ def test_uart_open_wait_stops_on_identity_mismatch(tmp_path: Path, monkeypatch: 
 
 @pytest.fixture
 def uart_wait_poll_calls(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    # `uart_open` polls the port identity inline; every poll is one call here.
     calls: list[str] = []
 
-    def record_poll(_config: object, port_id: str, _tool: str) -> JsonObject:
+    def record_poll(_config: object, port_id: str, tool: str) -> dict:
         calls.append(port_id)
-        return {"ok": True, "identity": {"status": "not_declared"}}
+        return {"ok": False, "tool": tool, "error_type": "recorded_poll"}
 
     monkeypatch.setattr(comports, "verify_port_identity", record_poll)
     return calls
 
 
 def test_uart_open_rejects_nonfinite_wait_present_s_in_direct_dispatch(tmp_path: Path, uart_wait_poll_calls: list[str]) -> None:
+    config = uart_config(tmp_path)
     service = RecordingService()
-    service.config = uart_config(tmp_path)
-    reactor = TestReactor(service.config, service)  # type: ignore[arg-type]
+    # The identity poll reads the service's configuration, so a missed check reaches the poll.
+    service.config = config  # type: ignore[attr-defined]
+    reactor = TestReactor(config, service)  # type: ignore[arg-type]
 
     for window in (math.nan, math.inf, -math.inf):
         step = build_test_step({"action": "uart_open", "port_id": "dut_uart", "wait_present_s": window})
