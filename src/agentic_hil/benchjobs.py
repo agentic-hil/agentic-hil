@@ -83,8 +83,9 @@ from agentic_hil.jobstore import (
     invalid_input,
 )
 from agentic_hil.junit import junit_xml_document
+from agentic_hil.power_supply import supply_secrets
 from agentic_hil.process import spawn_detached_process, terminate_process_tree
-from agentic_hil.report import canonical_run_report_path
+from agentic_hil.report import canonical_run_report_path, compact_report, overall_success, readback_path
 from agentic_hil.runevidence import write_run_evidence
 from agentic_hil.scheduler import QUOTA_JOB_STATES, WORKER_TERMINATE_TIMEOUT_S, RunWorkerSource, Scheduler, WorkerSource
 from agentic_hil.serverjobs import _job_config, prepare_job
@@ -867,10 +868,18 @@ class BenchJobService:
 
     # -- What a job produced -------------------------------------------------
 
-    def report(self, job_id: str, *, job_token: str) -> JsonObject:
+    def report(self, job_id: str, *, job_token: str, verbose: bool = False) -> JsonObject:
         with self._condition:
-            _data, canonical, refusal = self._ended(job_id, job_token)
-        return _read_document(canonical) or refusal
+            data, canonical, refusal = self._ended(job_id, job_token)
+            handle = data.get("attempt_handle")
+            job_ok = _verdict(data) is True
+        report = _read_document(canonical) or refusal
+        if verbose:
+            return report
+        if not job_ok and overall_success(report):
+            report = {**report, "state": data["state"], "summary": refusal["summary"], **_carried(data)}
+        readbacks = _read_document(readback_path(self.store.directory(job_id), handle)) if isinstance(handle, str) else None
+        return compact_report(data, report, readbacks or {}, job_ok=job_ok, secrets=supply_secrets(self.config))
 
     def junit(self, job_id: str, *, job_token: str) -> bytes:
         with self._condition:

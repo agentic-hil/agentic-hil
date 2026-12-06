@@ -16,7 +16,9 @@ two copies were kept in step.
 """
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 from agentic_hil.config import ConfigError
 from agentic_hil.coordination import CoordinationError
@@ -35,6 +37,20 @@ from agentic_hil.test_reactor import (
 )
 from agentic_hil.tools import AgenticHILToolService
 from agentic_hil.types import AgenticHILConfig, JsonObject
+
+_SAVE_JOB_READBACKS: ContextVar[Callable[[str, JsonObject], None] | None] = ContextVar(
+    "save_job_readbacks", default=None,
+)
+
+
+@contextmanager
+def capture_job_readbacks(save: Callable[[str, JsonObject], None]) -> Iterator[None]:
+    """Capture supplemental readbacks during one shared-bench worker run."""
+    token = _SAVE_JOB_READBACKS.set(save)
+    try:
+        yield
+    finally:
+        _SAVE_JOB_READBACKS.reset(token)
 
 
 def start_plan_detached(config: AgenticHILConfig, test_config_path: str | None = None, *, wait_s: float = 0.0, command_line: bool = False) -> JsonObject:
@@ -193,6 +209,8 @@ def run_registered_plan(config: AgenticHILConfig, test_config: TestConfig, *, wa
     # produce a JSON error result and fall through to service.close() below.
     reactor: TestReactor | None = None
     primary_error: BaseException | None = None
+    save_readbacks = _SAVE_JOB_READBACKS.get()
+    readbacks: JsonObject | None = {} if save_readbacks is not None else None
     try:
         reactor = TestReactor(
             service.config,
@@ -200,6 +218,7 @@ def run_registered_plan(config: AgenticHILConfig, test_config: TestConfig, *, wa
             service_factory=debugger_service_factory,
             stop_requested=registration.stop_requested,
             on_progress=registration.progress,
+            readbacks=readbacks,
         )
         result = reactor.run(test_config)
     except BaseException as error:
@@ -279,6 +298,8 @@ def run_registered_plan(config: AgenticHILConfig, test_config: TestConfig, *, wa
         if primary_error is None and isinstance(error, (KeyboardInterrupt, SystemExit)):
             primary_error = error
     written = write_report(config, with_run_remediation({**result, "run": registration.handle}))
+    if save_readbacks is not None and readbacks:
+        save_readbacks(registration.handle, readbacks)
     if primary_error is not None:
         if written.get("audit_ok") is False:
             primary_error.args = (*primary_error.args, "Final reactor audit failed.")

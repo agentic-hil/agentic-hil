@@ -10,6 +10,7 @@ import argparse
 import json
 import os
 from collections.abc import Mapping
+from contextlib import suppress
 from dataclasses import replace
 from pathlib import Path
 
@@ -29,8 +30,16 @@ from agentic_hil.config import (
     validated_state_root_paths,
 )
 from agentic_hil.coordination import HardwareCoordinator, project_resource
-from agentic_hil.reactorrun import run_plan
-from agentic_hil.report import job_report_context, overall_success, with_job_fields, write_report
+from agentic_hil.power_supply import supply_secrets
+from agentic_hil.reactorrun import capture_job_readbacks, run_plan
+from agentic_hil.report import (
+    job_report_context,
+    mask_readbacks,
+    overall_success,
+    readback_path,
+    with_job_fields,
+    write_report,
+)
 from agentic_hil.types import AgenticHILConfig, BenchOwnership, JsonObject
 
 
@@ -116,7 +125,18 @@ def run_job(
                     **refusal, "tool": "test_reactor_run",
                     "summary": "This bench has an unresolved incident; recover it before declaring a run.",
                 })
-            return with_job_fields(run_plan(job, plan_name, run_handle=run_handle, return_failed_report=True))
+            directory = Path(job.work_dir).parent
+
+            def save_readbacks(handle: str, readbacks: JsonObject) -> None:
+                # The canonical report remains the record of the hardware run.
+                # If the supplemental write fails, the compact view says the
+                # capture is unavailable.
+                with suppress(ConfigError, OSError):
+                    masked = mask_readbacks(readbacks, supply_secrets(job))
+                    atomic_write_bytes(readback_path(directory, handle), json.dumps(masked).encode("utf-8"), workspace=directory)
+
+            with capture_job_readbacks(save_readbacks):
+                return with_job_fields(run_plan(job, plan_name, run_handle=run_handle, return_failed_report=True))
         except ConfigError as error:
             return with_job_fields(error.to_dict())
 

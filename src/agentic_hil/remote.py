@@ -8,9 +8,8 @@ HTTP client.
 keeps the job's token in `.agentic-hil/remote/<job_id>.json` for `withdraw`
 and `fetch`. The token never reaches a URL, a log line or what the command
 prints. With `--wait` it follows the job by long poll to its end and answers
-with the run's report, so its exit code is the run's own verdict, as a local
-`test-reactor` gives it. A refusal from the bench is passed on as the bench
-wrote it.
+with the job report. Its exit code follows the job's terminal verdict.
+A refusal from the bench is passed on as the bench wrote it.
 """
 
 from __future__ import annotations
@@ -46,6 +45,14 @@ POLL_INTERVAL_S = 1.0
 PLAN_FILENAME = "testconfig.yaml"
 
 
+@dataclass(frozen=True)
+class WaitResult:
+    """Keep the wait verdict separate from the report the CLI prints."""
+
+    report: JsonObject
+    job_ok: bool
+
+
 def check_arguments(parser: argparse.ArgumentParser, parsed: argparse.Namespace) -> None:
     """Settle the bench's address and the options that depend on each other, with argparse's own usage errors."""
     bench = parsed.bench or os.environ.get(BENCH_URL_ENV) or None
@@ -56,25 +63,27 @@ def check_arguments(parser: argparse.ArgumentParser, parsed: argparse.Namespace)
         parser.error(f"--bench takes the http:// address of a shared bench, such as http://<bench>:8765, not {bench!r}")
     if getattr(parsed, "junit_xml", None) is not None and not getattr(parsed, "wait", False):
         parser.error("--junit-xml needs --wait: the JUnit file is the one the ended run gives")
+    if getattr(parsed, "verbose", False) and getattr(parsed, "wait", None) is False:
+        parser.error("--verbose needs --wait to retrieve the ended job's report")
     user = getattr(parsed, "user", None)
     if user is not None and not _sendable(user):
         parser.error("--user takes a printable name of Latin-1 characters, which an HTTP From header can carry")
     parsed.bench = bench.rstrip("/")
 
 
-def run(args: argparse.Namespace) -> JsonObject:
+def run(args: argparse.Namespace) -> JsonObject | WaitResult:
     """Answer one `agentic-hil remote` action."""
     bench = str(args.bench)
     action = args.remote_command
     if action == "submit":
-        return _submit(bench, str(args.plan), wait=bool(args.wait), junit_xml=args.junit_xml, user=args.user)
+        return _submit(bench, str(args.plan), wait=bool(args.wait), junit_xml=args.junit_xml, user=args.user, verbose=args.verbose)
     if action == "status":
         return _status(bench, str(args.job))
     if action == "queue":
         return _queue(bench)
     if action == "withdraw":
         return _withdraw(bench, str(args.job))
-    return _fetch(bench, str(args.job), str(args.into))
+    return _fetch(bench, str(args.job), str(args.into), verbose=args.verbose)
 
 
 # -- Refusals of this client's own ---------------------------------------------
@@ -227,7 +236,7 @@ def _artifact(workspace: Path, relative: str, plan: str) -> bytes:
     return path.read_bytes()
 
 
-def _submit(bench: str, plan: str, *, wait: bool, junit_xml: str | None, user: str | None) -> JsonObject:
+def _submit(bench: str, plan: str, *, wait: bool, junit_xml: str | None, user: str | None, verbose: bool) -> JsonObject | WaitResult:
     workspace = Path.cwd()
     loaded = load_test_config(plan, str(workspace))
     plan_bytes = Path(loaded.path).read_bytes()
@@ -250,11 +259,11 @@ def _submit(bench: str, plan: str, *, wait: bool, junit_xml: str | None, user: s
     submitted = {key: value for key, value in document.items() if key != "job_token"}
     if not wait:
         return {"ok": True, "tool": "remote_submit", "bench": bench, **submitted, "saved_to": str(kept)}
-    return _until_ended(bench, job_id, token, junit_xml)
+    return _until_ended(bench, job_id, token, junit_xml, verbose=verbose)
 
 
-def _until_ended(bench: str, job_id: str, token: str, junit_xml: str | None) -> JsonObject:
-    """Follow the job by long poll to its end, then answer with its report and write its JUnit file."""
+def _until_ended(bench: str, job_id: str, token: str, junit_xml: str | None, *, verbose: bool = False) -> WaitResult:
+    """Follow the job and return its verdict alongside the selected report."""
     path = _job_path(job_id)
     validator: str | None = None
     while True:
@@ -266,23 +275,24 @@ def _until_ended(bench: str, job_id: str, token: str, junit_xml: str | None) -> 
             continue
         status = _document(bench, answer)
         if answer.status != 200:
-            return status
+            return WaitResult(status, job_ok=False)
         if status.get("state") in TERMINAL_JOB_STATES:
             break
         validator = answer.headers.get("etag")
         if validator is None:
             time.sleep(POLL_INTERVAL_S)
-    answered = _request(bench, "GET", path + "/report", headers=_bearer(token))
+    answered = _request_report(bench, path, token, verbose=verbose)
     report = _document(bench, answered)
-    if answered.status != 200 or junit_xml is None:
-        return report
-    junit = _request(bench, "GET", path + "/junit", headers=_bearer(token))
-    if junit.status != 200:
-        return _document(bench, junit)
-    target = Path(junit_xml)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(junit.body)
-    return report
+    if answered.status != 200:
+        return WaitResult(report, job_ok=False)
+    if junit_xml is not None:
+        junit = _request(bench, "GET", path + "/junit", headers=_bearer(token))
+        if junit.status != 200:
+            return WaitResult(_document(bench, junit), job_ok=False)
+        target = Path(junit_xml)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(junit.body)
+    return WaitResult(report, job_ok=status.get("ok") is True)
 
 
 def _status(bench: str, job_id: str) -> JsonObject:
@@ -323,10 +333,15 @@ def _served_name(disposition: str | None, fallback: str) -> str:
     return fallback
 
 
-def _fetch(bench: str, job_id: str, into: str) -> JsonObject:
+def _request_report(bench: str, job_path: str, token: str, *, verbose: bool) -> _Answer:
+    suffix = "/report?verbose=1" if verbose else "/report"
+    return _request(bench, "GET", job_path + suffix, headers=_bearer(token))
+
+
+def _fetch(bench: str, job_id: str, into: str, *, verbose: bool) -> JsonObject:
     token = _stored_token(job_id)
     path = _job_path(job_id)
-    answered = _request(bench, "GET", path + "/report", headers=_bearer(token))
+    answered = _request_report(bench, path, token, verbose=verbose)
     report = _document(bench, answered)
     if answered.status != 200:
         return report

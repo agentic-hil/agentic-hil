@@ -109,7 +109,9 @@ class ScriptedJobService:
     def withdraw(self, job_id: str, *, job_token: str) -> JsonObject:
         return self._call("withdraw", job_id, job_token=job_token)
 
-    def report(self, job_id: str, *, job_token: str) -> JsonObject:
+    def report(self, job_id: str, *, job_token: str, verbose: bool = False) -> JsonObject:
+        if verbose:
+            return self._call("report", job_id, job_token=job_token, verbose=True)
         return self._call("report", job_id, job_token=job_token)
 
     def junit(self, job_id: str, *, job_token: str) -> bytes:

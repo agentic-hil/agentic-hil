@@ -156,6 +156,16 @@ report, the JUnit file, the evidence bundle and the logs, uploading an artifact
 later and withdrawing the job all take it as `Authorization: Bearer`. A job's
 status needs no token.
 
+The compact job report is the default. It includes the job ID, plan name,
+plan and artifact SHA-256 digests, the overall verdict, and a link to the
+verbose report.
+Passing steps use one line each, with the observed value or match for reads.
+Failed steps keep their full details, including safety and cleanup information.
+Attach the compact report to a pull request.
+
+The verbose report is the full report stored with the job. Retrieve it with
+the same job token and `GET /v1/jobs/<job_id>/report?verbose=1`.
+
 ```bash
 curl http://192.168.1.20:8765/v1/jobs/<job_id>
 curl -H "Authorization: Bearer <job_token>" http://192.168.1.20:8765/v1/jobs/<job_id>/report
@@ -186,9 +196,10 @@ submission, and refuses before sending anything when one of them is missing
 (`remote_artifact_missing`). `--bench` names the bench on the command line,
 `AGENTIC_HIL_BENCH_URL` when it is not given. Without `--wait` it answers as
 soon as the bench has accepted the job. With `--wait` it follows the job through
-the queue to its end, prints the run's report and exits with the run's own
-verdict, the way a local `agentic-hil test-reactor` does, and `--junit-xml`
-writes the run's JUnit file. `--user` names the submitter, as above.
+the queue to its end and prints the job report. It exits successfully when
+the job passes and the requested report files are retrieved.
+`--junit-xml` writes the run's JUnit file. `--user` names the submitter, as
+above.
 
 The job's token is kept in `.agentic-hil/remote/<job_id>.json` under the
 directory the command ran in, readable by this account alone where the platform
@@ -197,6 +208,10 @@ can say so, so `agentic-hil remote withdraw --job <job_id>` and
 directory find it. `agentic-hil remote status --job <job_id>` and
 `agentic-hil remote queue` need no token. A bench that does not answer is
 `bench_unreachable`.
+
+Add `--verbose` to `remote submit --wait` to print the full report or to
+`remote fetch` to save it in `report.json`. Both commands default to the
+compact report.
 
 `examples/ci/shared-bench.yml` is a GitHub Actions workflow that builds, submits
 with `--wait --junit-xml` and uploads the result; see
@@ -208,6 +223,10 @@ The bench server also answers MCP over Streamable HTTP at `/mcp`, with the
 plan-only tools: check a plan, run it, follow it, read its report, and read the
 bench and its queue. [MCP hosts](mcp-hosts.md#the-bench-server-over-http) has
 the entry.
+
+`test_reactor_report` returns the compact report by default. Pass
+`{"run":"<job_id>","verbose":true}` for the full report. Include `job_token`
+when reading from a different MCP session.
 
 ## What this release protects, and what it does not
 
