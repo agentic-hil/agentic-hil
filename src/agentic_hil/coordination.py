@@ -8,7 +8,7 @@ import secrets
 import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import replace
 from pathlib import Path
 
@@ -19,6 +19,7 @@ from agentic_hil.bench import (
     _LifetimeLock,
     is_physical_resource,
     physical_resources,
+    resource_digest,
     utc_now_iso,
 )
 from agentic_hil.config import (
@@ -29,6 +30,7 @@ from agentic_hil.config import (
     safe_append_text,
     safe_read_bytes,
     safe_read_text,
+    secure_remove_file,
 )
 from agentic_hil.devices import (
     CanDevice,
@@ -43,6 +45,7 @@ from agentic_hil.devices import (
 )
 from agentic_hil.knowledge import attach_quarantine_guidance, recovery_operator_command, remediation_fields
 from agentic_hil.power_supply import supply_secrets
+from agentic_hil.process import process_creation_time
 from agentic_hil.redact import filesystem_error_detail, redact_sensitive, redact_values
 from agentic_hil.report import (
     CALL_SCOPED_LEASE_TOOLS,
@@ -426,6 +429,94 @@ def _record_directory_if_present(config: AgenticHILConfig) -> Path | None:
     return derived_state_directory(config.state_root, "coordination", "records")
 
 
+def observed_coordination_holds(config: AgenticHILConfig, resources: set[str], project_key: str) -> set[str]:
+    """Observe coordination holders without taking locks or settling incidents."""
+    starts: dict[int, str | None] = {}
+
+    def owner_is_live(record: JsonObject) -> bool:
+        pid = record.get("owner_pid")
+        created = record.get("owner_created")
+        if type(pid) is not int or pid <= 0 or not isinstance(created, str) or not created:
+            return False
+        if pid not in starts:
+            starts[pid] = process_creation_time(pid)
+        return starts[pid] == created
+
+    held: set[str] = set()
+    path = Path(config.state_root) / "coordination" / "locks" / f"{resource_digest(project_key)}.holder.json"
+    project_holder = _read_project_holder(path)
+    if project_holder is not None and owner_is_live(project_holder) and _read_project_holder(path) == project_holder:
+        held.add(project_key)
+
+    try:
+        directory = _record_directory_if_present(config)
+    except (ConfigError, OSError):
+        return held
+    if directory is None:
+        return held
+
+    def read_record(resource: str) -> JsonObject:
+        try:
+            return _read_record_at(directory / f"{resource_digest(resource)}.json", resource) or {}
+        except CoordinationError:
+            return {}
+
+    for resource in resources - {project_key}:
+        record = read_record(resource)
+        if (
+            record.get("state") == "active"
+            and isinstance(record.get("lease_id"), str)
+            and resource in record.get("resources", [])
+            and owner_is_live(record)
+        ):
+            held.add(resource)
+    if DEBUGGER_DISCOVERY_RESOURCE in resources and DEBUGGER_DISCOVERY_RESOURCE not in held:
+        # A shared claim is recorded in its owner's leases. It cannot replace
+        # the in-progress record of another shared claim on the same key.
+        project = read_record(project_key)
+        if any(owner.get("shared_discovery") is True and owner_is_live(owner) for owner in project.get("owners", {}).values()):
+            held.add(DEBUGGER_DISCOVERY_RESOURCE)
+    return held
+
+
+def _read_project_holder(path: Path) -> JsonObject | None:
+    try:
+        record = json.loads(safe_read_text(path))
+    except (ConfigError, OSError, ValueError):
+        return None
+    if isinstance(record, dict) and isinstance(record.get("token"), str) and record["token"]:
+        return record
+    return None
+
+
+class _ProjectLock(_LifetimeLock):
+    """Record the short project update independently of job and lease state."""
+
+    def __init__(self, path: Path):
+        super().__init__(path)
+        self.holder_path = path.with_suffix(".holder.json")
+        self.token: str | None = None
+
+    def publish_holder(self, owner_created: str | None) -> None:
+        self.token = secrets.token_hex(16)
+        record = {"token": self.token, "owner_pid": os.getpid(), "owner_created": owner_created}
+        atomic_write_text(self.holder_path, json.dumps(record) + "\n")
+
+    def release(self) -> None:
+        try:
+            if self.locked and self.token is not None:
+                record = _read_project_holder(self.holder_path)
+                if record is not None and record["token"] == self.token:
+                    try:
+                        secure_remove_file(self.holder_path)
+                    except (ConfigError, OSError):
+                        with suppress(ConfigError, OSError):
+                            atomic_write_text(self.holder_path, "{}\n")
+        finally:
+            self.token = None
+            super().release()
+
+
 def standing_foreign_incidents(config: AgenticHILConfig, project_key: str) -> list[JsonObject]:
     """Every unresolved incident of another workspace on the resources this one declares.
 
@@ -632,6 +723,7 @@ class HardwareCoordinator:
         self.frontend = frontend
         self.owner_marker = secrets.token_hex(32)
         self.owner_started_at = utc_now_iso()
+        self.owner_created = process_creation_time(os.getpid())
         self.config_sha256 = lease_config_sha256(config)
         self._state_directories: dict[tuple[str, ...], Path] = {}
         self.ownership = config.bench_ownership or BenchOwnership(
@@ -2727,12 +2819,12 @@ class HardwareCoordinator:
             self._state = "closed"
 
     def _acquire_lock(self, resource: str, requested: list[str], *, shared: bool = False, wait_s: float = 0.0) -> _LifetimeLock:
-        lock = _LifetimeLock(self.lock_directory / f"{resource_digest(resource)}.lock", shared=shared)
+        path = self.lock_directory / f"{resource_digest(resource)}.lock"
+        lock = _ProjectLock(path) if self.concurrent_bench and resource == self.project_key else _LifetimeLock(path, shared=shared)
         deadline = time.monotonic() + wait_s if wait_s else None
         while True:
             try:
                 lock.acquire()
-                return lock
             except OSError as error:
                 contended = isinstance(error, BlockingIOError) or (
                     os.name == "nt" and error.errno in {errno.EACCES, errno.EDEADLK}
@@ -2747,11 +2839,21 @@ class HardwareCoordinator:
                         "summary": "Hardware resource is owned by another Agentic HIL process.",
                         "resources": requested,
                         "contended_resource": resource,
+                        "contended_lock_id": resource_digest(resource),
                         "retry_safe": True,
                         "backend_error": str(error),
                         **remediation_fields("resource_busy"),
                     }
                 ) from error
+            if isinstance(lock, _ProjectLock):
+                try:
+                    # The record is advisory, like a machine device holder.
+                    with suppress(ConfigError, OSError):
+                        lock.publish_holder(self.owner_created)
+                except BaseException:
+                    lock.release()
+                    raise
+            return lock
 
     def _shares_discovery(self, resources: Sequence[str]) -> bool:
         # A standalone workspace keeps discovery in its probe incident records.
@@ -2829,6 +2931,7 @@ class HardwareCoordinator:
             "state": state,
             "owner_marker": self.owner_marker,
             "owner_pid": os.getpid(),
+            "owner_created": self.owner_created,
             "owner_started_at": self.owner_started_at,
             "frontend": self.frontend,
             "workspace": self.ownership.workspace,
@@ -3244,26 +3347,28 @@ def debugger_resource(config: AgenticHILConfig) -> str:
     return _bound_debugger_device(config).lock_key
 
 
-def debugger_effect_resources(config: AgenticHILConfig) -> tuple[str, ...]:
+def debugger_effect_resources(config: AgenticHILConfig, *, include_discovery: bool = True) -> tuple[str, ...]:
     # The discovery pseudo-resource is not a device: it names a host-wide
     # enumeration, and locking it machine-wide would serialize unrelated benches.
     # Every one of the debugger's own lock keys follows it, not just the primary:
     # a probe known by both a resource_id and a serial has to be held under both
     # here, or a flash under `physical:<resource_id>` would leave a bootstrap read
     # elsewhere free to take `probe:<serial>` and connect underneath it.
-    return (DEBUGGER_DISCOVERY_RESOURCE, *_bound_debugger_device(config).lock_keys)
+    keys = _bound_debugger_device(config).lock_keys
+    return (DEBUGGER_DISCOVERY_RESOURCE, *keys) if include_discovery else keys
 
 
-def debugger_effect_devices(config: AgenticHILConfig) -> tuple[Device | str, ...]:
+def debugger_effect_devices(config: AgenticHILConfig, *, include_discovery: bool = True) -> tuple[Device | str, ...]:
     # What a call driving the debugger hands `acquire`: the same names, with the
     # debugger left a device so that a run's declaration is checked against the
     # names it declares rather than every name it is held under. An esptool
     # entry is also held under the node the host resolves its port's name to
     # (`UartDevice.lock_keys`), and no run declares that one: spelled out, it
     # refused a run's own flash as undeclared whenever the port was configured
-    # by a link. A run never declares this mix (`begin_run` refuses one), so a
-    # bare call's own run keeps declaring the names.
-    return (DEBUGGER_DISCOVERY_RESOURCE, _bound_debugger_device(config))
+    # by a link. A run can declare the debugger directly. It cannot mix device
+    # objects and resource names.
+    debugger = _bound_debugger_device(config)
+    return (DEBUGGER_DISCOVERY_RESOURCE, debugger) if include_discovery else (debugger,)
 
 
 def com_resource(config: AgenticHILConfig, port_id: str) -> str:
@@ -3272,10 +3377,6 @@ def com_resource(config: AgenticHILConfig, port_id: str) -> str:
 
 def can_resource(config: AgenticHILConfig, bus_id: str) -> str:
     return CanDevice(config_id=bus_id, bus=config.can_buses[bus_id]).lock_key
-
-
-def resource_digest(resource: str) -> str:
-    return hashlib.sha256(resource.encode("utf-8")).hexdigest()
 
 
 def legacy_quarantine_id(record: JsonObject) -> str:

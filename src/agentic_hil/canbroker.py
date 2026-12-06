@@ -1452,11 +1452,14 @@ def _attach_with_broker(config: AgenticHILConfig, bus_id: str, participant: str,
     lock_root = owner.root
     deadline = time.monotonic() + start_timeout_s
     started: subprocess.Popen | None = None
-    last: JsonObject = {"ok": False, "error_type": "can_broker_unavailable", "summary": "No CAN broker for this bus could be reached or started.", "bus_id": bus_id, "bus_key": bus_key}
+    unavailable: JsonObject = {"ok": False, "error_type": "can_broker_unavailable", "summary": "No CAN broker for this bus could be reached or started.", "bus_id": bus_id, "bus_key": bus_key}
+    last = unavailable
+    waiting_for_broker_start = False
     attempts = 0
     while time.monotonic() < deadline:
         descriptor = read_descriptor(bus_key, lock_root)
         if descriptor is not None:
+            waiting_for_broker_start = False
             attempts += 1
             outcome = _attach_once(config, bus_id, participant, bus_key, descriptor, owner, lock_key, lock_root, started, release_mutex_on_detach=release_mutex_on_detach)
             if isinstance(outcome, Participant):
@@ -1486,12 +1489,19 @@ def _attach_with_broker(config: AgenticHILConfig, bus_id: str, participant: str,
             time.sleep(BROKER_POLL_INTERVAL_S)
             continue
         if not allow_start:
-            raise ParticipantError({**last, "error_type": "can_broker_unavailable", "summary": "No CAN broker is running for this bus and starting one was not allowed."})
+            refusal = {**last, "error_type": "can_broker_unavailable", "summary": "No CAN broker is running for this bus and starting one was not allowed."}
+            refusal.pop("contended_lock_id", None)
+            raise ParticipantError(refusal)
         if started is None or started.poll() is not None:
             if started is not None and started.poll() == BROKER_EXIT_BUS_BUSY:
                 # Somebody else owns the physical bus: either the broker that won
                 # the start race, whose descriptor is about to appear, or a
                 # single-owner run, in which case the deadline is the refusal.
+                last = {
+                    **unavailable,
+                    "summary": "The last CAN broker start was refused because the bus lock was busy.",
+                    "contended_lock_id": resource_digest(bus_key),
+                }
                 started = None
                 time.sleep(BROKER_POLL_INTERVAL_S)
                 continue
@@ -1521,6 +1531,7 @@ def _attach_with_broker(config: AgenticHILConfig, bus_id: str, participant: str,
             except ConfigError as error:
                 raise ParticipantError({**error.to_dict(), "bus_id": bus_id, "participant": participant, "retry_safe": False, "side_effect_committed": False}) from error
             started = _spawn_broker(config, bus_id, bus_key, lock_root)
+        waiting_for_broker_start = True
         time.sleep(BROKER_POLL_INTERVAL_S)
     if started is not None:
         if started.poll() is None:
@@ -1546,13 +1557,10 @@ def _attach_with_broker(config: AgenticHILConfig, bus_id: str, participant: str,
         if code is None:
             with suppress(BaseException):
                 started.terminate()
-        if attempts == 0:
-            # No descriptor was ever read, so `last` is still the sentence set
-            # up before the loop, which says a broker could not be reached or
-            # started and nothing else. A broker *was* started, and saying so,
-            # with the log to read and the two timeouts that did not fit each
-            # other, is the whole of what is honestly known here.
-            raise ParticipantError(_deadline_refusal(code, bus_id, participant, bus_key, lock_root, start_timeout_s, config.can_buses[bus_id].timeout_s))
+        if waiting_for_broker_start:
+            # The latest broker never published. Its exit or timeout owns the
+            # refusal even if an earlier attempt lost the race for the bus.
+            last = _deadline_refusal(code, bus_id, participant, bus_key, lock_root, start_timeout_s, config.can_buses[bus_id].timeout_s)
     raise ParticipantError(last)
 
 
@@ -1572,6 +1580,8 @@ def _attach_once(config: AgenticHILConfig, bus_id: str, participant: str, bus_ke
         }
     probe = probe_bus_lock(bus_key, descriptor.owner_id, lock_root)
     if not probe["ok"]:
+        if probe.get("bus_lock_held") is True:
+            probe["contended_lock_id"] = resource_digest(bus_key)
         return {**probe, "bus_id": bus_id, "participant": participant, "claimed_broker_pid": descriptor.pid}
     key = _read_authkey(authkey_path(bus_key, lock_root))
     if key is None:
@@ -1675,10 +1685,10 @@ def _deadline_refusal(exit_code: int | None, bus_id: str, participant: str, bus_
     """The refusal for a broker that never published and never explained itself.
 
     Nothing in the broker log is known to belong to this attempt. Either the
-    broker was still inside its adapter open when the deadline arrived, and was
-    terminated before it could write anything, or it exited with a code no
-    branch here can read, which attributes nothing either. `_last_broker_document`
-    would still return something, because that file is appended by every broker
+    broker was still starting when the deadline arrived and was terminated,
+    or it exited without publishing. A bus-busy exit identifies the contended
+    lock without consulting the log. `_last_broker_document` would still return
+    something, because that file is appended by every broker
     ever started for this bus, and quoting it here would hand the caller an
     earlier broker's failure as this attempt's cause. A confidently wrong cause
     is worse than a generic one, so the log is named as a place to look and not
@@ -1713,6 +1723,8 @@ def _deadline_refusal(exit_code: int | None, bus_id: str, participant: str, bus_
         # this client's own `terminate` produced is not passed here, because a
         # signal this client sent is not evidence about the adapter.
         refusal["broker_exit_code"] = exit_code
+    if exit_code == BROKER_EXIT_BUS_BUSY:
+        refusal["contended_lock_id"] = resource_digest(bus_key)
     return refusal
 
 

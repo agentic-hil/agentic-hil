@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import signal
 import subprocess
+import sys
 import threading
 import time
 from contextlib import contextmanager, suppress
@@ -728,6 +729,28 @@ def snapshot_process_images() -> tuple[ProcessImage, ...] | None:
         return None
 
 
+def process_creation_time(pid: int) -> str | None:
+    """A stable creation timestamp for a live process, where the OS supplies one."""
+    if os.name == "nt":
+        import ctypes
+
+        details = _windows_process_details(ctypes.WinDLL("kernel32", use_last_error=True), pid)  # type: ignore[attr-defined]
+        return str(details[1]) if details is not None and details[1] else None
+    if sys.platform == "darwin":
+        try:
+            result = subprocess.run(
+                ["/bin/ps", "-p", str(pid), "-o", "stat=", "-o", "lstart="],
+                capture_output=True, text=True, timeout=1.0, check=True,
+                env={**os.environ, "LC_ALL": "C", "TZ": "UTC"},
+            )
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return None
+        fields = result.stdout.split(maxsplit=1)
+        return fields[1].strip() if len(fields) == 2 and not fields[0].startswith("Z") else None
+    started = _proc_started_epoch_seconds(pid, _boot_time_epoch_seconds())
+    return str(started) if started is not None else None
+
+
 def _proc_lists_this_process() -> bool:
     """Whether the table lists its own reader, which a mounted procfs cannot fail to.
 
@@ -895,6 +918,8 @@ def _proc_started_epoch_seconds(pid: int, boot_time: float | None) -> float | No
     try:
         with open(f"{_PROC}/{pid}/stat", encoding="utf-8", errors="replace") as handle:
             fields = handle.read().rsplit(")", 1)[1].split()
+        if fields[0] in {"Z", "X"}:
+            return None
         ticks = float(fields[19])
         clock_ticks_per_second = os.sysconf("SC_CLK_TCK")
     except (AttributeError, IndexError, OSError, ValueError):
@@ -1031,7 +1056,9 @@ def _windows_process_details(kernel32: Any, pid: int) -> tuple[str, int] | None:
         kernel = FileTime()
         user = FileTime()
         created_ns = 0
-        if get_process_times(handle, ctypes.byref(created), ctypes.byref(exited), ctypes.byref(kernel), ctypes.byref(user)):
+        if get_process_times(handle, ctypes.byref(created), ctypes.byref(exited), ctypes.byref(kernel), ctypes.byref(user)) and not (
+            exited.dwHighDateTime or exited.dwLowDateTime
+        ):
             created_ns = (int(created.dwHighDateTime) << 32) | int(created.dwLowDateTime)
         return buffer.value, created_ns
     finally:

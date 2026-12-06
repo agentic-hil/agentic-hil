@@ -42,7 +42,7 @@ from agentic_hil.report import (
 from agentic_hil.types import JsonObject
 
 PICOTOOL_LISTING_NOTICE = "Only configured picotool boards are listed. Use com_ports_list to find the USB serial of a board running an application with USB stdio."
-_PROCESS_LOCK = "picotool:all"
+PICOTOOL_INVOCATION_RESOURCE = "picotool:all"
 _VERSION = re.compile(r"(?:picotool v)?(2\.2\.0-a4|2\.\d+\.\d+)(?:[ \t]+\([^\r\n]*\))?")
 _LEGACY_INFO_VERSIONS = {"2.0.0", "2.1.0", "2.1.1", "2.2.0", "2.2.0-a4"}
 _DEVICE_HEADER = "Device Information"
@@ -191,9 +191,12 @@ class PicotoolBackend:
         lock = BenchMutex(label="picotool invocation")
         timeout = config.debugger.timeout_s
         try:
-            lock.acquire_named(_PROCESS_LOCK, wait_s=min(timeout, MAX_WAIT_S), use_windows_pipe=True)
-        except DeviceBusyError:
-            return _Command(None, [], _failure(tool, "device_busy", "Another Agentic HIL call is running picotool."))
+            lock.acquire_named(PICOTOOL_INVOCATION_RESOURCE, wait_s=min(timeout, MAX_WAIT_S), use_windows_pipe=True)
+        except DeviceBusyError as error:
+            return _Command(None, [], _failure(
+                tool, "device_busy", "Another Agentic HIL call is running picotool.",
+                contended_lock_id=error.result["contended_lock_id"],
+            ))
         try:
             completed = spawn_command(command, config.work_dir, timeout)
         finally:

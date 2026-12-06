@@ -24,7 +24,7 @@ from agentic_hil.adopt import (
 from agentic_hil.artifacts import ArtifactManager
 from agentic_hil.backends.common import failure_text_lines
 from agentic_hil.backends.openocd import OpenOCDBackend, openocd_probe_reenumerating_line
-from agentic_hil.bench import BenchMutex, DeviceBusyError, validated_wait
+from agentic_hil.bench import BenchMutex, DeviceBusyError, resource_digest, validated_wait
 from agentic_hil.bootstrap import (
     DEFAULT_PROJECT_PROFILE,
     PROBE_NAMED_BY_CALLER,
@@ -2285,7 +2285,10 @@ class AgenticHILToolService:
         The resources are the ones a call driving that probe leases. A config
         with no debugger bound names no probe, and its backend refuses whatever
         the recovery asks of it, so the hold is empty."""
-        resources = debugger_effect_resources(config) if config.debugger is not None else ()
+        resources = (
+            debugger_effect_resources(config, include_discovery=not probe_resets_target(config))
+            if config.debugger is not None else ()
+        )
         return self.coordinator.hold_for_recovery(resources)
 
     def recover_after_failed_run(self, devices: list[str] | None = None) -> JsonObject:
@@ -2826,11 +2829,13 @@ class AgenticHILToolService:
                     if self._result_requires_quarantine(result):
                         lease.quarantine("debug_session_start_unconfirmed", audit_broken=result.get("audit_ok") is False)
                     return self._lease_result(result, lease)
+                resource = next((key for key in lease.resources if key != DEBUGGER_DISCOVERY_RESOURCE), None)
                 return {
                     "ok": False,
                     "tool": name,
                     "error_type": "resource_busy",
                     "summary": "Debugger resource already has an active owner lease.",
+                    **({"contended_lock_id": resource_digest(resource)} if resource is not None else {}),
                     "retry_safe": True,
                     **remediation_fields("resource_busy"),
                 }
@@ -2844,7 +2849,9 @@ class AgenticHILToolService:
                             if _backend_kind(self.config) == "picotool" else (DEBUGGER_DISCOVERY_RESOURCE,)
                         )
                     else:
-                        resources = debugger_effect_devices(self.config)
+                        resources = debugger_effect_devices(
+                            self.config, include_discovery=not _esptool_flash(self.config, name),
+                        )
                     lease = self.coordinator.acquire(*resources, for_recovery=for_recovery)
                 except CoordinationError as error:
                     return {"tool": name, "side_effect_committed": False, **error.result}
@@ -3375,6 +3382,10 @@ def implicit_run_tools() -> set[str]:
     }
 
 
+def _esptool_flash(config: AgenticHILConfig, name: str) -> bool:
+    return name == "flash_firmware" and _backend_kind(config) == "esptool"
+
+
 def implicit_run_resources(config: AgenticHILConfig, name: str, args: JsonObject) -> list[Device | str]:
     """What a bare effect call is about to lease, for its own run to declare.
 
@@ -3386,6 +3397,11 @@ def implicit_run_resources(config: AgenticHILConfig, name: str, args: JsonObject
     for that itself."""
     if name in debugger_effect_tools():
         capture = args.get("capture") if name == "flash_firmware" else None
+        if _esptool_flash(config, name):
+            resources = list(debugger_effect_devices(config, include_discovery=False))
+            if isinstance(capture, dict):
+                resources.append(uart_device(config, str(capture.get("port_id", ""))))
+            return resources
         if isinstance(capture, dict):
             # A capture leases its port inside the call, beside the probe, so the
             # call's own run declares both: the port by the key a run declares

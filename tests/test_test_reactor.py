@@ -2811,20 +2811,21 @@ def test_uart_open_wait_stops_on_identity_mismatch(tmp_path: Path, monkeypatch: 
 
 
 @pytest.fixture
-def uart_wait_poll_calls(monkeypatch: pytest.MonkeyPatch) -> list[float]:
-    calls: list[float] = []
+def uart_wait_poll_calls(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    calls: list[str] = []
 
-    def record_poll(_runner: UartRunner, timeout_s: float) -> float:
-        calls.append(timeout_s)
-        return 0.0
+    def record_poll(_config: object, port_id: str, _tool: str) -> JsonObject:
+        calls.append(port_id)
+        return {"ok": True, "identity": {"status": "not_declared"}}
 
-    monkeypatch.setattr(UartRunner, "_wait_for_port_identity", record_poll)
+    monkeypatch.setattr(comports, "verify_port_identity", record_poll)
     return calls
 
 
-def test_uart_open_rejects_nonfinite_wait_present_s_in_direct_dispatch(tmp_path: Path, uart_wait_poll_calls: list[float]) -> None:
+def test_uart_open_rejects_nonfinite_wait_present_s_in_direct_dispatch(tmp_path: Path, uart_wait_poll_calls: list[str]) -> None:
     service = RecordingService()
-    reactor = TestReactor(uart_config(tmp_path), service)  # type: ignore[arg-type]
+    service.config = uart_config(tmp_path)
+    reactor = TestReactor(service.config, service)  # type: ignore[arg-type]
 
     for window in (math.nan, math.inf, -math.inf):
         step = build_test_step({"action": "uart_open", "port_id": "dut_uart", "wait_present_s": window})
@@ -2837,11 +2838,12 @@ def test_uart_open_rejects_nonfinite_wait_present_s_in_direct_dispatch(tmp_path:
     assert service.calls == []
 
 
-def test_uart_open_rejects_nonfinite_wait_present_s_in_preflight(tmp_path: Path, uart_wait_poll_calls: list[float]) -> None:
+def test_uart_open_rejects_nonfinite_wait_present_s_in_preflight(tmp_path: Path, uart_wait_poll_calls: list[str]) -> None:
     from agentic_hil.test_reactor import TestConfig
 
     service = RecordingService()
-    reactor = TestReactor(uart_config(tmp_path), service)  # type: ignore[arg-type]
+    service.config = uart_config(tmp_path)
+    reactor = TestReactor(service.config, service)  # type: ignore[arg-type]
 
     for window in (math.nan, math.inf, -math.inf):
         step = build_test_step({"action": "uart_open", "port_id": "dut_uart", "wait_present_s": window})
