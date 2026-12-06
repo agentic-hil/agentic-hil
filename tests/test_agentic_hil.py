@@ -6303,6 +6303,35 @@ def test_both_halves_are_reachable_from_the_command_line(
     assert initialized_config_path(workspace).is_file()
 
 
+def test_agent_install_rejects_broken_path_launcher(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    home = Path.home()
+    config = home / ".claude.json"
+    launcher = home / "bin" / ("agentic-hil.exe" if os.name == "nt" else "agentic-hil")
+    launcher.parent.mkdir(mode=0o700)
+    # This exits nonzero as a POSIX script and fails to start as a Windows executable.
+    launcher.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    launcher.chmod(0o700)
+    if os.name == "nt":
+        monkeypatch.setenv("PATHEXT", ".EXE")
+    monkeypatch.setenv("PATH", str(launcher.parent), prepend=os.pathsep)
+    monkeypatch.chdir(home)
+    expected_launcher = os.path.normcase(str(launcher))
+    assert os.path.normcase(mcp_server_command()) == expected_launcher
+    assert not config.exists()
+
+    exit_code = entrypoint(["agent-install", "--agent", "claude-code"])
+
+    if exit_code == 0:
+        raise AssertionError("agent-install accepted a broken PATH launcher")
+    out, err = capsys.readouterr()
+    diagnostic = " ".join(f"{out}\n{err}".split())
+    assert expected_launcher in os.path.normcase(diagnostic)
+    assert not config.exists()
+
+
 def _isolated_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     del tmp_path, monkeypatch
     return Path.home()
@@ -6328,7 +6357,7 @@ def _trusted_test_mcp_command(monkeypatch: pytest.MonkeyPatch) -> str:
     world-writable tool cache, which the rule rejects on purpose. Borrowing it
     made these tests pass on a developer machine and fail everywhere else.
     """
-    command = str(trusted_launcher())
+    command = str(trusted_launcher(monkeypatch))
     monkeypatch.setattr("agentic_hil.cli.mcp_server_command", lambda: command)
     # Keep setup's permission smoothing from touching the real test venv launcher.
     monkeypatch.setattr("agentic_hil.cli._mcp_command_candidates", list)

@@ -8,10 +8,15 @@ import math
 import os
 import re
 import shutil
+import subprocess
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import pytest
 
 # Captured before any test monkeypatches HOME.
 REAL_HOME = Path(os.path.expanduser("~"))
@@ -260,7 +265,7 @@ def _process_table_holder(path: Path) -> str:
         return f"a process whose record in the lock could not be read ({error!r})"
 
 
-def trusted_launcher() -> Path:
+def trusted_launcher(monkeypatch: pytest.MonkeyPatch | None = None) -> Path:
     """A launcher the product's trust rule accepts, created once per session.
 
     The rule rejects an executable that group or other may write, and a CI
@@ -269,12 +274,30 @@ def trusted_launcher() -> Path:
     untrusted there and trusted here, which is why this only ever failed away
     from a developer machine. `tempfile.gettempdir()` is a forbidden root for an
     MCP command, so `tmp_path` cannot hold it either.
+
+    Installation tests can make this launcher answer the version probe.
     """
     launcher = LAUNCHER_ROOT / "bin" / ("agentic-hil.exe" if os.name == "nt" else "agentic-hil")
     if not launcher.is_file():
         launcher.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
         launcher.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
         launcher.chmod(0o700)
+
+    if monkeypatch is not None:
+        from agentic_hil import __version__
+
+        run = subprocess.run
+
+        def run_with_launcher_version(command, *args, **kwargs):
+            if command == [str(launcher), "--version"]:
+                version = f"{__version__}\n"
+                if kwargs.get("text") or kwargs.get("encoding") or kwargs.get("universal_newlines"):
+                    return subprocess.CompletedProcess(command, 0, version, "")
+                return subprocess.CompletedProcess(command, 0, version.encode(), b"")
+            return run(command, *args, **kwargs)
+
+        monkeypatch.setattr(subprocess, "run", run_with_launcher_version)
+
     return launcher
 
 

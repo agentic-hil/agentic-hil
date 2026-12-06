@@ -1462,6 +1462,7 @@ def install_agent(agent: str, force: bool = False) -> JsonObject:
     # touched.
     permission_changes = _smooth_user_permissions()
     command = mcp_server_command()
+    _verify_mcp_command_startup(command)
     skill_result = _skipped_setup_step("Skill installation was not reached.")
     mcp_result = _skipped_setup_step("MCP registration was not reached.")
 
@@ -3939,6 +3940,38 @@ def mcp_server_command() -> str:
         "mcp_command_untrusted",
         "No stable trusted Agentic HIL executable was found. Install it persistently with 'uv tool install agentic-hil' or 'pipx install agentic-hil'.",
         {"rejected_candidates": rejected},
+    )
+
+
+def _verify_mcp_command_startup(command: str) -> None:
+    env = os.environ.copy()
+    # A source checkout on PYTHONPATH can hide a missing package in the launcher's installation.
+    env.pop("PYTHONPATH", None)
+    try:
+        probe = subprocess.run(
+            [command, "--version"],
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            errors="replace",
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        reason = str(error)
+    else:
+        if probe.returncode != 0:
+            reason = f"The --version check exited with status {probe.returncode}."
+        elif probe.stdout.strip() != __version__:
+            reason = f"The --version check did not report the running Agentic HIL version ({__version__})."
+        else:
+            return
+    raise ConfigError(
+        "mcp_command_startup_failed",
+        "The selected Agentic HIL MCP launcher failed startup verification.",
+        {"path": command, "reason": reason},
     )
 
 

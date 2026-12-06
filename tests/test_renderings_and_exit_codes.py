@@ -116,7 +116,7 @@ def _generated_bench(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 def _agent_host(monkeypatch: pytest.MonkeyPatch) -> str:
     """A launcher the registration trust rule accepts, as tests/test_agentic_hil.py sets one up."""
-    command = str(trusted_launcher())
+    command = str(trusted_launcher(monkeypatch))
     monkeypatch.setattr("agentic_hil.cli.mcp_server_command", lambda: command)
     monkeypatch.setattr("agentic_hil.cli._mcp_command_candidates", list)
     return command

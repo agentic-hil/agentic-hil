@@ -2005,7 +2005,7 @@ def test_setup_carries_the_config_steps_next_steps_to_the_screen(tmp_path: Path,
     way `init`'s does.
     """
     _no_toolchain_init(tmp_path, monkeypatch)
-    command = str(trusted_launcher())
+    command = str(trusted_launcher(monkeypatch))
     monkeypatch.setattr("agentic_hil.cli.mcp_server_command", lambda: command)
     monkeypatch.setattr("agentic_hil.cli._mcp_command_candidates", list)
     real_which = shutil.which

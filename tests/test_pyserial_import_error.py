@@ -223,7 +223,7 @@ def _starter_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 def _setup_harness(monkeypatch: pytest.MonkeyPatch) -> None:
     """The user-wide half of `setup`, installed into the sandboxed profile."""
-    command = str(trusted_launcher())
+    command = str(trusted_launcher(monkeypatch))
     monkeypatch.setattr("agentic_hil.cli.mcp_server_command", lambda: command)
     monkeypatch.setattr("agentic_hil.cli._mcp_command_candidates", list)
     real_which = shutil.which
