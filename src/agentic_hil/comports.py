@@ -716,6 +716,13 @@ def verify_port_identity(config: AgenticHILConfig, port_id: str, tool: str) -> J
 PORT_BUSY_ERRNOS = (errno.EWOULDBLOCK, errno.EAGAIN, errno.EBUSY)
 
 
+def _serial_device_not_ready(error: BaseException) -> bool:
+    return (
+        any(raised_errno(error, number) for number in (errno.ENODEV, errno.ENOENT, errno.EIO))
+        and not any(raised_errno(error, number) for number in (errno.EACCES, errno.EPERM))
+    )
+
+
 def serial_port_busy(
     error: BaseException, port_id: str, port_config: ComPortConfig, *, lock_root: Path | None = None,
 ) -> JsonObject | None:
@@ -2023,11 +2030,7 @@ class ComPortService:
             # that cycle never needed a physical inspection.
             busy = serial_port_busy(error, port_id, port_config, lock_root=self.coordinator.bench.root)
             failure = busy if busy is not None else open_failure(error)
-            if (
-                busy is None
-                and any(raised_errno(error, number) for number in (errno.ENODEV, errno.ENOENT, errno.EIO))
-                and not any(raised_errno(error, number) for number in (errno.EACCES, errno.EPERM))
-            ):
+            if busy is None and _serial_device_not_ready(error):
                 failure["device_not_ready"] = True
             if not getattr(serial_handle, "is_open", False):
                 return {**failure, "cleanup_confirmed": True, "side_effect_committed": False, "side_effect_status": "not_started", "retry_safe": True}
@@ -2200,6 +2203,8 @@ class ComPortService:
                         session.defmt.overflow_seen = 0
         except BaseException as error:
             result: JsonObject = {"ok": False, "tool": "com_session_start", "port_id": session.port_id, "error_type": "com_buffer_clear_failed", "summary": "COM input buffers could not be cleared.", "backend_error": str(error), "side_effect_committed": reset_started, "side_effect_status": "unknown" if reset_started else "not_started", "retry_safe": not reset_started, **remediation_fields("com_buffer_clear_failed")}
+            if _serial_device_not_ready(error):
+                result["device_not_ready"] = True
             if reset_started:
                 session.lease.quarantine("com_buffer_clear_unconfirmed", error)
                 result.update({"cleanup_required": True, "quarantined": True})

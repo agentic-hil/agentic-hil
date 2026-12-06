@@ -2049,15 +2049,26 @@ class UartRunner(SessionDevice):
                     # Session start checks identity again before opening the handle.
                     result = self.open_session(step)
 
-                retryable = (
-                    result.get("error_type") == comports.COM_PORT_IDENTITY_UNVERIFIED
-                    or (result.get("error_type") == "com_port_open_failed" and result.get("device_not_ready") is True)
+                error_type = result.get("error_type")
+                retryable = result.get("retry_safe") is True and (
+                    error_type == comports.COM_PORT_IDENTITY_UNVERIFIED
+                    or (error_type == "com_port_open_failed" and result.get("device_not_ready") is True)
+                )
+                retryable_clear = (
+                    error_type == "com_buffer_clear_failed"
+                    and result.get("device_not_ready") is True
+                    and result.get("cleanup_confirmed") is True
+                    and result.get("quarantined") is not True
+                    and not result.get("quarantine_id")
                 )
                 remaining = deadline - time.monotonic()
-                if (
-                    remaining <= 0 or not retryable or result.get("retry_safe") is not True
-                    or not overall_success({**result, "ok": True})
-                ):
+                if remaining <= 0 or not (retryable or retryable_clear):
+                    break
+                retry_status = {**result, "ok": True}
+                # The clear may have taken effect, but confirmed cleanup allows a fresh open.
+                if retryable_clear and retry_status.get("side_effect_status") == "unknown":
+                    retry_status.pop("side_effect_status")
+                if not overall_success(retry_status):
                     break
                 last_failure = result
                 time.sleep(min(UART_OPEN_PRESENCE_POLL_S, remaining))

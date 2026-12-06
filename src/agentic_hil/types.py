@@ -1,9 +1,17 @@
 from __future__ import annotations
 
 import os
+import sys
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any, Literal, get_args
+
+if sys.platform == "win32":  # Windows has no POSIX terminal interface.
+    _TERMIOS_ERRORS: tuple[type[BaseException], ...] = ()
+else:
+    import termios
+
+    _TERMIOS_ERRORS = (termios.error,)
 
 JsonObject = dict[str, Any]
 
@@ -18,7 +26,8 @@ def raised_errno(error: BaseException, target: int) -> bool:
     non-English libc and identically to a device whose *name* contains the words.
     Both attributes are consulted for the same reason: `OSError.errno` is where
     the kernel's number lives, and a library wrapper such as `can.CanError` copies
-    it onto `error_code` when it re-raises.
+    it onto `error_code` when it re-raises. `termios.error` carries the number in
+    its first argument, including when pyserial calls `tcflush` on a POSIX port.
 
     A leaf-module helper because both hardware adapters classify this way and
     neither should have to import the other to do it.
@@ -30,6 +39,8 @@ def raised_errno(error: BaseException, target: int) -> bool:
     while current is not None and id(current) not in seen:
         seen.add(id(current))
         if any(getattr(current, field_name, None) == target for field_name in ("errno", "error_code")):
+            return True
+        if isinstance(current, _TERMIOS_ERRORS) and current.args and current.args[0] == target:
             return True
         current = current.__cause__ or current.__context__
     return False

@@ -2747,7 +2747,7 @@ UART_WAIT_MISMATCH = {"device": UART_WAIT_DEVICE, "serial_number": "REACTOR-WAIT
 
 def run_uart_open_presence_plan(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wait_window: float, listings: tuple[tuple[JsonObject | None, float], ...],
-    *, open_errors: tuple[int, ...] = (),
+    *, open_errors: tuple[int, ...] = (), clear_errors: tuple[Exception, ...] = (),
 ) -> tuple[JsonObject, Board, int]:
     config_path = write_config(
         tmp_path, com_ports_yaml=f"com_ports:\n  dut_uart:\n    device: {UART_WAIT_DEVICE}\n    serial_number: {UART_WAIT_MATCH['serial_number']}\n",
@@ -2757,16 +2757,23 @@ def run_uart_open_presence_plan(
         f"version: 8\nsteps:\n  - {{port_id: dut_uart, action: uart_open, wait_present_s: {wait_window}}}\n",
     )
     board = Board()
-    scripted_errors = iter(open_errors)
+    scripted_open_errors = iter(open_errors)
+    scripted_clear_errors = iter(clear_errors)
 
     def construct_serial() -> BoardUart:
         handle = board.construct()
-        error = next(scripted_errors, None)
-        if error is not None:
+        open_error = next(scripted_open_errors, None)
+        if open_error is not None:
             def fail_open() -> None:
-                raise OSError(error, f"open attempt {board.constructed}")
+                raise OSError(open_error, f"open attempt {board.constructed}")
 
             monkeypatch.setattr(handle, "open", fail_open)
+        clear_error = next(scripted_clear_errors, None)
+        if clear_error is not None:
+            def fail_clear() -> None:
+                raise clear_error
+
+            monkeypatch.setattr(handle, "reset_input_buffer", fail_clear)
         return handle
 
     monkeypatch.setitem(sys.modules, "serial", SimpleNamespace(Serial=construct_serial))
@@ -2881,6 +2888,53 @@ def test_uart_open_wait_retries_when_verified_device_is_gone(tmp_path: Path, mon
     assert board.constructed == 2
     assert board.opens == 1
     assert 0 < result["steps"][0]["result"]["waited_present_s"] < wait_window
+
+
+@pytest.mark.parametrize("backend", ["os", "termios"])
+def test_uart_open_wait_retries_buffer_clear_after_confirmed_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, backend: str,
+) -> None:
+    error_type = OSError if backend == "os" else pytest.importorskip("termios").error
+    clear_error = error_type(errno.EIO, "Input/output error")
+    wait_window = 1.0
+    result, board, _ = run_uart_open_presence_plan(
+        tmp_path, monkeypatch, wait_window, ((UART_WAIT_MATCH, 0.0),) * 4, clear_errors=(clear_error,),
+    )
+
+    assert result["ok"] is True, result
+    assert board.events == ["open", "close", "open", "clear", "close"]
+    assert 0 < result["steps"][0]["result"]["waited_present_s"] < wait_window
+
+
+@pytest.mark.parametrize("quarantine", [
+    pytest.param({"quarantined": True}, id="flag"),
+    pytest.param({"quarantine_id": "serial-incident"}, id="id"),
+])
+def test_uart_open_wait_refuses_quarantined_buffer_clear(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, quarantine: JsonObject,
+) -> None:
+    original_call = AgenticHILToolService.call
+
+    def call_with_quarantine(service: AgenticHILToolService, name: str, arguments: JsonObject | None = None) -> JsonObject:
+        result = original_call(service, name, arguments)
+        if result.get("error_type") == "com_buffer_clear_failed":
+            return {**result, **quarantine}
+        return result
+
+    monkeypatch.setattr(AgenticHILToolService, "call", call_with_quarantine)
+    result, board, listing_reads = run_uart_open_presence_plan(
+        tmp_path, monkeypatch, 1.0, ((UART_WAIT_MATCH, 0.0),) * 4, clear_errors=(OSError(errno.EIO, "Input/output error"),),
+    )
+
+    assert result["ok"] is False, result
+    step_result = result["steps"][0]["result"]
+    assert step_result["error_type"] == "com_buffer_clear_failed"
+    assert step_result["device_not_ready"] is True
+    assert step_result["cleanup_confirmed"] is True
+    assert step_result["retry_safe"] is False
+    assert step_result["waited_present_s"] == 0.0
+    assert listing_reads == 2
+    assert board.opens == 1
 
 
 def test_uart_open_wait_refuses_mismatch_after_open_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
