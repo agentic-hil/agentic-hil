@@ -1715,6 +1715,63 @@ def test_com_session_stop_attempts_close_after_cancel_failure(tmp_path: Path) ->
     assert handle.close_attempts == 1
 
 
+def test_com_session_stop_lets_disconnecting_read_consume_cancel_before_close(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    class DisconnectingHandle:
+        is_open = True
+        in_waiting = 0
+        cancel_pending = False
+
+        def __init__(self) -> None:
+            self.reading = threading.Event()
+            self.resume_read = threading.Event()
+            self.release_stuck_read = threading.Event()
+
+        def read(self, size: int) -> bytes:
+            self.reading.set()
+            self.resume_read.wait()
+            if self.cancel_pending:
+                return b""
+            self.release_stuck_read.wait()
+            return b""
+
+        def cancel_read(self) -> None:
+            self.cancel_pending = True
+
+        def close(self) -> None:
+            # Closing the cancellation pipe discards a wakeup the read has yet to consume.
+            self.cancel_pending = False
+            self.is_open = False
+
+    config = load_test_config(tmp_path, com_ports_yaml=COM_PORT_YAML)
+    service = ComPortService(config)
+    handle = DisconnectingHandle()
+    session = ComPortSession("dut", config.com_ports["dut"], handle, str(tmp_path / "com.jsonl"))
+    service.sessions["dut"] = session
+    reader = session.reader
+    assert reader is not None
+    join = reader.join
+
+    def join_after_resuming_read(timeout: float | None = None) -> None:
+        # Schedule the pending read when the stop first waits for the reader.
+        handle.resume_read.set()
+        join(timeout)
+
+    monkeypatch.setattr(reader, "join", join_after_resuming_read)
+    try:
+        assert handle.reading.wait(wait_bound())
+        result = service.session_stop("dut")
+
+        assert result["ok"] is True, result
+        assert handle.is_open is False
+        assert not reader.is_alive()
+        assert "dut" not in service.sessions
+    finally:
+        handle.release_stuck_read.set()
+        handle.resume_read.set()
+        join(wait_bound())
+        service.close()
+
+
 def test_com_open_failure_without_cleanup_confirmation_quarantines(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """An open that got far enough to leave something behind still quarantines.
 

@@ -1052,7 +1052,11 @@ class ComPortSession:
         try:
             while self.active:
                 with self.io_lock:
+                    if not self.active:
+                        break
                     waiting = int(getattr(self.serial_handle, "in_waiting", 0) or 0)
+                    if not self.active:
+                        break
                     read_size = min(max(waiting, 1), self.port_config.max_buffer_bytes, 4096)
                     data = self.serial_handle.read(read_size)
                     if data:
@@ -2223,12 +2227,24 @@ class ComPortService:
             return None
         errors: list[tuple[str, BaseException]] = []
         interrupt: BaseException | None = None
+        reader = session.reader
+        if reader is threading.current_thread():
+            reader = None
+        join_timeout = max(1.0, session.port_config.timeout_s + 0.5)
         cancel_read = getattr(session.serial_handle, "cancel_read", None)
         if callable(cancel_read):
+            stage = "cancel_read"
             try:
                 cancel_read()
+                if reader is not None:
+                    # POSIX pyserial wakes read() through a pipe that close()
+                    # destroys. Let the reader consume the wakeup first, while
+                    # reserving half a second for a reader that needs close().
+                    stage = "reader"
+                    reader.join(timeout=join_timeout - 0.5)
+                    join_timeout = 0.5
             except BaseException as error:
-                errors.append(("cancel_read", error))
+                errors.append((stage, error))
                 if isinstance(error, (KeyboardInterrupt, SystemExit)):
                     interrupt = error
         try:
@@ -2237,10 +2253,10 @@ class ComPortService:
             errors.append(("close", error))
             if interrupt is None and isinstance(error, (KeyboardInterrupt, SystemExit)):
                 interrupt = error
-        if session.reader is not None and session.reader is not threading.current_thread():
+        if reader is not None:
             try:
-                session.reader.join(timeout=max(1.0, session.port_config.timeout_s + 0.5))
-                if session.reader.is_alive():
+                reader.join(timeout=join_timeout)
+                if reader.is_alive():
                     raise RuntimeError("COM port reader remained active after close.")
             except BaseException as error:
                 errors.append(("reader", error))
