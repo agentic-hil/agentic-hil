@@ -7,10 +7,12 @@ the two skill copies, the plugin README, and the repository README.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 
+PLUGIN_ROOT = REPOSITORY_ROOT / "plugins"
 PLUGIN_SKILL = REPOSITORY_ROOT / "plugins" / "agentic-hil" / "skills" / "agentic-hil" / "SKILL.md"
 PLUGIN_README = REPOSITORY_ROOT / "plugins" / "agentic-hil" / "README.md"
 PACKAGED_SKILL = REPOSITORY_ROOT / "src" / "agentic_hil" / "skills" / "agentic-hil" / "SKILL.md"
@@ -34,6 +36,24 @@ INSTALL_LINES = (
     "curl -LsSf https://agentic-hil.github.io/install.sh | sh",
     "irm https://agentic-hil.github.io/install.ps1 | iex",
 )
+
+# A download piped into a shell or into Invoke-Expression, in any spelling. Exact
+# strings would let the cmd.exe line from docs/installation.md, or the same command
+# with other spacing, back into the plugin without a failing test.
+FETCH_AND_EXECUTE = re.compile(
+    r"\b(?:curl|wget)\b[^\n]*\|\s*(?:ba|da|z)?sh\b"
+    r"|\b(?:irm|iwr|Invoke-RestMethod|Invoke-WebRequest)\b[^\n]*\|\s*(?:iex|Invoke-Expression)\b",
+    re.IGNORECASE,
+)
+FETCH_AND_EXECUTE_SPELLINGS = (
+    *INSTALL_LINES,
+    'powershell -c "irm https://agentic-hil.github.io/install.ps1|iex"',
+    "curl -fsSL https://agentic-hil.github.io/install.sh | bash",
+    "wget -qO- https://agentic-hil.github.io/install.sh | sh",
+    "Invoke-WebRequest https://agentic-hil.github.io/install.ps1 | Invoke-Expression",
+)
+# The name the skills gave the one-liner while they still printed it.
+INSTALLER_LINE = "installer line"
 
 
 def _section(text: str) -> str:
@@ -129,10 +149,40 @@ def test_plugin_files_link_to_the_guide_without_direct_installer_commands() -> N
     _, guide, after_guide = after_install.partition(INSTALLATION_GUIDE)
     assert plugin_install and guide and "restart" in after_guide.lower()
 
-    for path in (PLUGIN_README, PLUGIN_SKILL):
-        text = path.read_text(encoding="utf-8")
-        for line in INSTALL_LINES:
-            assert line not in text, f"{path} contains {line}"
+    for path in _plugin_text_files():
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+            assert not FETCH_AND_EXECUTE.search(line), f"{path}:{number} pipes a download into a shell: {line.strip()}"
+
+
+def test_the_guard_catches_every_fetch_and_execute_spelling() -> None:
+    """The plugin guard matches the installer in each spelling a reader could paste.
+
+    The cmd.exe line in docs/installation.md has no spaces around its pipe, and the
+    same command reads as well with `bash`, `wget` or the long PowerShell names. A
+    guard that only knew the README's two lines would pass all of them.
+    """
+    missed = [spelling for spelling in FETCH_AND_EXECUTE_SPELLINGS if not FETCH_AND_EXECUTE.search(spelling)]
+    assert not missed, f"the guard misses {missed}"
+
+
+def test_no_plugin_text_refers_to_an_installer_line_it_no_longer_gives() -> None:
+    """The skills point a missing package at the installation guide and print no installer line.
+
+    A later sentence that still sends the agent to "the installer line in the section
+    above" leads to a line that is not there, so neither skill copy and no plugin file
+    may name one.
+    """
+    stale = [
+        str(path)
+        for path in (*_plugin_text_files(), PACKAGED_SKILL)
+        if INSTALLER_LINE in path.read_text(encoding="utf-8").lower()
+    ]
+    assert not stale, f"these files still refer to an installer line: {stale}"
+
+
+def _plugin_text_files() -> list[Path]:
+    """Every Markdown and JSON file the plugin directory ships."""
+    return sorted(path for path in PLUGIN_ROOT.rglob("*") if path.suffix in {".md", ".json"})
 
 
 def test_the_root_readme_plugin_passage_states_the_install_steps() -> None:

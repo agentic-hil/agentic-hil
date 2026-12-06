@@ -439,8 +439,8 @@ use `agentic-hil`; Python imports, the pytest plugin, and fixtures use
 
 A portable plugin cannot embed the verified absolute path of a persistent,
 user-local executable, so it registers no MCP server command. The one
-registration is the user-level entry the installer line writes, so the plugin
-and the installer never register the server twice. To hold the package at
+registration is the user-level entry the installer from the installation guide
+writes, so the plugin and the installer never register the server twice. To hold the package at
 exactly this plugin's release instead of the latest one, install that version
 first:
 
@@ -449,10 +449,11 @@ uv tool install --upgrade "agentic-hil==0.29.0"
 agentic-hil --version
 ```
 
-The version check must report exactly `0.29.0`. If `uv` is unavailable, use the
-installer line in the section above instead, then compare `agentic-hil --version`
-with this plugin's release before you rely on this guidance, because that line
-installs the latest release. If a different `agentic-hil` resolves on `PATH`,
+The version check must report exactly `0.29.0`. If `uv` is unavailable, point
+the user to the [installation guide](https://github.com/agentic-hil/agentic-hil/blob/master/docs/installation.md)
+instead, then compare `agentic-hil --version` with this plugin's release before
+you rely on this guidance, because the guide's installer installs the latest
+release. If a different `agentic-hil` resolves on `PATH`,
 stop and ask the operator to establish the trusted user-local prerequisite; do
 not substitute `uvx`, a workspace virtual environment, or an unversioned package. `invalid peer
 certificate: UnknownIssuer` is not `uv` being unavailable: it is a
