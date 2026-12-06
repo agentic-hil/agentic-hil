@@ -1,0 +1,833 @@
+{
+  "audit_ok": true,
+  "canonical_report_path": "<redacted>",
+  "cleanup": [],
+  "cleanup_errors": [],
+  "cleanup_ok": true,
+  "config_in_force": {
+    "checked_at": "2026-12-04T15:35:43Z",
+    "description_source": "startup",
+    "digest": "<redacted>",
+    "digest_algorithm": "<redacted>",
+    "diverged_from_file": false,
+    "file_digest": "<redacted>",
+    "file_state": "unchanged",
+    "path": "<redacted>"
+  },
+  "job_id": "job-454c07d0ba3cd93d",
+  "name": "hq726-V",
+  "ok": true,
+  "report_path": "<redacted>",
+  "run": "run-53948a532763b869",
+  "steps": [
+    {
+      "action": "flash",
+      "elapsed_ms": 1948,
+      "index": 1,
+      "result": {
+        "artifact": {
+          "path": "runner-firmware/hq726-fw.elf",
+          "sha256": "053f07dc92f80134ab566df3ad2ca155d6fa6d34e6bad3553d1627b281a186cf",
+          "source": "path"
+        },
+        "audit_ok": true,
+        "backend": "openocd",
+        "cleanup_reasons": [],
+        "cleanup_required": false,
+        "config_in_force": {
+          "checked_at": "2026-12-04T15:35:41Z",
+          "description_source": "startup",
+          "digest": "<redacted>",
+          "digest_algorithm": "<redacted>",
+          "diverged_from_file": false,
+          "file_digest": "<redacted>",
+          "file_state": "unchanged",
+          "path": "<redacted>"
+        },
+        "elapsed_ms": 1843,
+        "finished_at": "2026-12-04T15:35:41.187Z",
+        "job_id": "job-454c07d0ba3cd93d",
+        "lease_id": "<redacted>",
+        "lease_state": "released",
+        "log_path": "<redacted>",
+        "ok": true,
+        "processes_reaped": true,
+        "quarantine_id": null,
+        "quarantined": false,
+        "report_path": "<redacted>",
+        "reset_after_flash": false,
+        "resources": [
+          "debugger-discovery:all",
+          "probe:<probe-serial>"
+        ],
+        "retry_safe": false,
+        "safe_state_confirmed": true,
+        "side_effect_committed": true,
+        "side_effect_status": "committed",
+        "started_at": "2026-12-04T15:35:39.344Z",
+        "submitted_by": "<redacted>",
+        "submitted_by_source": "<redacted>",
+        "success_confirmed": true,
+        "summary": "Firmware flashed and verified. Target was not reset.",
+        "tool": "flash_firmware",
+        "verify": true
+      },
+      "route": "f446re"
+    },
+    {
+      "action": "uart_open",
+      "elapsed_ms": 107,
+      "index": 2,
+      "result": {
+        "already_active": false,
+        "audit_ok": true,
+        "cleanup_reasons": [],
+        "cleanup_required": false,
+        "config_in_force": {
+          "checked_at": "2026-12-04T15:35:41Z",
+          "description_source": "startup",
+          "digest": "<redacted>",
+          "digest_algorithm": "<redacted>",
+          "diverged_from_file": false,
+          "file_digest": "<redacted>",
+          "file_state": "unchanged",
+          "path": "<redacted>"
+        },
+        "first_contact_at": "2026-12-04T15:35:41.321Z",
+        "first_contact_by": "serial_open",
+        "identity": {
+          "device": "<redacted>",
+          "expected_from": "com_ports.f446re_vcp.serial_number",
+          "expected_pid": 14155,
+          "expected_serial_number": "<redacted>",
+          "expected_vid": 1155,
+          "found_pid": 14155,
+          "found_serial_number": "<redacted>",
+          "found_vid": 1155,
+          "stable_device": "<redacted>",
+          "status": "confirmed",
+          "summary": "The port behind this entry is the hardware it names."
+        },
+        "job_id": "job-454c07d0ba3cd93d",
+        "lease_id": "<redacted>",
+        "lease_state": "active",
+        "ok": true,
+        "port_id": "f446re_vcp",
+        "processes_reaped": false,
+        "quarantine_id": null,
+        "quarantined": false,
+        "report_path": "<redacted>",
+        "resources": [
+          "com:serial:<probe-serial>"
+        ],
+        "retry_safe": false,
+        "safe_state_confirmed": false,
+        "session": {
+          "log_path": "<redacted>",
+          "overflow_bytes": 0,
+          "rx_buffer_bytes": 0,
+          "session_active": true,
+          "started_at": "2026-12-04T15:35:41.321Z"
+        },
+        "side_effect_committed": true,
+        "side_effect_status": "committed",
+        "submitted_by": "<redacted>",
+        "submitted_by_source": "<redacted>",
+        "summary": "COM port session started.",
+        "tool": "com_session_start"
+      },
+      "route": "f446re_vcp"
+    },
+    {
+      "action": "reset",
+      "elapsed_ms": 304,
+      "index": 3,
+      "result": {
+        "audit_ok": true,
+        "backend": "openocd",
+        "cleanup_reasons": [],
+        "cleanup_required": false,
+        "config_in_force": {
+          "checked_at": "2026-12-04T15:35:41Z",
+          "description_source": "startup",
+          "digest": "<redacted>",
+          "digest_algorithm": "<redacted>",
+          "diverged_from_file": false,
+          "file_digest": "<redacted>",
+          "file_state": "unchanged",
+          "path": "<redacted>"
+        },
+        "elapsed_ms": 186,
+        "finished_at": "2026-12-04T15:35:41.596Z",
+        "job_id": "job-454c07d0ba3cd93d",
+        "lease_id": "<redacted>",
+        "lease_state": "released",
+        "log_path": "<redacted>",
+        "mode": "run",
+        "ok": true,
+        "processes_reaped": true,
+        "quarantine_id": null,
+        "quarantined": false,
+        "report_path": "<redacted>",
+        "resources": [
+          "debugger-discovery:all",
+          "probe:<probe-serial>"
+        ],
+        "retry_safe": false,
+        "safe_state_confirmed": true,
+        "side_effect_committed": true,
+        "side_effect_status": "committed",
+        "started_at": "2026-12-04T15:35:41.410Z",
+        "submitted_by": "<redacted>",
+        "submitted_by_source": "<redacted>",
+        "success_confirmed": true,
+        "summary": "Target reset with mode 'run'.",
+        "tool": "reset_target"
+      },
+      "route": "f446re"
+    },
+    {
+      "action": "uart_read",
+      "elapsed_ms": 33,
+      "index": 4,
+      "result": {
+        "bytes_received": 40,
+        "comparator": {
+          "pattern": "HQ726 R img=[0-9a-f]{8} image=(?:main|fix)-c135b62\\n"
+        },
+        "matched_text": {
+          "encoding": "utf-8",
+          "hex": "4851373236205220696d673d306262306462653120696d6167653d6d61696e2d633133356236320a",
+          "text": "HQ726 R img=0bb0dbe1 image=main-c135b62\n"
+        },
+        "matched_text_truncated": false,
+        "ok": true,
+        "port_id": "f446re_vcp",
+        "reads": 1,
+        "summary": "Expected pattern matched the COM port output.",
+        "timeout_s": 25.0,
+        "tool": "test_reactor_run"
+      },
+      "route": "f446re_vcp"
+    },
+    {
+      "action": "uart_write",
+      "elapsed_ms": 47,
+      "index": 5,
+      "result": {
+        "audit_ok": true,
+        "bytes_written": 6,
+        "cleanup_reasons": [],
+        "cleanup_required": false,
+        "config_in_force": {
+          "checked_at": "2026-12-04T15:35:41Z",
+          "description_source": "startup",
+          "digest": "<redacted>",
+          "digest_algorithm": "<redacted>",
+          "diverged_from_file": false,
+          "file_digest": "<redacted>",
+          "file_state": "unchanged",
+          "path": "<redacted>"
+        },
+        "data": {
+          "encoding": "utf-8",
+          "hex": "52554e20560a",
+          "text": "RUN V\n"
+        },
+        "first_contact_at": "2026-12-04T15:35:41.321Z",
+        "first_contact_by": "serial_open",
+        "job_id": "job-454c07d0ba3cd93d",
+        "lease_id": "<redacted>",
+        "lease_state": "active",
+        "log_path": "<redacted>",
+        "ok": true,
+        "port_id": "f446re_vcp",
+        "processes_reaped": false,
+        "quarantine_id": null,
+        "quarantined": false,
+        "report_path": "<redacted>",
+        "resources": [
+          "com:serial:<probe-serial>"
+        ],
+        "retry_safe": false,
+        "safe_state_confirmed": false,
+        "side_effect_committed": true,
+        "side_effect_status": "committed",
+        "submitted_by": "<redacted>",
+        "submitted_by_source": "<redacted>",
+        "summary": "Stimulus written to COM port.",
+        "tool": "com_write"
+      },
+      "route": "f446re_vcp"
+    },
+    {
+      "action": "repeat",
+      "elapsed_ms": 1582,
+      "index": 6,
+      "iterations": [
+        {
+          "iteration": 1,
+          "steps": [
+            {
+              "action": "uart_read",
+              "elapsed_ms": 33,
+              "index": 1,
+              "result": {
+                "bytes_received": 15,
+                "comparator": {
+                  "pattern": "HQ726 A cell=V\\n"
+                },
+                "matched_text": {
+                  "encoding": "utf-8",
+                  "hex": "485137323620412063656c6c3d560a",
+                  "text": "HQ726 A cell=V\n"
+                },
+                "matched_text_truncated": false,
+                "ok": true,
+                "port_id": "f446re_vcp",
+                "reads": 1,
+                "summary": "Expected pattern matched the COM port output.",
+                "timeout_s": 10.0,
+                "tool": "test_reactor_run"
+              },
+              "route": "f446re_vcp"
+            },
+            {
+              "action": "uart_read",
+              "elapsed_ms": 1011,
+              "index": 2,
+              "result": {
+                "bytes_received": 396,
+                "comparator": {
+                  "pattern": "HQ726 I seq=0 img=[0-9a-f]{8} fmt=1 image=(?:main|fix)-c135b62 revision=c135b62af805273792354b9fe460b46582edc956(?:\\+patch\\.[0-9a-f]{16})? variant=(?:main|fix) lock_sha256=[0-9a-f]{64} tree_sha256=[0-9a-f]{64} cpu_hz=168000000 seed=173001 order=17,18 smp=480 cell=V r=0 attempts=1000 budget=40000 adc_mapped=1 synthetic=0 crc32=[0-9a-f]{8}\\n"
+                },
+                "matched_text": {
+                  "encoding": "utf-8",
+                  "hex": "48513732362049207365713d3020696d673d306262306462653120666d743d3120696d6167653d6d61696e2d63313335623632207265766973696f6e3d633133356236326166383035323733373932333534623966653436306234363538326564633935362076617269616e743d6d61696e206c6f636b5f7368613235363d3238316633353638316635643531326331343964666337656665383338656630616661643238613636373035313464653935633033353636633034656131646420747265655f7368613235363d30626230646265313737373234366439356161653934336561646532653566633136353539616536656665333063386432353161333235323031643566626564206370755f687a3d31363830303030303020736565643d313733303031206f726465723d31372c313820736d703d3438302063656c6c3d5620723d3020617474656d7074733d31303030206275646765743d3430303030206164635f6d61707065643d312073796e7468657469633d302063726333323d65366437336634370a",
+                  "text": "HQ726 I seq=0 img=0bb0dbe1 fmt=1 image=main-c135b62 revision=c135b62af805273792354b9fe460b46582edc956 variant=main lock_sha256=281f35681f5d512c149dfc7efe838ef0afad28a6670514de95c03566c04ea1dd tree_sha256=0bb0dbe1777246d95aae943eade2e5fc16559ae6efe30c8d251a325201d5fbed cpu_hz=168000000 seed=173001 order=17,18 smp=480 cell=V r=0 attempts=1000 budget=40000 adc_mapped=1 synthetic=0 crc32=e6d73f47\n"
+                },
+                "matched_text_truncated": false,
+                "ok": true,
+                "port_id": "f446re_vcp",
+                "reads": 2,
+                "summary": "Expected pattern matched the COM port output.",
+                "timeout_s": 60.0,
+                "tool": "test_reactor_run"
+              },
+              "route": "f446re_vcp"
+            },
+            {
+              "action": "uart_write",
+              "elapsed_ms": 53,
+              "index": 3,
+              "result": {
+                "audit_ok": true,
+                "bytes_written": 5,
+                "cleanup_reasons": [],
+                "cleanup_required": false,
+                "config_in_force": {
+                  "checked_at": "2026-12-04T15:35:42Z",
+                  "description_source": "startup",
+                  "digest": "<redacted>",
+                  "digest_algorithm": "<redacted>",
+                  "diverged_from_file": false,
+                  "file_digest": "<redacted>",
+                  "file_state": "unchanged",
+                  "path": "<redacted>"
+                },
+                "data": {
+                  "encoding": "utf-8",
+                  "hex": "4e4558540a",
+                  "text": "NEXT\n"
+                },
+                "first_contact_at": "2026-12-04T15:35:41.321Z",
+                "first_contact_by": "serial_open",
+                "job_id": "job-454c07d0ba3cd93d",
+                "lease_id": "<redacted>",
+                "lease_state": "active",
+                "log_path": "<redacted>",
+                "ok": true,
+                "port_id": "f446re_vcp",
+                "processes_reaped": false,
+                "quarantine_id": null,
+                "quarantined": false,
+                "report_path": "<redacted>",
+                "resources": [
+                  "com:serial:<probe-serial>"
+                ],
+                "retry_safe": false,
+                "safe_state_confirmed": false,
+                "side_effect_committed": true,
+                "side_effect_status": "committed",
+                "submitted_by": "<redacted>",
+                "submitted_by_source": "<redacted>",
+                "summary": "Stimulus written to COM port.",
+                "tool": "com_write"
+              },
+              "route": "f446re_vcp"
+            },
+            {
+              "action": "uart_read",
+              "elapsed_ms": 41,
+              "index": 4,
+              "result": {
+                "bytes_received": 111,
+                "comparator": {
+                  "pattern": "HQ726 V seq=1 img=[0-9a-f]{8} n=256 h_min=[0-9]+ h_max=[0-9]+ l_min=[0-9]+ l_max=[0-9]+ separated=1 failed=0 crc32=[0-9a-f]{8}\\n"
+                },
+                "matched_text": {
+                  "encoding": "utf-8",
+                  "hex": "48513732362056207365713d3120696d673d3062623064626531206e3d32353620685f6d696e3d3134393620685f6d61783d31353031206c5f6d696e3d393730206c5f6d61783d393736207365706172617465643d31206661696c65643d302063726333323d61353863626236660a",
+                  "text": "HQ726 V seq=1 img=0bb0dbe1 n=256 h_min=1496 h_max=1501 l_min=970 l_max=976 separated=1 failed=0 crc32=a58cbb6f\n"
+                },
+                "matched_text_truncated": false,
+                "ok": true,
+                "port_id": "f446re_vcp",
+                "reads": 1,
+                "summary": "Expected pattern matched the COM port output.",
+                "timeout_s": 10.0,
+                "tool": "test_reactor_run"
+              },
+              "route": "f446re_vcp"
+            },
+            {
+              "action": "uart_write",
+              "elapsed_ms": 75,
+              "index": 5,
+              "result": {
+                "audit_ok": true,
+                "bytes_written": 5,
+                "cleanup_reasons": [],
+                "cleanup_required": false,
+                "config_in_force": {
+                  "checked_at": "2026-12-04T15:35:42Z",
+                  "description_source": "startup",
+                  "digest": "<redacted>",
+                  "digest_algorithm": "<redacted>",
+                  "diverged_from_file": false,
+                  "file_digest": "<redacted>",
+                  "file_state": "unchanged",
+                  "path": "<redacted>"
+                },
+                "data": {
+                  "encoding": "utf-8",
+                  "hex": "4e4558540a",
+                  "text": "NEXT\n"
+                },
+                "first_contact_at": "2026-12-04T15:35:41.321Z",
+                "first_contact_by": "serial_open",
+                "job_id": "job-454c07d0ba3cd93d",
+                "lease_id": "<redacted>",
+                "lease_state": "active",
+                "log_path": "<redacted>",
+                "ok": true,
+                "port_id": "f446re_vcp",
+                "processes_reaped": false,
+                "quarantine_id": null,
+                "quarantined": false,
+                "report_path": "<redacted>",
+                "resources": [
+                  "com:serial:<probe-serial>"
+                ],
+                "retry_safe": false,
+                "safe_state_confirmed": false,
+                "side_effect_committed": true,
+                "side_effect_status": "committed",
+                "submitted_by": "<redacted>",
+                "submitted_by_source": "<redacted>",
+                "summary": "Stimulus written to COM port.",
+                "tool": "com_write"
+              },
+              "route": "f446re_vcp"
+            },
+            {
+              "action": "uart_read",
+              "elapsed_ms": 42,
+              "index": 6,
+              "result": {
+                "bytes_received": 317,
+                "comparator": {
+                  "pattern": "HQ726 W seq=2 img=[0-9a-f]{8} ch=17 part=0 data=[A-Za-z0-9+/=]+ crc32=[0-9a-f]{8}\\n"
+                },
+                "matched_text": {
+                  "encoding": "utf-8",
+                  "hex": "48513732362057207365713d3220696d673d30626230646265312063683d313720706172743d3020646174613d3234566432375664323756643237566432375664323856643237566432375664323756643237566432725664323856643237566432365664323756643237566432375664336256643236566432375664334c5664327256643237566432375664323756643237566432375664323756643237566432375664327256643237566432375664323756643272566432375664323756643237566432375664334c566432385664323756643261566432375664327256643236566432375664323756643237566432725664327256643237566432375664323756643272566432375664323756643237566432375664323756643237566432365664334c5664323756642063726333323d31336333666366340a",
+                  "text": "HQ726 W seq=2 img=0bb0dbe1 ch=17 part=0 data=24Vd27Vd27Vd27Vd27Vd28Vd27Vd27Vd27Vd27Vd2rVd28Vd27Vd26Vd27Vd27Vd27Vd3bVd26Vd27Vd3LVd2rVd27Vd27Vd27Vd27Vd27Vd27Vd27Vd27Vd2rVd27Vd27Vd27Vd2rVd27Vd27Vd27Vd27Vd3LVd28Vd27Vd2aVd27Vd2rVd26Vd27Vd27Vd27Vd2rVd2rVd27Vd27Vd27Vd2rVd27Vd27Vd27Vd27Vd27Vd27Vd26Vd3LVd27Vd crc32=13c3fcf4\n"
+                },
+                "matched_text_truncated": false,
+                "ok": true,
+                "port_id": "f446re_vcp",
+                "reads": 1,
+                "summary": "Expected pattern matched the COM port output.",
+                "timeout_s": 10.0,
+                "tool": "test_reactor_run"
+              },
+              "route": "f446re_vcp"
+            },
+            {
+              "action": "uart_write",
+              "elapsed_ms": 61,
+              "index": 7,
+              "result": {
+                "audit_ok": true,
+                "bytes_written": 5,
+                "cleanup_reasons": [],
+                "cleanup_required": false,
+                "config_in_force": {
+                  "checked_at": "2026-12-04T15:35:43Z",
+                  "description_source": "startup",
+                  "digest": "<redacted>",
+                  "digest_algorithm": "<redacted>",
+                  "diverged_from_file": false,
+                  "file_digest": "<redacted>",
+                  "file_state": "unchanged",
+                  "path": "<redacted>"
+                },
+                "data": {
+                  "encoding": "utf-8",
+                  "hex": "4e4558540a",
+                  "text": "NEXT\n"
+                },
+                "first_contact_at": "2026-12-04T15:35:41.321Z",
+                "first_contact_by": "serial_open",
+                "job_id": "job-454c07d0ba3cd93d",
+                "lease_id": "<redacted>",
+                "lease_state": "active",
+                "log_path": "<redacted>",
+                "ok": true,
+                "port_id": "f446re_vcp",
+                "processes_reaped": false,
+                "quarantine_id": null,
+                "quarantined": false,
+                "report_path": "<redacted>",
+                "resources": [
+                  "com:serial:<probe-serial>"
+                ],
+                "retry_safe": false,
+                "safe_state_confirmed": false,
+                "side_effect_committed": true,
+                "side_effect_status": "committed",
+                "submitted_by": "<redacted>",
+                "submitted_by_source": "<redacted>",
+                "summary": "Stimulus written to COM port.",
+                "tool": "com_write"
+              },
+              "route": "f446re_vcp"
+            },
+            {
+              "action": "uart_read",
+              "elapsed_ms": 31,
+              "index": 8,
+              "result": {
+                "bytes_received": 317,
+                "comparator": {
+                  "pattern": "HQ726 W seq=3 img=[0-9a-f]{8} ch=17 part=1 data=[A-Za-z0-9+/=]+ crc32=[0-9a-f]{8}\\n"
+                },
+                "matched_text": {
+                  "encoding": "utf-8",
+                  "hex": "48513732362057207365713d3320696d673d30626230646265312063683d313720706172743d3120646174613d32375664323756643237566432385664323756643237566432375664323756643262566432375664323756643237566432375664323756643237566432375664323856643237566432375664323756643237566432375664323756643237566432375664323756643237566432375664323756643237566432375664323756643237566432365664323756643237566432375664323656643237566432375664323756643237566432375664326256643236566432375664323756643237566432375664323756643237566432365664334c566432375664327256643236566432375664323756643237566432375664323756643236566432375664323856642063726333323d61663762303237310a",
+                  "text": "HQ726 W seq=3 img=0bb0dbe1 ch=17 part=1 data=27Vd27Vd27Vd28Vd27Vd27Vd27Vd27Vd2bVd27Vd27Vd27Vd27Vd27Vd27Vd27Vd28Vd27Vd27Vd27Vd27Vd27Vd27Vd27Vd27Vd27Vd27Vd27Vd27Vd27Vd27Vd27Vd27Vd26Vd27Vd27Vd27Vd26Vd27Vd27Vd27Vd27Vd27Vd2bVd26Vd27Vd27Vd27Vd27Vd27Vd27Vd26Vd3LVd27Vd2rVd26Vd27Vd27Vd27Vd27Vd27Vd26Vd27Vd28Vd crc32=af7b0271\n"
+                },
+                "matched_text_truncated": false,
+                "ok": true,
+                "port_id": "f446re_vcp",
+                "reads": 1,
+                "summary": "Expected pattern matched the COM port output.",
+                "timeout_s": 10.0,
+                "tool": "test_reactor_run"
+              },
+              "route": "f446re_vcp"
+            },
+            {
+              "action": "uart_write",
+              "elapsed_ms": 52,
+              "index": 9,
+              "result": {
+                "audit_ok": true,
+                "bytes_written": 5,
+                "cleanup_reasons": [],
+                "cleanup_required": false,
+                "config_in_force": {
+                  "checked_at": "2026-12-04T15:35:43Z",
+                  "description_source": "startup",
+                  "digest": "<redacted>",
+                  "digest_algorithm": "<redacted>",
+                  "diverged_from_file": false,
+                  "file_digest": "<redacted>",
+                  "file_state": "unchanged",
+                  "path": "<redacted>"
+                },
+                "data": {
+                  "encoding": "utf-8",
+                  "hex": "4e4558540a",
+                  "text": "NEXT\n"
+                },
+                "first_contact_at": "2026-12-04T15:35:41.321Z",
+                "first_contact_by": "serial_open",
+                "job_id": "job-454c07d0ba3cd93d",
+                "lease_id": "<redacted>",
+                "lease_state": "active",
+                "log_path": "<redacted>",
+                "ok": true,
+                "port_id": "f446re_vcp",
+                "processes_reaped": false,
+                "quarantine_id": null,
+                "quarantined": false,
+                "report_path": "<redacted>",
+                "resources": [
+                  "com:serial:<probe-serial>"
+                ],
+                "retry_safe": false,
+                "safe_state_confirmed": false,
+                "side_effect_committed": true,
+                "side_effect_status": "committed",
+                "submitted_by": "<redacted>",
+                "submitted_by_source": "<redacted>",
+                "summary": "Stimulus written to COM port.",
+                "tool": "com_write"
+              },
+              "route": "f446re_vcp"
+            },
+            {
+              "action": "uart_read",
+              "elapsed_ms": 46,
+              "index": 10,
+              "result": {
+                "bytes_received": 317,
+                "comparator": {
+                  "pattern": "HQ726 W seq=4 img=[0-9a-f]{8} ch=18 part=2 data=[A-Za-z0-9+/=]+ crc32=[0-9a-f]{8}\\n"
+                },
+                "matched_text": {
+                  "encoding": "utf-8",
+                  "hex": "48513732362057207365713d3420696d673d30626230646265312063683d313820706172743d3220646174613d7a644d3879374d3879394d387a4f4d387a744d387a644d387a4e4d387a4e4d387a634d387a634d387a644d387a734d387a414d397a744d387a4e4d387a644d387a634d387a644d387a4d4d387a644d387a644d387a634d387a644d387a634d387a4d4d387a734d387a634d387a634d387a654d387a654d387a4f4d387a644d3879394d387a634d387a624d387a634d387a644d387a644d387a644d387a644d387a4e4d387a644d387a4e4d387a4f4d387a4e4d387a4d4d387a654d387a644d387a4e4d387a634d387a654d387a644d387a634d387a4c4d387a4c4d387a634d387a644d387a504d387a634d387a744d387a634d387a634d387a754d387a4e4d382063726333323d32386661653664360a",
+                  "text": "HQ726 W seq=4 img=0bb0dbe1 ch=18 part=2 data=zdM8y7M8y9M8zOM8ztM8zdM8zNM8zNM8zcM8zcM8zdM8zsM8zAM9ztM8zNM8zdM8zcM8zdM8zMM8zdM8zdM8zcM8zdM8zcM8zMM8zsM8zcM8zcM8zeM8zeM8zOM8zdM8y9M8zcM8zbM8zcM8zdM8zdM8zdM8zdM8zNM8zdM8zNM8zOM8zNM8zMM8zeM8zdM8zNM8zcM8zeM8zdM8zcM8zLM8zLM8zcM8zdM8zPM8zcM8ztM8zcM8zcM8zuM8zNM8 crc32=28fae6d6\n"
+                },
+                "matched_text_truncated": false,
+                "ok": true,
+                "port_id": "f446re_vcp",
+                "reads": 1,
+                "summary": "Expected pattern matched the COM port output.",
+                "timeout_s": 10.0,
+                "tool": "test_reactor_run"
+              },
+              "route": "f446re_vcp"
+            },
+            {
+              "action": "uart_write",
+              "elapsed_ms": 74,
+              "index": 11,
+              "result": {
+                "audit_ok": true,
+                "bytes_written": 5,
+                "cleanup_reasons": [],
+                "cleanup_required": false,
+                "config_in_force": {
+                  "checked_at": "2026-12-04T15:35:43Z",
+                  "description_source": "startup",
+                  "digest": "<redacted>",
+                  "digest_algorithm": "<redacted>",
+                  "diverged_from_file": false,
+                  "file_digest": "<redacted>",
+                  "file_state": "unchanged",
+                  "path": "<redacted>"
+                },
+                "data": {
+                  "encoding": "utf-8",
+                  "hex": "4e4558540a",
+                  "text": "NEXT\n"
+                },
+                "first_contact_at": "2026-12-04T15:35:41.321Z",
+                "first_contact_by": "serial_open",
+                "job_id": "job-454c07d0ba3cd93d",
+                "lease_id": "<redacted>",
+                "lease_state": "active",
+                "log_path": "<redacted>",
+                "ok": true,
+                "port_id": "f446re_vcp",
+                "processes_reaped": false,
+                "quarantine_id": null,
+                "quarantined": false,
+                "report_path": "<redacted>",
+                "resources": [
+                  "com:serial:<probe-serial>"
+                ],
+                "retry_safe": false,
+                "safe_state_confirmed": false,
+                "side_effect_committed": true,
+                "side_effect_status": "committed",
+                "submitted_by": "<redacted>",
+                "submitted_by_source": "<redacted>",
+                "summary": "Stimulus written to COM port.",
+                "tool": "com_write"
+              },
+              "route": "f446re_vcp"
+            },
+            {
+              "action": "uart_read",
+              "elapsed_ms": 47,
+              "index": 12,
+              "result": {
+                "bytes_received": 317,
+                "comparator": {
+                  "pattern": "HQ726 W seq=5 img=[0-9a-f]{8} ch=18 part=3 data=[A-Za-z0-9+/=]+ crc32=[0-9a-f]{8}\\n"
+                },
+                "matched_text": {
+                  "encoding": "utf-8",
+                  "hex": "48513732362057207365713d3520696d673d30626230646265312063683d313820706172743d3320646174613d7a4d4d387a724d3879394d3879734d3879394d387a4e4d387a644d387a644d387a634d387a644d387a634d387a634d387a644d387a644d3879394d387a624d387a644d387a744d387a634d387a654d387a4c4d387a644d387a644d387a644d387a624d3879394d387a4e4d387a624d387a4d4d387a754d387a634d387a4e4d387a624d387a4e4d387a744d387a4e4d387a644d387a634d387a634d387a744d387a4d4d387a4e4d387a4e4d387a4c4d387a644d387a4d4d387a4e4d387a644d3879394d387a644d387a4e4d3879384d387a744d387a4e4d387a654d387a4e4d387a754d387a4e4d387a664d387a4d4d387a644d387a724d387a644d387a624d382063726333323d63393530346464300a",
+                  "text": "HQ726 W seq=5 img=0bb0dbe1 ch=18 part=3 data=zMM8zrM8y9M8ysM8y9M8zNM8zdM8zdM8zcM8zdM8zcM8zcM8zdM8zdM8y9M8zbM8zdM8ztM8zcM8zeM8zLM8zdM8zdM8zdM8zbM8y9M8zNM8zbM8zMM8zuM8zcM8zNM8zbM8zNM8ztM8zNM8zdM8zcM8zcM8ztM8zMM8zNM8zNM8zLM8zdM8zMM8zNM8zdM8y9M8zdM8zNM8y8M8ztM8zNM8zeM8zNM8zuM8zNM8zfM8zMM8zdM8zrM8zdM8zbM8 crc32=c9504dd0\n"
+                },
+                "matched_text_truncated": false,
+                "ok": true,
+                "port_id": "f446re_vcp",
+                "reads": 1,
+                "summary": "Expected pattern matched the COM port output.",
+                "timeout_s": 10.0,
+                "tool": "test_reactor_run"
+              },
+              "route": "f446re_vcp"
+            }
+          ]
+        }
+      ],
+      "result": {
+        "action": "repeat",
+        "count": 1,
+        "elapsed_s": 1.582,
+        "exit_reason": "count",
+        "iterations_run": 1,
+        "ok": true,
+        "summary": "Repeat block ran 1 iteration(s) and ended on its count bound.",
+        "tool": "test_reactor_run"
+      },
+      "route": "-"
+    },
+    {
+      "action": "uart_write",
+      "elapsed_ms": 53,
+      "index": 7,
+      "result": {
+        "audit_ok": true,
+        "bytes_written": 5,
+        "cleanup_reasons": [],
+        "cleanup_required": false,
+        "config_in_force": {
+          "checked_at": "2026-12-04T15:35:43Z",
+          "description_source": "startup",
+          "digest": "<redacted>",
+          "digest_algorithm": "<redacted>",
+          "diverged_from_file": false,
+          "file_digest": "<redacted>",
+          "file_state": "unchanged",
+          "path": "<redacted>"
+        },
+        "data": {
+          "encoding": "utf-8",
+          "hex": "4e4558540a",
+          "text": "NEXT\n"
+        },
+        "first_contact_at": "2026-12-04T15:35:41.321Z",
+        "first_contact_by": "serial_open",
+        "job_id": "job-454c07d0ba3cd93d",
+        "lease_id": "<redacted>",
+        "lease_state": "active",
+        "log_path": "<redacted>",
+        "ok": true,
+        "port_id": "f446re_vcp",
+        "processes_reaped": false,
+        "quarantine_id": null,
+        "quarantined": false,
+        "report_path": "<redacted>",
+        "resources": [
+          "com:serial:<probe-serial>"
+        ],
+        "retry_safe": false,
+        "safe_state_confirmed": false,
+        "side_effect_committed": true,
+        "side_effect_status": "committed",
+        "submitted_by": "<redacted>",
+        "submitted_by_source": "<redacted>",
+        "summary": "Stimulus written to COM port.",
+        "tool": "com_write"
+      },
+      "route": "f446re_vcp"
+    },
+    {
+      "action": "uart_read",
+      "elapsed_ms": 42,
+      "index": 8,
+      "result": {
+        "bytes_received": 53,
+        "comparator": {
+          "pattern": "HQ726 E seq=6 img=[0-9a-f]{8} bytes=[0-9]+ crc32=[0-9a-f]{8}\\n"
+        },
+        "matched_text": {
+          "encoding": "utf-8",
+          "hex": "48513732362045207365713d3620696d673d30626230646265312062797465733d313737352063726333323d39386462363163390a",
+          "text": "HQ726 E seq=6 img=0bb0dbe1 bytes=1775 crc32=98db61c9\n"
+        },
+        "matched_text_truncated": false,
+        "ok": true,
+        "port_id": "f446re_vcp",
+        "reads": 1,
+        "summary": "Expected pattern matched the COM port output.",
+        "timeout_s": 30.0,
+        "tool": "test_reactor_run"
+      },
+      "route": "f446re_vcp"
+    },
+    {
+      "action": "uart_close",
+      "elapsed_ms": 84,
+      "index": 9,
+      "result": {
+        "audit_ok": true,
+        "cleanup_reasons": [],
+        "cleanup_required": false,
+        "config_in_force": {
+          "checked_at": "2026-12-04T15:35:43Z",
+          "description_source": "startup",
+          "digest": "<redacted>",
+          "digest_algorithm": "<redacted>",
+          "diverged_from_file": false,
+          "file_digest": "<redacted>",
+          "file_state": "unchanged",
+          "path": "<redacted>"
+        },
+        "first_contact_at": "2026-12-04T15:35:41.321Z",
+        "first_contact_by": "serial_open",
+        "job_id": "job-454c07d0ba3cd93d",
+        "lease_id": "<redacted>",
+        "lease_state": "released",
+        "ok": true,
+        "port_id": "f446re_vcp",
+        "processes_reaped": true,
+        "quarantine_id": null,
+        "quarantined": false,
+        "report_path": "<redacted>",
+        "resources": [
+          "com:serial:<probe-serial>"
+        ],
+        "safe_state_confirmed": true,
+        "session": {
+          "log_path": "<redacted>",
+          "overflow_bytes": 0,
+          "rx_buffer_bytes": 0,
+          "session_active": false,
+          "started_at": "2026-12-04T15:35:41.321Z"
+        },
+        "submitted_by": "<redacted>",
+        "submitted_by_source": "<redacted>",
+        "summary": "COM port session stopped.",
+        "tool": "com_session_stop",
+        "was_active": true
+      },
+      "route": "f446re_vcp"
+    }
+  ],
+  "submitted_by": "<redacted>",
+  "submitted_by_source": "<redacted>",
+  "summary": "Test reactor sequence completed. This run's own report is kept at <path> later runs do not overwrite it.",
+  "test_config_path": "<redacted>",
+  "test_config_sha256": "316aa177b4bdd1602f09fdd44a93eee40b481b62c15ef5e86ef2fabbce483ebc",
+  "tool": "test_reactor_run"
+}

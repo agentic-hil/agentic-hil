@@ -1,0 +1,7 @@
+# Build output of the bound firmware build and of the adc-check: never committed.
+firmware/target
+adc-check/target
+# The operator's patched Embassy checkout of the fix variant (git-ignored).
+variants/fix/embassy/
+# Interpreter bytecode caches: they embed absolute local paths and never belong in the bundle.
+__pycache__/

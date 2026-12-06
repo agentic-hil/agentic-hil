@@ -1,0 +1,144 @@
+diff --git a/embassy-stm32/src/adc/injected.rs b/embassy-stm32/src/adc/injected.rs
+--- a/embassy-stm32/src/adc/injected.rs
++++ b/embassy-stm32/src/adc/injected.rs
+@@ -241,7 +241,8 @@
+         );
+
+         r.enable();
+-        r.configure_dma(ConversionMode::Repeated(regular_trigger.map(|t| (t.trigger, t.edge))));
++        let regular_mode = ConversionMode::Repeated(regular_trigger.map(|t| (t.trigger, t.edge)));
++        r.configure_dma(regular_mode);
+         r.configure_injected_trigger((injected_trigger.trigger, injected_trigger.edge), IM::ASYNC);
+
+         if IM::ASYNC {
+@@ -255,7 +256,7 @@
+         core::mem::forget(self);
+
+         (
+-            RingBufferedAdc::new(dma, _irq, dma_buf, sequence_len),
++            RingBufferedAdc::new(dma, _irq, dma_buf, sequence_len, regular_mode),
+             InjectedAdc::new(injected_sequence, mode),
+         )
+     }
+diff --git a/embassy-stm32/src/adc/mod.rs b/embassy-stm32/src/adc/mod.rs
+--- a/embassy-stm32/src/adc/mod.rs
++++ b/embassy-stm32/src/adc/mod.rs
+@@ -1161,11 +1161,12 @@
+             false,
+         );
+         r.enable();
+-        r.configure_dma(ConversionMode::Repeated(trigger.map(|t| (t.trigger, t.edge))));
++        let mode = ConversionMode::Repeated(trigger.map(|t| (t.trigger, t.edge)));
++        r.configure_dma(mode);
+
+         core::mem::forget(self);
+
+-        RingBufferedAdc::new(dma, irq, dma_buf, sequence_len)
++        RingBufferedAdc::new(dma, irq, dma_buf, sequence_len, mode)
+     }
+
+     fn enable_internal(&mut self, channel: InternalChannel) {
+diff --git a/embassy-stm32/src/adc/ringbuffered.rs b/embassy-stm32/src/adc/ringbuffered.rs
+--- a/embassy-stm32/src/adc/ringbuffered.rs
++++ b/embassy-stm32/src/adc/ringbuffered.rs
+@@ -3,7 +3,7 @@
+ #[allow(unused_imports)]
+ use embassy_hal_internal::Peri;
+
+-use super::AdcRegs;
++use super::{AdcRegs, ConversionMode};
+ #[allow(unused_imports)]
+ use crate::adc::{Instance, RxDma};
+ use crate::dma::Channel;
+@@ -22,6 +22,8 @@
+     info: RccInfo,
+     ring_buf: ReadableRingBuffer<'d, u16>,
+     wake_guard: MaybeWakeGuard,
++    mode: ConversionMode,
++    stopped: bool,
+ }
+
+ #[allow(private_bounds)]
+@@ -31,6 +33,7 @@
+         irq: impl crate::interrupt::typelevel::Binding<D::Interrupt, crate::dma::InterruptHandler<D>> + 'd,
+         dma_buf: &'d mut [u16],
+         sequence_len: usize,
++        mode: ConversionMode,
+     ) -> Self {
+         let opts = Default::default();
+
+@@ -49,6 +52,8 @@
+             info: T::RCC_INFO,
+             wake_guard: T::RCC_INFO.wake_guard().into(),
+             ring_buf,
++            mode,
++            stopped: false,
+         }
+     }
+
+@@ -59,7 +64,17 @@
+     pub fn start(&mut self) {
+         self.wake_guard.enable();
+         compiler_fence(Ordering::SeqCst);
+-        self.ring_buf.start();
++        if self.stopped {
++            self.stopped = false;
++            #[cfg(any(dma, bdma))]
++            self.ring_buf.restart();
++            #[cfg(not(any(dma, bdma)))]
++            self.ring_buf.start();
++            self.regs.enable();
++            self.regs.configure_dma(self.mode);
++        } else {
++            self.ring_buf.start();
++        }
+
+         self.regs.start();
+     }
+@@ -84,6 +99,7 @@
+
+         self.ring_buf.stop();
+         self.wake_guard.disable();
++        self.stopped = true;
+
+         compiler_fence(Ordering::SeqCst);
+     }
+diff --git a/embassy-stm32/src/dma/dma_bdma/mod.rs b/embassy-stm32/src/dma/dma_bdma/mod.rs
+--- a/embassy-stm32/src/dma/dma_bdma/mod.rs
++++ b/embassy-stm32/src/dma/dma_bdma/mod.rs
+@@ -1010,6 +1010,18 @@
+         }
+     }
+
++    fn set_remaining_transfers(&self, count: u32) {
++        let info = self.info();
++        match self.info().dma {
++            #[cfg(dma)]
++            DmaInfo::Dma(r) => r.st(info.num).ndtr().write_value(pac::dma::regs::Ndtr(count as _)),
++            #[cfg(bdma)]
++            DmaInfo::Bdma(r) => r.ch(info.num).ndtr().write(|w| w.set_ndt(count as _)),
++            #[cfg(mdma)]
++            DmaInfo::Mdma(r) => r.ch(info.num).bndtr().modify(|w| w.set_bndt(count)),
++        }
++    }
++
+     fn disable_circular_mode(&self) {
+         let info = self.info();
+         match self.info().dma {
+diff --git a/embassy-stm32/src/dma/dma_bdma/ringbuffered.rs b/embassy-stm32/src/dma/dma_bdma/ringbuffered.rs
+--- a/embassy-stm32/src/dma/dma_bdma/ringbuffered.rs
++++ b/embassy-stm32/src/dma/dma_bdma/ringbuffered.rs
+@@ -90,6 +90,13 @@
+         self.channel.start();
+     }
+
++    pub(crate) fn restart(&mut self) {
++        self.channel.pause_and_wait();
++        self.channel.set_remaining_transfers(self.ringbuf.cap() as u32);
++        self.ringbuf.reset(&mut DmaCtrlImpl(self.channel.reborrow()));
++        self.start();
++    }
++
+     /// Set the frame alignment for the ring buffer.
+     ///
+     /// See [`ReadableDmaRingBuffer::set_alignment`] for details.

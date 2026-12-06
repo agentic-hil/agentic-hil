@@ -1,0 +1,144 @@
+version: 7
+name: hq726-G-R16-L0
+steps:
+  - action: flash
+    debugger: f446re
+    image_path: validation/hq-726/firmware/target/thumbv7em-none-eabihf/release/hq726-fw
+  - action: uart_open
+    port_id: f446re_vcp
+  - action: reset
+    debugger: f446re
+    mode: run
+  - action: uart_read
+    port_id: f446re_vcp
+    comparator:
+      pattern: 'HQ726 R img=[0-9a-f]{8} image=(?:main|fix)-c135b62\n'
+    timeout_s: 25
+  - action: uart_write
+    port_id: f446re_vcp
+    text: "RUN G-R16-L0\n"
+  - action: repeat
+    count: 1
+    steps:
+      - action: uart_read
+        port_id: f446re_vcp
+        comparator:
+          pattern: 'HQ726 A cell=G-R16-L0\n'
+        timeout_s: 10
+      - action: uart_read
+        port_id: f446re_vcp
+        comparator:
+          pattern: 'HQ726 I seq=0 img=[0-9a-f]{8} fmt=1 image=(?:main|fix)-c135b62 revision=c135b62af805273792354b9fe460b46582edc956(?:\+patch\.[0-9a-f]{16})? variant=(?:main|fix) lock_sha256=[0-9a-f]{64} tree_sha256=[0-9a-f]{64} cpu_hz=168000000 seed=173001 order=17,18 smp=480 cell=G-R16-L0 r=16 load=L0 attempts=1000 budget=40000 adc_mapped=1 synthetic=0 crc32=[0-9a-f]{8}\n'
+        timeout_s: 120
+      - action: uart_write
+        port_id: f446re_vcp
+        text: "NEXT\n"
+      - action: uart_read
+        port_id: f446re_vcp
+        comparator:
+          pattern: 'HQ726 V seq=1 img=[0-9a-f]{8} n=256 h_min=[0-9]+ h_max=[0-9]+ l_min=[0-9]+ l_max=[0-9]+ separated=1 failed=0 crc32=[0-9a-f]{8}\n'
+        timeout_s: 10
+      - action: uart_write
+        port_id: f446re_vcp
+        text: "NEXT\n"
+      - action: uart_read
+        port_id: f446re_vcp
+        comparator:
+          pattern: 'HQ726 W seq=2 img=[0-9a-f]{8} ch=17 part=0 data=[A-Za-z0-9+/=]+ crc32=[0-9a-f]{8}\n'
+        timeout_s: 10
+      - action: uart_write
+        port_id: f446re_vcp
+        text: "NEXT\n"
+      - action: uart_read
+        port_id: f446re_vcp
+        comparator:
+          pattern: 'HQ726 W seq=3 img=[0-9a-f]{8} ch=17 part=1 data=[A-Za-z0-9+/=]+ crc32=[0-9a-f]{8}\n'
+        timeout_s: 10
+      - action: uart_write
+        port_id: f446re_vcp
+        text: "NEXT\n"
+      - action: uart_read
+        port_id: f446re_vcp
+        comparator:
+          pattern: 'HQ726 W seq=4 img=[0-9a-f]{8} ch=18 part=2 data=[A-Za-z0-9+/=]+ crc32=[0-9a-f]{8}\n'
+        timeout_s: 10
+      - action: uart_write
+        port_id: f446re_vcp
+        text: "NEXT\n"
+      - action: uart_read
+        port_id: f446re_vcp
+        comparator:
+          pattern: 'HQ726 W seq=5 img=[0-9a-f]{8} ch=18 part=3 data=[A-Za-z0-9+/=]+ crc32=[0-9a-f]{8}\n'
+        timeout_s: 10
+      - action: uart_write
+        port_id: f446re_vcp
+        text: "NEXT\n"
+      - action: uart_read
+        port_id: f446re_vcp
+        comparator:
+          pattern: 'HQ726 Q seq=6 img=[0-9a-f]{8} part=0 data=[A-Za-z0-9+/=]+ crc32=[0-9a-f]{8}\n'
+        timeout_s: 10
+      - action: uart_write
+        port_id: f446re_vcp
+        text: "NEXT\n"
+      - action: uart_read
+        port_id: f446re_vcp
+        comparator:
+          pattern: 'HQ726 Q seq=7 img=[0-9a-f]{8} part=1 data=[A-Za-z0-9+/=]+ crc32=[0-9a-f]{8}\n'
+        timeout_s: 10
+      - action: uart_write
+        port_id: f446re_vcp
+        text: "NEXT\n"
+      - action: uart_read
+        port_id: f446re_vcp
+        comparator:
+          pattern: 'HQ726 Q seq=8 img=[0-9a-f]{8} part=2 data=[A-Za-z0-9+/=]+ crc32=[0-9a-f]{8}\n'
+        timeout_s: 10
+      - action: uart_write
+        port_id: f446re_vcp
+        text: "NEXT\n"
+      - action: uart_read
+        port_id: f446re_vcp
+        comparator:
+          pattern: 'HQ726 Q seq=9 img=[0-9a-f]{8} part=3 data=[A-Za-z0-9+/=]+ crc32=[0-9a-f]{8}\n'
+        timeout_s: 10
+      - action: uart_write
+        port_id: f446re_vcp
+        text: "NEXT\n"
+      - action: repeat
+        count: 36
+        steps:
+          - action: uart_read
+            port_id: f446re_vcp
+            comparator:
+              pattern: 'HQ726 F seq=[0-9]+ img=[0-9a-f]{8} blk=(?:control|restart) slot=[0-9]+ [^\n]*crc32=[0-9a-f]{8}\n'
+            timeout_s: 10
+          - action: uart_write
+            port_id: f446re_vcp
+            text: "NEXT\n"
+      - action: repeat
+        count: 40
+        steps:
+          - action: uart_read
+            port_id: f446re_vcp
+            comparator:
+              pattern: 'HQ726 T seq=[0-9]+ img=[0-9a-f]{8} part=[0-9]+ data=[A-Za-z0-9+/=]+ crc32=[0-9a-f]{8}\n'
+            timeout_s: 10
+          - action: uart_write
+            port_id: f446re_vcp
+            text: "NEXT\n"
+      - action: uart_read
+        port_id: f446re_vcp
+        comparator:
+          pattern: 'HQ726 L seq=[0-9]+ img=[0-9a-f]{8} load=L0 irq_hz=0 body_cycles=0 irqs=0 crc32=[0-9a-f]{8}\n'
+        timeout_s: 10
+  - action: uart_write
+    port_id: f446re_vcp
+    text: "NEXT\n"
+  - action: uart_read
+    port_id: f446re_vcp
+    comparator:
+      pattern: 'HQ726 C seq=[0-9]+ img=[0-9a-f]{8} attempts=1000 ok=[0-9]+ shifted=0 mixed=0 unclassified=0 error=(?:10|[0-9]) [^\n]*crc32=[0-9a-f]{8}\nHQ726 S seq=[0-9]+ img=[0-9a-f]{8} attempts=1000 ok=[0-9]+ shifted=0 mixed=0 unclassified=0 error=(?:10|[0-9]) [^\n]*crc32=[0-9a-f]{8}\nHQ726 E seq=[0-9]+ img=[0-9a-f]{8} bytes=[0-9]+ crc32=[0-9a-f]{8}\n'
+    timeout_s: 30
+  - action: uart_close
+    port_id: f446re_vcp

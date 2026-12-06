@@ -1,0 +1,147 @@
+HQ #736 fresh-clone rebuild and board verification
+2026-12-04 UTC
+
+Bash trace and command output from the successful offline rebuild. Local paths
+are replaced with variable names. Bash tracing omits redirections, so every
+git apply command shown below read patches/embassy-stm32-adc-restart.diff on
+stdin. The approved Rust 1.100.1 toolchain, populated Cargo cache, and the
+local Embassy repository supplied all dependencies. The command exited 0.
+
++ git clone --depth 1 --no-local $SOURCE_PROJECT $SCRATCH/project
+Cloning into '$SCRATCH/project'...
++ for path in README.md rebuild-images.sh evidence/builds.json
++ cp -- $SOURCE_PROJECT/validation/hq-726/README.md $SCRATCH/project/validation/hq-726/README.md
++ for path in README.md rebuild-images.sh evidence/builds.json
++ cp -- $SOURCE_PROJECT/validation/hq-726/rebuild-images.sh $SCRATCH/project/validation/hq-726/rebuild-images.sh
++ for path in README.md rebuild-images.sh evidence/builds.json
++ cp -- $SOURCE_PROJECT/validation/hq-726/evidence/builds.json $SCRATCH/project/validation/hq-726/evidence/builds.json
++ cd $SCRATCH/project
++ git rev-parse HEAD
+2af28ce906ee141141d0a92863478a80b068b721
++ cd validation/hq-726
++ test '!' -e variants/fix/embassy
++ test '!' -e firmware/target
++ printf 'Fresh clone has no Embassy checkout or firmware target directory\n'
+Fresh clone has no Embassy checkout or firmware target directory
++ embassy_source=$SOURCE_PROJECT/validation/hq-726/variants/fix/embassy
++ mkdir -p variants/fix
++ git clone --no-checkout -c core.symlinks=false -- $SOURCE_PROJECT/validation/hq-726/variants/fix/embassy variants/fix/embassy
+Cloning into 'variants/fix/embassy'...
+done.
++ git -C variants/fix/embassy checkout --detach c135b62af805273792354b9fe460b46582edc956
+HEAD is now at c135b62af Merge pull request #7734 from Dirbaio/stm32-audit-fixes
++ git -C variants/fix/embassy rev-parse HEAD
+c135b62af805273792354b9fe460b46582edc956
++ git -C variants/fix/embassy apply
++ git -C variants/fix/embassy apply --reverse --check
++ printf 'Forward patch application and reverse verification succeeded\n'
+Forward patch application and reverse verification succeeded
++ overlay=(firmware/Cargo.toml firmware/Cargo.lock firmware/src/rev.rs)
++ for path in "${overlay[@]}"
++ cp -- firmware/Cargo.toml $SCRATCH/Cargo.toml.before
++ for path in "${overlay[@]}"
++ cp -- firmware/Cargo.lock $SCRATCH/Cargo.lock.before
++ for path in "${overlay[@]}"
++ cp -- firmware/src/rev.rs $SCRATCH/rev.rs.before
++ sha256sum firmware/Cargo.toml firmware/Cargo.lock firmware/src/rev.rs
+231d405863f523214bab7b13280661e60afa94ff7ba4bf49749ea6a2d3683a34  firmware/Cargo.toml
+881282baff77b6b98501c7414e9a2895732882f2e8bfc30f7a79c04c3e93cb33  firmware/Cargo.lock
+17529f0490c591b20fc0bd23171ce2df0c74a4f2190a64e9b860c4478f958908  firmware/src/rev.rs
++ image=firmware/target/thumbv7em-none-eabihf/release/hq726-fw
++ bash ./rebuild-images.sh --offline --release --variant fix
+Cloning into '$SCRATCH/project/validation/hq-726/firmware/target/.hq736-rebuild/new-embassy'...
+done.
+HEAD is now at c135b62af Merge pull request #7734 from Dirbaio/stm32-audit-fixes
+rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+[Cargo compilation progress omitted]
+    Finished `release` profile [optimized + debuginfo] target(s) in 16.89s
+fix-c135b62 rebuilt SHA-256 08a554b06e0708d7dad7102afefa02a1c7aa57b6dc88b0586f52ee675a88f5e8 archived SHA-256 1de1efb3ea23a29cd8688472cd127ae63ac45b6382f1130e03ef6d5b7a0915f3 result mismatch
++ cp -- firmware/target/thumbv7em-none-eabihf/release/hq726-fw $BENCH_INPUTS/fix.elf
++ sha256sum firmware/target/thumbv7em-none-eabihf/release/hq726-fw $BENCH_INPUTS/fix.elf
+08a554b06e0708d7dad7102afefa02a1c7aa57b6dc88b0586f52ee675a88f5e8  firmware/target/thumbv7em-none-eabihf/release/hq726-fw
+08a554b06e0708d7dad7102afefa02a1c7aa57b6dc88b0586f52ee675a88f5e8  $BENCH_INPUTS/fix.elf
++ bash ./rebuild-images.sh --offline --release --variant main
+rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+[Cargo compilation progress omitted]
+    Finished `release` profile [optimized + debuginfo] target(s) in 8.22s
+main-c135b62 rebuilt SHA-256 053f07dc92f80134ab566df3ad2ca155d6fa6d34e6bad3553d1627b281a186cf archived SHA-256 053f07dc92f80134ab566df3ad2ca155d6fa6d34e6bad3553d1627b281a186cf result match
++ cp -- firmware/target/thumbv7em-none-eabihf/release/hq726-fw $BENCH_INPUTS/main.elf
++ sha256sum firmware/target/thumbv7em-none-eabihf/release/hq726-fw $BENCH_INPUTS/main.elf
+053f07dc92f80134ab566df3ad2ca155d6fa6d34e6bad3553d1627b281a186cf  firmware/target/thumbv7em-none-eabihf/release/hq726-fw
+053f07dc92f80134ab566df3ad2ca155d6fa6d34e6bad3553d1627b281a186cf  $BENCH_INPUTS/main.elf
++ for path in "${overlay[@]}"
++ cmp -- firmware/Cargo.toml $SCRATCH/Cargo.toml.before
++ for path in "${overlay[@]}"
++ cmp -- firmware/Cargo.lock $SCRATCH/Cargo.lock.before
++ for path in "${overlay[@]}"
++ cmp -- firmware/src/rev.rs $SCRATCH/rev.rs.before
++ printf 'All three fix files restored byte for byte\n'
+All three fix files restored byte for byte
++ git -C variants/fix/embassy apply --reverse --check
+
+Agentic HIL report excerpts from the NUCLEO-F446RE
+The banner plans used the same steps and comparators as the frozen plans,
+with the image paths pointing to the saved fresh-clone ELFs. The flash
+artifact hashes equal the rebuild hashes above. Each captured identity
+matches evidence/builds.json.
+
+[
+  {
+    "variant": "fix",
+    "job_id": "job-990ef3a7aebfe5cf",
+    "run": "run-eb06acd7551566f5",
+    "bench_plan_sha256": "8646169c1734bbf90cbac7ec0d125e99ddcfc46264bcaa14ed1d4a65ce8e8e18",
+    "flash": {
+      "route": "f446re",
+      "artifact": {
+        "source": "path",
+        "path": "runner-firmware/fix.elf",
+        "sha256": "08a554b06e0708d7dad7102afefa02a1c7aa57b6dc88b0586f52ee675a88f5e8"
+      },
+      "ok": true,
+      "verify": true,
+      "finished_at": "2026-12-04T22:44:22.031Z"
+    },
+    "stimulus": "RUN V\n",
+    "uart": {
+      "route": "f446re_vcp",
+      "matched_text": "HQ726 I seq=0 img=224c64c9 fmt=1 image=fix-c135b62 revision=c135b62af805273792354b9fe460b46582edc956+patch.a2fc728b9d2cff33 variant=fix lock_sha256=881282baff77b6b98501c7414e9a2895732882f2e8bfc30f7a79c04c3e93cb33 tree_sha256=224c64c92f87e92022c1b0879c46cf5825929a3fe4d0205f1c7ac8029e7d1861 cpu_hz=168000000 seed=173001 order=17,18 smp=480 cell=V r=0 attempts=1000 budget=40000 adc_mapped=1 synthetic=0 crc32=e8316963\n"
+    },
+    "uart_close": {
+      "ok": true,
+      "lease_state": "released",
+      "safe_state_confirmed": true
+    },
+    "cleanup_ok": true
+  },
+  {
+    "variant": "main",
+    "job_id": "job-204e6a66ff4f78af",
+    "run": "run-043dbb1354be87f9",
+    "bench_plan_sha256": "db37fa34690426764c2b19630383db0bd9b0898b1da241c7328cab988101e9ca",
+    "flash": {
+      "route": "f446re",
+      "artifact": {
+        "source": "path",
+        "path": "runner-firmware/main.elf",
+        "sha256": "053f07dc92f80134ab566df3ad2ca155d6fa6d34e6bad3553d1627b281a186cf"
+      },
+      "ok": true,
+      "verify": true,
+      "finished_at": "2026-12-04T22:44:39.998Z"
+    },
+    "stimulus": "RUN V\n",
+    "uart": {
+      "route": "f446re_vcp",
+      "matched_text": "HQ726 I seq=0 img=0bb0dbe1 fmt=1 image=main-c135b62 revision=c135b62af805273792354b9fe460b46582edc956 variant=main lock_sha256=281f35681f5d512c149dfc7efe838ef0afad28a6670514de95c03566c04ea1dd tree_sha256=0bb0dbe1777246d95aae943eade2e5fc16559ae6efe30c8d251a325201d5fbed cpu_hz=168000000 seed=173001 order=17,18 smp=480 cell=V r=0 attempts=1000 budget=40000 adc_mapped=1 synthetic=0 crc32=e6d73f47\n"
+    },
+    "uart_close": {
+      "ok": true,
+      "lease_state": "released",
+      "safe_state_confirmed": true
+    },
+    "cleanup_ok": true
+  }
+]

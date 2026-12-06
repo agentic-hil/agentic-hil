@@ -1,0 +1,29 @@
+{
+  "builds": [
+    {
+      "image": "fix-c135b62",
+      "variant": "fix",
+      "image_path": "validation/hq-726/firmware/target/thumbv7em-none-eabihf/release/hq726-fw",
+      "exit_code": 0,
+      "size": 143712,
+      "sha256": "1de1efb3ea23a29cd8688472cd127ae63ac45b6382f1130e03ef6d5b7a0915f3",
+      "revision": "c135b62af805273792354b9fe460b46582edc956+patch.a2fc728b9d2cff33",
+      "patch_sha256": "a2fc728b9d2cff33670f5ec0f5c93f2de88e878e37c84ea5a0395fab4cec6bd3",
+      "lock_sha256": "881282baff77b6b98501c7414e9a2895732882f2e8bfc30f7a79c04c3e93cb33",
+      "tree_sha256": "224c64c92f87e92022c1b0879c46cf5825929a3fe4d0205f1c7ac8029e7d1861",
+      "toolchain": "rustc 1.100.1 (20ddd0171 2026-11-25)\ncargo 1.100.1 (3acc79c0c 2026-11-05)"
+    },
+    {
+      "image": "main-c135b62",
+      "variant": "main",
+      "image_path": "validation/hq-726/firmware/target/thumbv7em-none-eabihf/release/hq726-fw",
+      "exit_code": 0,
+      "size": 143408,
+      "sha256": "053f07dc92f80134ab566df3ad2ca155d6fa6d34e6bad3553d1627b281a186cf",
+      "revision": "c135b62af805273792354b9fe460b46582edc956",
+      "lock_sha256": "281f35681f5d512c149dfc7efe838ef0afad28a6670514de95c03566c04ea1dd",
+      "tree_sha256": "0bb0dbe1777246d95aae943eade2e5fc16559ae6efe30c8d251a325201d5fbed",
+      "toolchain": "rustc 1.100.1 (20ddd0171 2026-11-25)\ncargo 1.100.1 (3acc79c0c 2026-11-05)"
+    }
+  ]
+}
