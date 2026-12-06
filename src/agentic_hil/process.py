@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ctypes
 import os
 import signal
 import subprocess
@@ -9,6 +10,7 @@ import time
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from functools import cache
 from typing import Any
 
 CHILD_REAP_TIMEOUT_S = 5.0
@@ -731,24 +733,80 @@ def snapshot_process_images() -> tuple[ProcessImage, ...] | None:
 
 def process_creation_time(pid: int) -> str | None:
     """A stable creation timestamp for a live process, where the OS supplies one."""
+    if sys.platform == "darwin":
+        return _darwin_process_creation_time(pid)
     if os.name == "nt":
-        import ctypes
-
         details = _windows_process_details(ctypes.WinDLL("kernel32", use_last_error=True), pid)  # type: ignore[attr-defined]
         return str(details[1]) if details is not None and details[1] else None
-    if sys.platform == "darwin":
-        try:
-            result = subprocess.run(
-                ["/bin/ps", "-p", str(pid), "-o", "stat=", "-o", "lstart="],
-                capture_output=True, text=True, timeout=1.0, check=True,
-                env={**os.environ, "LC_ALL": "C", "TZ": "UTC"},
-            )
-        except (OSError, ValueError, subprocess.SubprocessError):
-            return None
-        fields = result.stdout.split(maxsplit=1)
-        return fields[1].strip() if len(fields) == 2 and not fields[0].startswith("Z") else None
     started = _proc_started_epoch_seconds(pid, _boot_time_epoch_seconds())
     return str(started) if started is not None else None
+
+
+_PROC_PIDTBSDINFO = 3
+_SZOMB = 5
+_LIBPROC_LOAD_LOCK = threading.Lock()
+
+
+class _ProcBsdInfo(ctypes.Structure):
+    """Darwin's struct proc_bsdinfo from sys/proc_info.h."""
+
+    _fields_ = [
+        ("pbi_flags", ctypes.c_uint32),
+        ("pbi_status", ctypes.c_uint32),
+        ("pbi_xstatus", ctypes.c_uint32),
+        ("pbi_pid", ctypes.c_uint32),
+        ("pbi_ppid", ctypes.c_uint32),
+        ("pbi_uid", ctypes.c_uint32),
+        ("pbi_gid", ctypes.c_uint32),
+        ("pbi_ruid", ctypes.c_uint32),
+        ("pbi_rgid", ctypes.c_uint32),
+        ("pbi_svuid", ctypes.c_uint32),
+        ("pbi_svgid", ctypes.c_uint32),
+        ("rfu_1", ctypes.c_uint32),
+        ("pbi_comm", ctypes.c_char * 16),
+        ("pbi_name", ctypes.c_char * 32),
+        ("pbi_nfiles", ctypes.c_uint32),
+        ("pbi_pgid", ctypes.c_uint32),
+        ("pbi_pjobc", ctypes.c_uint32),
+        ("e_tdev", ctypes.c_uint32),
+        ("e_tpgid", ctypes.c_uint32),
+        ("pbi_nice", ctypes.c_int32),
+        ("pbi_start_tvsec", ctypes.c_uint64),
+        ("pbi_start_tvusec", ctypes.c_uint64),
+    ]
+
+
+@cache
+def _load_libproc() -> ctypes.CDLL | None:
+    try:
+        from ctypes.util import find_library
+
+        libproc = ctypes.CDLL(find_library("proc") or "/usr/lib/libproc.dylib")
+        libproc.proc_pidinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int]
+        libproc.proc_pidinfo.restype = ctypes.c_int
+    except (OSError, AttributeError, ImportError):
+        return None
+    return libproc
+
+
+def _darwin_process_creation_time(pid: int) -> str | None:
+    try:
+        if not 0 < pid <= 0x7FFFFFFF:
+            return None
+        # Serialize the first lookup since cache permits concurrent misses.
+        with _LIBPROC_LOAD_LOCK:
+            libproc = _load_libproc()
+        if libproc is None:
+            return None
+        info = _ProcBsdInfo()
+        size = ctypes.sizeof(info)
+        if libproc.proc_pidinfo(pid, _PROC_PIDTBSDINFO, 0, ctypes.byref(info), size) != size:
+            return None
+    except Exception:
+        return None
+    if info.pbi_status == _SZOMB:
+        return None
+    return f"{info.pbi_start_tvsec}.{info.pbi_start_tvusec:06d}"
 
 
 def _proc_lists_this_process() -> bool:
