@@ -26,12 +26,20 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from agentic_hil import __version__
-from agentic_hil.bench import BENCH_ROOT_NAME, DEVICE_LOCK_DIRECTORY_NAME, BenchMutex, machine_device_lock_root
+from agentic_hil.backends.picotool import PICOTOOL_INVOCATION_RESOURCE
+from agentic_hil.bench import (
+    BENCH_ROOT_NAME,
+    DEVICE_LOCK_DIRECTORY_NAME,
+    BenchMutex,
+    machine_device_lock_root,
+    resource_digest,
+)
 from agentic_hil.comports import list_available_com_ports, port_names_device
 from agentic_hil.config import ConfigError, bind_debugger, permission_summary, safe_read_text
 from agentic_hil.coordination import (
     DEBUGGER_DISCOVERY_RESOURCE,
     foreign_incident_next_step,
+    observed_coordination_holds,
     project_resource,
     standing_foreign_incidents,
 )
@@ -274,31 +282,53 @@ class BenchView:
         return self._answer({"backends": answers})
 
     def leases(self) -> JsonObject:
-        """Device holds from active jobs and machine holder records, plus standing incidents."""
+        """Report device holds, coordination locks and standing incidents."""
         devices = self._configured()
         names = _names_by_key(devices)
         activity = self._activity_now()
         occupied_keys = {key for known in activity.values() for keys in known.held_job_keys.values() for key in keys}
-        held = self._held_records(names.keys() | occupied_keys)
+        lock_names = {**names}
+        picotool = sorted(name for name, debugger in self.config.debuggers.items() if debugger.type == "picotool")
+        if picotool:
+            lock_names[PICOTOOL_INVOCATION_RESOURCE] = picotool
+        for bus_id, bus in self.config.can_buses.items():
+            for participant in bus.shares:
+                key = CanDevice(config_id=bus_id, bus=bus, participant=participant).lock_key
+                lock_names[key] = sorted({*lock_names.get(key, ()), bus_id})
+        own = project_resource(self.config)
+        lock_names[own] = []
+        kinds = {own: "project-update", DEBUGGER_DISCOVERY_RESOURCE: "discovery", PICOTOOL_INVOCATION_RESOURCE: "toolchain"}
+        keys = lock_names.keys() | occupied_keys
+        held = self._held_records(keys - {own})
         held_by_key = held or {}
         holds: list[JsonObject] = []
         for device in devices:
             device_record = next((held_by_key[key] for key in device.keys if key in held_by_key), None)
             known = activity.get(device.name)
             if known is not None and known.held_job_keys:
-                for job_id, keys in known.held_job_keys.items():
-                    record = next((held_by_key[key] for key in keys if key in held_by_key), device_record)
+                for job_id, job_keys in known.held_job_keys.items():
+                    record = next((held_by_key[key] for key in job_keys if key in held_by_key), device_record)
                     holds.append({**_lease_hold(device, record or {}), "job_id": job_id})
             elif device_record is not None:
                 holds.append(_lease_hold(device, device_record))
         incidents = self._incidents()
-        own = project_resource(self.config)
-        return self._answer({
-            "holds": holds,
+        held_keys = (occupied_keys - {own}) | held_by_key.keys() | observed_coordination_holds(self.config, keys, own)
+        identifiers = self._identifiers()
+        return {
+            "holds": redact_values(redact_sensitive(holds), identifiers),
             "holds_readable": held is not None,
-            "incidents": [_incident(entry, names, own) for entry in incidents or []],
+            "locks": [
+                {
+                    "lock_id": resource_digest(key),
+                    "kind": kinds.get(key, "device"),
+                    "devices": redact_values(lock_names.get(key, []), identifiers),
+                    "state": "held" if key in held_keys else "unknown",
+                }
+                for key in sorted(keys)
+            ],
+            "incidents": redact_values(redact_sensitive([_incident(entry, names, own) for entry in incidents or []]), identifiers),
             "incidents_readable": incidents is not None,
-        })
+        }
 
     def ledger(self) -> JsonObject:
         """The newest hardware effects of this project's canonical audit ledger, by device and tool."""
@@ -573,6 +603,7 @@ class McpBenchView:
             "tool": "hardware_lease_status",
             "bench_held": bool(holds),
             "device_holds": holds,
+            "locks": leases.get("locks", []),
             "incidents": incidents,
             "incident_stands": bool(incidents),
         }

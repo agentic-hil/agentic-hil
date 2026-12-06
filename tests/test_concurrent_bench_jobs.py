@@ -14,8 +14,11 @@ from pathlib import Path
 
 import pytest
 import yaml
+from conftest import FAKE_ESPTOOL
+from serial.tools import list_ports
 from support import scaled_time_bound
 from test_dead_owner_no_contact import no_contact_report
+from test_esptool_backend import APPLICATION, port_runs
 from test_read_until import ScriptedSerialHandle
 from test_serial_port_identity import FakePortInfo
 from test_server_jobs import (
@@ -32,6 +35,7 @@ from test_server_jobs import (
     _write_document,
 )
 
+from agentic_hil.bench import BenchMutex
 from agentic_hil.config import bind_debugger, load_authoritative_config
 from agentic_hil.coordination import (
     DEBUGGER_DISCOVERY_RESOURCE,
@@ -43,7 +47,7 @@ from agentic_hil.coordination import (
 )
 from agentic_hil.report import overall_success, write_report
 from agentic_hil.runlifecycle import RUN_FINISHED, new_run_handle, read_run_record
-from agentic_hil.serverjobs import _job_config
+from agentic_hil.serverjobs import _job_config, run_job
 from agentic_hil.tools import AgenticHILToolService
 
 DISCOVERY = DEBUGGER_DISCOVERY_RESOURCE
@@ -302,7 +306,11 @@ def _install_worker_fakes():
     import serial
     from serial.tools import list_ports
 
+    from agentic_hil import bench
+
     _install_child_fakes()
+    # Keep these subprocesses in the same isolated device-lock scope as pytest.
+    bench.MACHINE_DEVICE_LOCK_ROOT = Path(os.environ["CONCURRENT_JOB_SIGNALS"]) / "unused-machine-locks"
     serial.Serial = _WorkerSerial
     ports = [FakePortInfo(*port) for port in json.loads(os.environ["CONCURRENT_JOB_PORTS"])]
     list_ports.comports = lambda: ports
@@ -351,6 +359,74 @@ def _plan(port, *, debugger=None, pause=False, flash_after_close=False):
     if debugger and flash_after_close:
         steps.append({"debugger": debugger, "action": "flash", "image_path": "build/app.elf"})
     return json.dumps({"version": 3, "steps": steps}).encode()
+
+
+def test_esptool_flash_overlaps_f446re_and_exclusive_discovery(tmp_path, monkeypatch):
+    workspace, path = _bench(tmp_path, monkeypatch)
+    document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    f446re = document["debuggers"].pop("dut")
+    document["debuggers"] = {
+        "f446re": f446re,
+        "esp32s3": {
+            "type": "esptool", "target_type": "esp32s3", "executable": FAKE_ESPTOOL.as_posix(),
+            "com_port": "esp32s3_console", "flash_address": "0x10000",
+            "permissions": {"allow_flash": True},
+        },
+    }
+    document["com_ports"] = {
+        "f446re_vcp": {
+            "device": "COM246", "serial_number": f'{f446re["probe_id"]}-VCP',
+            "permissions": {"allow_write": True},
+        },
+        "esp32s3_console": {"device": "COM247", "serial_number": f'{f446re["probe_id"]}-ESP'},
+    }
+    _write_document(path, document)
+    bench = load_authoritative_config(workspace)
+    console = bench.com_ports["esp32s3_console"]
+    monkeypatch.setattr(list_ports, "comports", lambda: [FakePortInfo(console.device, console.serial_number)])
+    esptool_log = tmp_path / "esptool-calls.jsonl"
+    monkeypatch.setenv("AGENTIC_HIL_FAKE_ESPTOOL_LOG", str(esptool_log))
+    monkeypatch.setenv("AGENTIC_HIL_FAKE_ESPTOOL_CHIP", "ESP32-S3")
+
+    f446re_job = _prepare(bench, "f446re", _plan("f446re_vcp", debugger="f446re", pause=True))
+    image = "build/app.bin"
+    plan = json.dumps({
+        "version": 4, "steps": [{"action": "flash", "device": "esp32s3", "image_path": image}],
+    }).encode()
+    _prepare(bench, "esp32s3", plan, artifacts={image: APPLICATION})
+    f446re_keys = set(debugger_effect_resources(bind_debugger(bench, "f446re"))) - {DISCOVERY}
+    f446re_keys.add(com_resource(bench, "f446re_vcp"))
+    lock_reader = BenchMutex()
+
+    with _start_worker(tmp_path, bench, f446re_job, "f446re", new_run_handle()) as (worker, signals, _):
+        if not _wait_for_signal(signals / "ready", worker):
+            pytest.fail(f"F446RE job exited before its UART pause: {_worker_result(worker, signals)}")
+        try:
+            with _held_in_child(tmp_path, bench, [DISCOVERY]) as (_, _, discovery_holder):
+                result = run_job(
+                    bench_config_path=bench.config_path, bench_workspace=bench.work_dir,
+                    job_id="esp32s3", submitted_by=CLAIM, plan_name=PLAN_NAME,
+                )
+                assert worker.poll() is None and discovery_holder.poll() is None
+                for key in f446re_keys:
+                    hold = lock_reader.holder(key)
+                    assert hold and hold["state"] == "held" and hold["owner"]["pid"] == worker.pid, hold
+        finally:
+            (signals / "release").touch()
+            holder_result = _worker_result(worker, signals)
+            assert overall_success(holder_result), holder_result
+
+    assert len(result.get("steps", [])) == 1, result
+    flash, = result["steps"]
+    assert flash["action"] == "flash", result
+    if not overall_success(result):
+        assert result.get("failed_step") == flash["index"], result
+        assert flash["result"].get("error_type") == "resource_busy", result
+        assert flash["result"].get("contended_resource") == DISCOVERY, result
+        raise AssertionError("ESP32-S3 flash returned resource_busy on debugger-discovery:all while both holders were active")
+    assert overall_success(flash["result"]), flash
+    commands = port_runs(esptool_log)
+    assert any("write-flash" in command and f"--port={console.device}" in command for command in commands), commands
 
 
 @pytest.mark.parametrize("mode", ["normal", "audit-fault"])

@@ -85,10 +85,15 @@ its own target. Jobs using distinct probes can also flash or reset at the same
 time. A job that needs a device held by another job waits in the queue.
 Debugger discovery is exclusive within the bench's coordination state.
 Enumeration and operations on named probes cannot overlap, and a lock
-refusal identifies the device or discovery lock that is busy.
+refusal identifies the device or discovery lock that is busy. An esptool
+flash uses the bound serial port and can run during debugger discovery.
 
 `GET /v1/leases` shows holds for active jobs from dispatch until the scheduler
 records their end, as well as recorded device holds from outside the queue.
+Its `locks` list also appears in the served `hardware_lease_status` tool and
+includes discovery, serial ports and the project update lock. Match the
+`contended_lock_id` in a refusal to a row's `lock_id`. A lock has state
+`unknown` when the bench cannot confirm a hold.
 To check whether a device is in use, read `/v1/queue` first, then `/v1/leases`.
 A job that starts between the two reads appears in the second answer if it is
 still active. The reads grant no reservation. A job submitted after the reads

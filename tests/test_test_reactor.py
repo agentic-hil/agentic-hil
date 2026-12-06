@@ -2892,7 +2892,8 @@ def test_uart_open_rejects_nonfinite_wait_present_s_in_preflight(tmp_path: Path,
     from agentic_hil.test_reactor import TestConfig
 
     service = RecordingService()
-    reactor = TestReactor(uart_config(tmp_path), service)  # type: ignore[arg-type]
+    service.config = uart_config(tmp_path)
+    reactor = TestReactor(service.config, service)  # type: ignore[arg-type]
 
     for window in (math.nan, math.inf, -math.inf):
         step = build_test_step({"action": "uart_open", "port_id": "dut_uart", "wait_present_s": window})

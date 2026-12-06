@@ -679,6 +679,7 @@ class BenchMutex:
             "error_type": "device_busy",
             "summary": _busy_summary(resource, holder, released=on_disk.get("state") == "released"),
             "resource": resource,
+            "contended_lock_id": resource_digest(resource),
             "retry_safe": True,
             "side_effect_committed": False,
             "held_since": record.get("acquired_at"),

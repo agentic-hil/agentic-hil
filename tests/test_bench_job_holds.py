@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 from collections import Counter
 from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -22,14 +22,19 @@ from httpserver_fakes import (
     request,
     short_settings,
 )
+from serial.tools import list_ports
 from support import scaled_time_bound
+from test_serial_port_identity import FakePortInfo
 
 from agentic_hil import benchview, httpserver, runlifecycle
-from agentic_hil.bench import BenchMutex, device_lock_root
+from agentic_hil.bench import BenchMutex, device_lock_root, resource_digest
 from agentic_hil.benchjobs import BenchJobService
 from agentic_hil.benchview import BenchView, McpBenchView, configured_device_keys
-from agentic_hil.config import ConfigError, load_authoritative_config
+from agentic_hil.config import ConfigError, bind_debugger, load_authoritative_config
+from agentic_hil.coordination import DEBUGGER_DISCOVERY_RESOURCE, HardwareCoordinator, com_resource, project_resource
 from agentic_hil.scheduler import SchedulerSettings
+from agentic_hil.serverjobs import _job_config
+from agentic_hil.tools import AgenticHILToolService
 from agentic_hil.types import AgenticHILConfig, JsonObject
 
 HOLD_TIMES = {"held_since", "heartbeat_at", "heartbeat_age_s", "holder_heartbeat_stale"}
@@ -136,8 +141,10 @@ class Bench:
 
 
 @pytest.fixture
-def bench(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Bench]:
-    fixture = job_bench(tmp_path, monkeypatch)
+def served_bench(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[McpBenchView, BenchJobService, ScriptedWorker]]:
+    fixture = job_bench(tmp_path, monkeypatch, com_ports_yaml=(
+        "com_ports:\n  console:\n    device: COM248\n    serial_number: JOB-HOLD-CONSOLE\n"
+    ))
     document = fixture.document()
     document["can_buses"] = {"shared": {
         "adapter": "process",
@@ -152,7 +159,6 @@ def bench(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Bench]:
     fixture.config_path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
     config = load_authoritative_config(fixture.workspace)
     settings = short_settings(host="127.0.0.1")
-    lock_root = device_lock_root()
     worker = ScriptedWorker()
     service = BenchJobService(
         config, settings, SchedulerSettings(job_root=fixture.job_root, max_job_runtime_s=RUNTIME_LIMIT),
@@ -160,21 +166,26 @@ def bench(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Bench]:
     )
     try:
         with BenchView(config, settings, activity=service.device_activity) as view:
-            mcp = McpBenchView(view, service)
-            with httpserver.create_http_server(settings, service, bench=view, bench_reads=mcp) as server:
-                active = Bench(server, service, view, mcp, worker, lock_root, configured_device_keys(config))
-                service.scheduler.clock = lambda: active.now
-                record_handler_errors(server)
-                listener = Thread(target=lambda: server.serve_forever(poll_interval=0.01), daemon=True)
-                listener.start()
-                try:
-                    yield active
-                finally:
-                    server.shutdown()
-                    listener.join(scaled_time_bound(15))
-                    assert not listener.is_alive()
+            yield McpBenchView(view, service), service, worker
     finally:
         service.close()
+
+
+@pytest.fixture
+def bench(served_bench: tuple[McpBenchView, BenchJobService, ScriptedWorker]) -> Iterator[Bench]:
+    mcp, service, worker = served_bench
+    with httpserver.create_http_server(service.settings, service, bench=mcp.view, bench_reads=mcp) as server:
+        active = Bench(server, service, mcp.view, mcp, worker, device_lock_root(), configured_device_keys(service.config))
+        service.scheduler.clock = lambda: active.now
+        record_handler_errors(server)
+        listener = Thread(target=lambda: server.serve_forever(poll_interval=0.01), daemon=True)
+        listener.start()
+        try:
+            yield active
+        finally:
+            server.shutdown()
+            listener.join(scaled_time_bound(15))
+            assert not listener.is_alive()
 
 
 def plan_bytes(name: str, steps: list[JsonObject], *, version: int = 4) -> bytes:
@@ -283,8 +294,13 @@ def test_job_holds_until_terminal_tick(bench: Bench) -> None:
 
     keys = [key for device in jobs for key in bench.keys[device]]
     with bench.holder(keys, label="scripted worker") as mutex:
-        holds = bench.leases()["holds"]
+        status = bench.leases()
+        holds = status["holds"]
         assert hold_pairs(holds) == expected, holds
+        # Every lock a step can be refused on stays listed while several jobs hold devices.
+        listed = {lock["lock_id"] for lock in status["locks"]}
+        missing = {resource_digest(key) for key in (*keys, DEBUGGER_DISCOVERY_RESOURCE)} - listed
+        assert not missing, (missing, status["locks"])
         for hold in holds:
             assert_recorded_holder(hold, mutex, bench.keys[hold["device"]][0], kind="debugger")
     for key in keys:
@@ -422,3 +438,71 @@ def test_mcp_job_holds(bench: Bench) -> None:
         bench.tick()
         del expected[pair]
         check_holds()
+
+
+@pytest.mark.parametrize(("kind", "label"), [
+    pytest.param("discovery", "discovery", id="discovery"),
+    pytest.param("com", "COM", id="com"),
+    pytest.param("project-update", "project update", id="project-update"),
+])
+def test_served_lease_status_lists_contended_lock(
+    served_bench: tuple[McpBenchView, BenchJobService, ScriptedWorker],
+    monkeypatch: pytest.MonkeyPatch, kind: str, label: str,
+) -> None:
+    mcp, _, _ = served_bench
+    config = mcp.view.config
+    console = config.com_ports["console"]
+    monkeypatch.setattr(list_ports, "comports", lambda: [FakePortInfo(console.device, console.serial_number)])
+    keys = {
+        "discovery": DEBUGGER_DISCOVERY_RESOURCE,
+        "com": com_resource(config, "console"),
+        "project-update": project_resource(config),
+    }
+    resource = keys[kind]
+
+    def unexpected_contact(*args, **kwargs):
+        pytest.fail("The competing step reached a device while its lock was held")
+
+    caller_config = bind_debugger(_job_config(config, "caller"), "dut")
+    with closing(AgenticHILToolService(caller_config)) as caller:
+        monkeypatch.setattr(caller.backend, "probe_target", unexpected_contact)
+        monkeypatch.setattr(caller.com_ports, "_open_serial", unexpected_contact)
+        with ExitStack() as holding:
+            owner = holding.enter_context(closing(HardwareCoordinator(_job_config(config, "holder"), "holder")))
+            if kind == "project-update":
+                # The context has acquired the real project update lock and
+                # published any holder record before the competing step starts.
+                holding.enter_context(owner._project_update())
+            else:
+                lease = owner.acquire(resource)
+
+                def release() -> None:
+                    assert lease.release()
+
+                holding.callback(release)
+
+            if kind == "com":
+                refusal = caller.call("com_session_start", {"port_id": "console"})
+            else:
+                refusal = caller.call("probe_target")
+            assert refusal.get("error_type") == "resource_busy", refusal
+            contended = refusal.get("contended_resource")
+            if contended in keys.values():
+                assert contended == resource, refusal
+            lock_id = refusal.get("contended_lock_id", contended)
+            assert isinstance(lock_id, str) and lock_id, refusal
+            held = mcp.hardware_lease_status()
+            assert held["ok"] is True, held
+            if not any(
+                lock.get("lock_id") == lock_id and lock.get("state") == "held"
+                for lock in held.get("locks", [])
+            ):
+                raise AssertionError(f"Served lease status omitted the held {label} lock named by the refusal")
+            if kind == "com":
+                assert console.serial_number.lower() not in lock_id.lower(), lock_id
+                assert console.device.lower() not in lock_id.lower(), lock_id
+
+        released = mcp.hardware_lease_status()
+        assert released["ok"] is True, released
+        states = {lock.get("state") for lock in released["locks"] if lock.get("lock_id") == lock_id}
+        assert states and "held" not in states, released

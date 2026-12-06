@@ -331,13 +331,12 @@ def redact_values(value: object, secrets: Iterable[str], *, preserve_keys: Itera
 def redact_values(value: object, secrets: Iterable[str], *, preserve_keys: Iterable[str] = ()) -> object:
     """A copy of ``value`` with every occurrence of a secret replaced by the marker.
 
-    Every dict key and every string value is searched, at any depth, without
-    regard to case. A member whose key is in ``preserve_keys`` keeps its value
-    as it is. With no secret, or only blank ones, ``value`` comes back unchanged."""
+    Dict keys and string values are searched at any depth, without regard to
+    case. The fixed ``contended_lock_id`` field keeps its name. A member whose
+    key is in ``preserve_keys`` keeps its value as it is. With no secret, or
+    only blank ones, ``value`` comes back unchanged."""
     pattern = _secrets_pattern(frozenset(secrets))
-    if pattern is None:
-        return value
-    return _mask_values(value, pattern, frozenset(preserve_keys))
+    return value if pattern is None else _mask_values(value, pattern, frozenset(preserve_keys))
 
 
 def _mask_values(value: object, pattern: re.Pattern[str], preserve: frozenset[str]) -> object:
@@ -345,7 +344,8 @@ def _mask_values(value: object, pattern: re.Pattern[str], preserve: frozenset[st
         return pattern.sub(_REDACTION_MARKER, value)
     if isinstance(value, dict):
         return {
-            (pattern.sub(_REDACTION_MARKER, key) if isinstance(key, str) else key): (item if key in preserve else _mask_values(item, pattern, preserve))
+            (pattern.sub(_REDACTION_MARKER, key) if isinstance(key, str) and key != "contended_lock_id" else key):
+            (item if key in preserve else _mask_values(item, pattern, preserve))
             for key, item in value.items()
         }
     if isinstance(value, list):
