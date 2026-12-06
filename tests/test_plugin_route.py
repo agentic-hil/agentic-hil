@@ -1,9 +1,8 @@
 """Acceptance checks for issue #970: a user who installs the plugin without Agentic HIL yet.
 
 The plugin ships the skill and registers no MCP server, so a user who does not have
-the package needs the installer line before any tool exists. These checks read the
-two documents that tell that user so: the shared skill section, in both of its
-copies, and the README passage about the plugin marketplace.
+the package needs installation guidance before any tool exists. These checks cover
+the two skill copies, the plugin README, and the repository README.
 """
 
 from __future__ import annotations
@@ -13,9 +12,11 @@ from pathlib import Path
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 
 PLUGIN_SKILL = REPOSITORY_ROOT / "plugins" / "agentic-hil" / "skills" / "agentic-hil" / "SKILL.md"
+PLUGIN_README = REPOSITORY_ROOT / "plugins" / "agentic-hil" / "README.md"
 PACKAGED_SKILL = REPOSITORY_ROOT / "src" / "agentic_hil" / "skills" / "agentic-hil" / "SKILL.md"
 README = REPOSITORY_ROOT / "README.md"
 
+INSTALLATION_GUIDE = "https://github.com/agentic-hil/agentic-hil/blob/master/docs/installation.md"
 REACH_HEADING = "## Reach the tools through the MCP server"
 VERSION_CHECK = "agentic-hil --version"
 INSTALLED_LABEL = "**Installed but not loaded:**"
@@ -52,13 +53,12 @@ def _branch(section: str, label: str) -> str:
     return section[start : min(later, default=len(section))]
 
 
-def _gives_the_install_line(text: str) -> bool:
+def _links_to_the_installation_guide(text: str) -> bool:
     """Whether the shared section tells the two cases apart and gives each its step.
 
     The section checks `agentic-hil --version` first. When the server is not installed,
-    the not-installed branch gives both installer lines and then a restart or a new
-    session. When it is installed but not loaded, that branch asks for a restart and
-    gives no installer line.
+    the branch links to the installation guide and then asks for a restart or a new
+    session. A server that is installed but not loaded only needs a restart.
     """
     section = _section(text)
     if VERSION_CHECK not in section or INSTALLED_LABEL not in section or NOT_INSTALLED_LABEL not in section:
@@ -66,14 +66,11 @@ def _gives_the_install_line(text: str) -> bool:
     if section.find(VERSION_CHECK) >= min(section.find(INSTALLED_LABEL), section.find(NOT_INSTALLED_LABEL)):
         return False
     absent = _branch(section, NOT_INSTALLED_LABEL)
-    located = {line: absent.find(line) for line in INSTALL_LINES}
-    if min(located.values()) == -1:
-        return False
-    tail = absent[max(at + len(line) for line, at in located.items()) :].lower()
-    if not any(word in tail for word in RESTART_WORDS):
+    _, guide, after_guide = absent.partition(INSTALLATION_GUIDE)
+    if not guide or not any(word in after_guide.lower() for word in RESTART_WORDS):
         return False
     installed = _branch(section, INSTALLED_LABEL)
-    return "restart" in installed.lower() and not any(line in installed for line in INSTALL_LINES)
+    return "restart" in installed.lower() and INSTALLATION_GUIDE not in installed
 
 
 def _sends_an_unregistered_server_to_agent_install(text: str) -> bool:
@@ -121,22 +118,25 @@ def _readme_passage_states_the_steps(text: str) -> bool:
     return any(word in tail for word in RESTART_WORDS)
 
 
-def test_the_skill_sends_a_machine_without_agentic_hil_to_the_install_line() -> None:
-    """A plugin user with no package installed has no server to restart into.
-
-    The section is shared by the plugin copy and the packaged copy, so both must tell
-    the two cases apart: the installer line for a machine without the package, and a
-    restart for a server that is installed but not loaded yet.
-    """
-    # Both copies are read before either is judged, so each declared document is read
-    # in this call even when the first copy already fails.
-    copies = (PLUGIN_SKILL.read_text(encoding="utf-8"), PACKAGED_SKILL.read_text(encoding="utf-8"))
-    if not all(_gives_the_install_line(text) for text in copies):
-        raise AssertionError("the skill does not give a machine without Agentic HIL the install line")
+def test_the_skill_links_a_missing_package_to_the_installation_guide() -> None:
+    for skill in (PLUGIN_SKILL, PACKAGED_SKILL):
+        assert _links_to_the_installation_guide(skill.read_text(encoding="utf-8")), skill
 
 
-def test_the_readme_plugin_passage_states_the_skills_steps() -> None:
-    """The README paragraph about the plugin marketplace states the same steps as the skill.
+def test_plugin_files_link_to_the_guide_without_direct_installer_commands() -> None:
+    install_steps = _readme_passage(PLUGIN_README.read_text(encoding="utf-8"))
+    _, plugin_install, after_install = install_steps.partition(MARKETPLACE_INSTALL)
+    _, guide, after_guide = after_install.partition(INSTALLATION_GUIDE)
+    assert plugin_install and guide and "restart" in after_guide.lower()
+
+    for path in (PLUGIN_README, PLUGIN_SKILL):
+        text = path.read_text(encoding="utf-8")
+        for line in INSTALL_LINES:
+            assert line not in text, f"{path} contains {line}"
+
+
+def test_the_root_readme_plugin_passage_states_the_install_steps() -> None:
+    """The repository README gives installation steps in its plugin marketplace passage.
 
     The passage runs from the paragraph that holds the marketplace command to the next
     level-two heading or the installation pointer, whichever comes first. In it the
