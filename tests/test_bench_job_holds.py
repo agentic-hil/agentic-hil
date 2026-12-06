@@ -27,7 +27,7 @@ from support import scaled_time_bound
 from test_serial_port_identity import FakePortInfo
 
 from agentic_hil import benchview, httpserver, runlifecycle
-from agentic_hil.bench import BenchMutex, device_lock_root
+from agentic_hil.bench import BenchMutex, device_lock_root, resource_digest
 from agentic_hil.benchjobs import BenchJobService
 from agentic_hil.benchview import BenchView, McpBenchView, configured_device_keys
 from agentic_hil.config import ConfigError, bind_debugger, load_authoritative_config
@@ -294,8 +294,13 @@ def test_job_holds_until_terminal_tick(bench: Bench) -> None:
 
     keys = [key for device in jobs for key in bench.keys[device]]
     with bench.holder(keys, label="scripted worker") as mutex:
-        holds = bench.leases()["holds"]
+        status = bench.leases()
+        holds = status["holds"]
         assert hold_pairs(holds) == expected, holds
+        # Every lock a step can be refused on stays listed while several jobs hold devices.
+        listed = {lock["lock_id"] for lock in status["locks"]}
+        missing = {resource_digest(key) for key in (*keys, DEBUGGER_DISCOVERY_RESOURCE)} - listed
+        assert not missing, (missing, status["locks"])
         for hold in holds:
             assert_recorded_holder(hold, mutex, bench.keys[hold["device"]][0], kind="debugger")
     for key in keys:

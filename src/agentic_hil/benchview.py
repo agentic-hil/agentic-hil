@@ -306,8 +306,8 @@ class BenchView:
             device_record = next((held_by_key[key] for key in device.keys if key in held_by_key), None)
             known = activity.get(device.name)
             if known is not None and known.held_job_keys:
-                for job_id, keys in known.held_job_keys.items():
-                    record = next((held_by_key[key] for key in keys if key in held_by_key), device_record)
+                for job_id, job_keys in known.held_job_keys.items():
+                    record = next((held_by_key[key] for key in job_keys if key in held_by_key), device_record)
                     holds.append({**_lease_hold(device, record or {}), "job_id": job_id})
             elif device_record is not None:
                 holds.append(_lease_hold(device, device_record))
