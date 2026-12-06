@@ -207,13 +207,11 @@ hardware question another way.
   version. A restart alone does not help. Ask the user to run
   `agentic-hil agent-install --agent claude` (user scope), then to restart the
   agent.
-- **Not installed:** `agentic-hil --version` is not found, so the package was
-  never installed and no restart brings the server. Give the user the installer
-  line for their system as the one step, then a new session. On Linux and macOS
-  the line is `curl -LsSf https://agentic-hil.github.io/install.sh | sh`. On
-  Windows, in PowerShell, it is `irm https://agentic-hil.github.io/install.ps1 | iex`.
-  The installer installs the package and registers this server at user level,
-  and the tools arrive in the new session.
+- **Not installed:** If `agentic-hil --version` is not found, point the user to
+  the [installation guide](https://github.com/agentic-hil/agentic-hil/blob/master/docs/installation.md)
+  for their operating system. The installer installs the package and registers
+  the MCP server for their user account. Ask them to start a new session after
+  installation so the agent can load the server.
 
 The CLI installs, configures, and diagnoses: `agentic-hil agent-install`,
 `agentic-hil init`, `agentic-hil setup`, and `agentic-hil doctor` report what is
@@ -441,8 +439,8 @@ use `agentic-hil`; Python imports, the pytest plugin, and fixtures use
 
 A portable plugin cannot embed the verified absolute path of a persistent,
 user-local executable, so it registers no MCP server command. The one
-registration is the user-level entry the installer line writes, so the plugin
-and the installer never register the server twice. To hold the package at
+registration is the user-level entry the installer from the installation guide
+writes, so the plugin and the installer never register the server twice. To hold the package at
 exactly this plugin's release instead of the latest one, install that version
 first:
 
@@ -451,10 +449,11 @@ uv tool install --upgrade "agentic-hil==0.29.0"
 agentic-hil --version
 ```
 
-The version check must report exactly `0.29.0`. If `uv` is unavailable, use the
-installer line in the section above instead, then compare `agentic-hil --version`
-with this plugin's release before you rely on this guidance, because that line
-installs the latest release. If a different `agentic-hil` resolves on `PATH`,
+The version check must report exactly `0.29.0`. If `uv` is unavailable, point
+the user to the [installation guide](https://github.com/agentic-hil/agentic-hil/blob/master/docs/installation.md)
+instead, then compare `agentic-hil --version` with this plugin's release before
+you rely on this guidance, because the guide's installer installs the latest
+release. If a different `agentic-hil` resolves on `PATH`,
 stop and ask the operator to establish the trusted user-local prerequisite; do
 not substitute `uvx`, a workspace virtual environment, or an unversioned package. `invalid peer
 certificate: UnknownIssuer` is not `uv` being unavailable: it is a
