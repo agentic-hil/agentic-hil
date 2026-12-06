@@ -1,21 +1,25 @@
 """Acceptance checks for issue #970: a user who installs the plugin without Agentic HIL yet.
 
 The plugin ships the skill and registers no MCP server, so a user who does not have
-the package needs the installer line before any tool exists. These checks read the
-two documents that tell that user so: the shared skill section, in both of its
-copies, and the README passage about the plugin marketplace.
+the package needs installation guidance before any tool exists. These checks cover
+the two skill copies, the plugin README, and the repository README.
 """
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 
+PLUGIN_ROOT = REPOSITORY_ROOT / "plugins"
 PLUGIN_SKILL = REPOSITORY_ROOT / "plugins" / "agentic-hil" / "skills" / "agentic-hil" / "SKILL.md"
+PLUGIN_README = REPOSITORY_ROOT / "plugins" / "agentic-hil" / "README.md"
 PACKAGED_SKILL = REPOSITORY_ROOT / "src" / "agentic_hil" / "skills" / "agentic-hil" / "SKILL.md"
 README = REPOSITORY_ROOT / "README.md"
 
+REPOSITORY_BLOB = "https://github.com/agentic-hil/agentic-hil/blob/master/"
+INSTALLATION_GUIDE = f"{REPOSITORY_BLOB}docs/installation.md"
 REACH_HEADING = "## Reach the tools through the MCP server"
 VERSION_CHECK = "agentic-hil --version"
 INSTALLED_LABEL = "**Installed but not loaded:**"
@@ -33,6 +37,24 @@ INSTALL_LINES = (
     "curl -LsSf https://agentic-hil.github.io/install.sh | sh",
     "irm https://agentic-hil.github.io/install.ps1 | iex",
 )
+
+# A download piped into a shell or into Invoke-Expression, in any spelling. Exact
+# strings would let the cmd.exe line from docs/installation.md, or the same command
+# with other spacing, back into the plugin without a failing test.
+FETCH_AND_EXECUTE = re.compile(
+    r"\b(?:curl|wget)\b[^\n]*\|\s*(?:ba|da|z)?sh\b"
+    r"|\b(?:irm|iwr|Invoke-RestMethod|Invoke-WebRequest)\b[^\n]*\|\s*(?:iex|Invoke-Expression)\b",
+    re.IGNORECASE,
+)
+FETCH_AND_EXECUTE_SPELLINGS = (
+    *INSTALL_LINES,
+    'powershell -c "irm https://agentic-hil.github.io/install.ps1|iex"',
+    "curl -fsSL https://agentic-hil.github.io/install.sh | bash",
+    "wget -qO- https://agentic-hil.github.io/install.sh | sh",
+    "Invoke-WebRequest https://agentic-hil.github.io/install.ps1 | Invoke-Expression",
+)
+# The name the skills gave the one-liner while they still printed it.
+INSTALLER_LINE = "installer line"
 
 
 def _section(text: str) -> str:
@@ -52,13 +74,12 @@ def _branch(section: str, label: str) -> str:
     return section[start : min(later, default=len(section))]
 
 
-def _gives_the_install_line(text: str) -> bool:
+def _links_to_the_installation_guide(text: str) -> bool:
     """Whether the shared section tells the two cases apart and gives each its step.
 
     The section checks `agentic-hil --version` first. When the server is not installed,
-    the not-installed branch gives both installer lines and then a restart or a new
-    session. When it is installed but not loaded, that branch asks for a restart and
-    gives no installer line.
+    the branch links to the installation guide and then asks for a restart or a new
+    session. A server that is installed but not loaded only needs a restart.
     """
     section = _section(text)
     if VERSION_CHECK not in section or INSTALLED_LABEL not in section or NOT_INSTALLED_LABEL not in section:
@@ -66,14 +87,11 @@ def _gives_the_install_line(text: str) -> bool:
     if section.find(VERSION_CHECK) >= min(section.find(INSTALLED_LABEL), section.find(NOT_INSTALLED_LABEL)):
         return False
     absent = _branch(section, NOT_INSTALLED_LABEL)
-    located = {line: absent.find(line) for line in INSTALL_LINES}
-    if min(located.values()) == -1:
-        return False
-    tail = absent[max(at + len(line) for line, at in located.items()) :].lower()
-    if not any(word in tail for word in RESTART_WORDS):
+    _, guide, after_guide = absent.partition(INSTALLATION_GUIDE)
+    if not guide or not any(word in after_guide.lower() for word in RESTART_WORDS):
         return False
     installed = _branch(section, INSTALLED_LABEL)
-    return "restart" in installed.lower() and not any(line in installed for line in INSTALL_LINES)
+    return "restart" in installed.lower() and INSTALLATION_GUIDE not in installed
 
 
 def _sends_an_unregistered_server_to_agent_install(text: str) -> bool:
@@ -121,22 +139,65 @@ def _readme_passage_states_the_steps(text: str) -> bool:
     return any(word in tail for word in RESTART_WORDS)
 
 
-def test_the_skill_sends_a_machine_without_agentic_hil_to_the_install_line() -> None:
-    """A plugin user with no package installed has no server to restart into.
+def test_the_skill_links_a_missing_package_to_the_installation_guide() -> None:
+    for skill in (PLUGIN_SKILL, PACKAGED_SKILL):
+        assert _links_to_the_installation_guide(skill.read_text(encoding="utf-8")), skill
 
-    The section is shared by the plugin copy and the packaged copy, so both must tell
-    the two cases apart: the installer line for a machine without the package, and a
-    restart for a server that is installed but not loaded yet.
+
+def test_the_installation_guide_link_names_a_file_in_this_repository() -> None:
+    """The guide the plugin and both skills link for a missing package exists.
+
+    The link names the default branch on GitHub, so a guide that moves or is renamed
+    turns it into a 404 that no other check reads.
     """
-    # Both copies are read before either is judged, so each declared document is read
-    # in this call even when the first copy already fails.
-    copies = (PLUGIN_SKILL.read_text(encoding="utf-8"), PACKAGED_SKILL.read_text(encoding="utf-8"))
-    if not all(_gives_the_install_line(text) for text in copies):
-        raise AssertionError("the skill does not give a machine without Agentic HIL the install line")
+    guide = REPOSITORY_ROOT / INSTALLATION_GUIDE.removeprefix(REPOSITORY_BLOB)
+    assert guide.is_file(), f"{INSTALLATION_GUIDE} names {guide}, which is not in this repository"
 
 
-def test_the_readme_plugin_passage_states_the_skills_steps() -> None:
-    """The README paragraph about the plugin marketplace states the same steps as the skill.
+def test_plugin_files_link_to_the_guide_without_direct_installer_commands() -> None:
+    install_steps = _readme_passage(PLUGIN_README.read_text(encoding="utf-8"))
+    _, plugin_install, after_install = install_steps.partition(MARKETPLACE_INSTALL)
+    _, guide, after_guide = after_install.partition(INSTALLATION_GUIDE)
+    assert plugin_install and guide and "restart" in after_guide.lower()
+
+    for path in _plugin_text_files():
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+            assert not FETCH_AND_EXECUTE.search(line), f"{path}:{number} pipes a download into a shell: {line.strip()}"
+
+
+def test_the_guard_catches_every_fetch_and_execute_spelling() -> None:
+    """The plugin guard matches the installer in each spelling a reader could paste.
+
+    The cmd.exe line in docs/installation.md has no spaces around its pipe, and the
+    same command reads as well with `bash`, `wget` or the long PowerShell names. A
+    guard that only knew the README's two lines would pass all of them.
+    """
+    missed = [spelling for spelling in FETCH_AND_EXECUTE_SPELLINGS if not FETCH_AND_EXECUTE.search(spelling)]
+    assert not missed, f"the guard misses {missed}"
+
+
+def test_no_plugin_text_refers_to_an_installer_line_it_no_longer_gives() -> None:
+    """The skills point a missing package at the installation guide and print no installer line.
+
+    A later sentence that still sends the agent to "the installer line in the section
+    above" leads to a line that is not there, so neither skill copy and no plugin file
+    may name one.
+    """
+    stale = [
+        str(path)
+        for path in (*_plugin_text_files(), PACKAGED_SKILL)
+        if INSTALLER_LINE in path.read_text(encoding="utf-8").lower()
+    ]
+    assert not stale, f"these files still refer to an installer line: {stale}"
+
+
+def _plugin_text_files() -> list[Path]:
+    """Every Markdown and JSON file the plugin directory ships."""
+    return sorted(path for path in PLUGIN_ROOT.rglob("*") if path.suffix in {".md", ".json"})
+
+
+def test_the_root_readme_plugin_passage_states_the_install_steps() -> None:
+    """The repository README gives installation steps in its plugin marketplace passage.
 
     The passage runs from the paragraph that holds the marketplace command to the next
     level-two heading or the installation pointer, whichever comes first. In it the

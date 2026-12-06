@@ -6,7 +6,6 @@ import re
 import sys
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
 
 import pytest
 from bench_job_fakes import TERMINAL, FakeWorkerSource, job_bench, open_service, wait_for_state
@@ -2859,15 +2858,24 @@ def test_uart_open_wait_rechecks_timely_match_before_open(tmp_path: Path, monkey
 
 
 @pytest.fixture
-def uart_identity_verifier(monkeypatch: pytest.MonkeyPatch) -> Mock:
-    verifier = Mock(wraps=comports.verify_port_identity)
-    monkeypatch.setattr(comports, "verify_port_identity", verifier)
-    return verifier
+def uart_wait_poll_calls(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    # `uart_open` polls the port identity inline; every poll is one call here.
+    calls: list[str] = []
+
+    def record_poll(_config: object, port_id: str, tool: str) -> dict:
+        calls.append(port_id)
+        return {"ok": False, "tool": tool, "error_type": "recorded_poll"}
+
+    monkeypatch.setattr(comports, "verify_port_identity", record_poll)
+    return calls
 
 
-def test_uart_open_rejects_nonfinite_wait_present_s_in_direct_dispatch(tmp_path: Path, uart_identity_verifier: Mock) -> None:
+def test_uart_open_rejects_nonfinite_wait_present_s_in_direct_dispatch(tmp_path: Path, uart_wait_poll_calls: list[str]) -> None:
+    config = uart_config(tmp_path)
     service = RecordingService()
-    reactor = TestReactor(uart_config(tmp_path), service)  # type: ignore[arg-type]
+    # The identity poll reads the service's configuration, so a missed check reaches the poll.
+    service.config = config  # type: ignore[attr-defined]
+    reactor = TestReactor(config, service)  # type: ignore[arg-type]
 
     for window in (math.nan, math.inf, -math.inf):
         step = build_test_step({"action": "uart_open", "port_id": "dut_uart", "wait_present_s": window})
@@ -2876,11 +2884,11 @@ def test_uart_open_rejects_nonfinite_wait_present_s_in_direct_dispatch(tmp_path:
         if result.get("ok") is not False or result.get("error_type") != "invalid_argument" or result.get("field") != "wait_present_s":
             raise AssertionError("Direct dispatch must return invalid_argument naming wait_present_s for NaN and both infinities before polling or session start.")
 
-    uart_identity_verifier.assert_not_called()
+    assert uart_wait_poll_calls == []
     assert service.calls == []
 
 
-def test_uart_open_rejects_nonfinite_wait_present_s_in_preflight(tmp_path: Path, uart_identity_verifier: Mock) -> None:
+def test_uart_open_rejects_nonfinite_wait_present_s_in_preflight(tmp_path: Path, uart_wait_poll_calls: list[str]) -> None:
     from agentic_hil.test_reactor import TestConfig
 
     service = RecordingService()
@@ -2894,7 +2902,7 @@ def test_uart_open_rejects_nonfinite_wait_present_s_in_preflight(tmp_path: Path,
         if refusal is None or refusal.get("field") != "steps[0].wait_present_s":
             raise AssertionError("Preflight must reject NaN and both infinities as steps[0].wait_present_s before polling or session start.")
 
-    uart_identity_verifier.assert_not_called()
+    assert uart_wait_poll_calls == []
     assert service.calls == []
 
 
