@@ -90,18 +90,21 @@ disable decoding. An explicit ELF is not proof that it was flashed. The path
 follows the workspace rules above. The schema and the generated
 `agentic-hil://reference/test-plan` resource describe the complete plan format.
 
-**A reopen after a deep sleep can wait for the port.** From plan format v8,
+**A reopen after deep sleep can wait for the port to open.** From plan format v8,
 `uart_open` accepts `wait_present_s: <seconds>`. Close the line with `uart_close`,
 let the board sleep, then reopen with `wait_present_s` in place of a fixed
-`delay`. The step polls the host's serial port listing until the configured port
-appears exactly once with its verified identity or the wait window ends. The
-same identity check applies. An entry that names no hardware opens immediately.
-The step immediately refuses a port showing a different board and leaves it
-closed. If the wait expires with identity still unverified, the step returns
-`com_port_identity_unverified` with the last unverified `identity.status`. If the
-first poll returns a verified identity after the window, the status is
-`wait_window_elapsed`. On success or refusal, the step records the elapsed wait
-as `waited_present_s`.
+`delay`. The step waits for the host to list the configured port exactly once
+with a verified identity. The same window covers retries when the open or
+input-buffer clear fails with `ENODEV`, `ENOENT`, or `EIO` and cleanup is
+confirmed. A buffer-clear retry also requires the session to be free of
+quarantine. The session start checks the identity before each open. An entry
+without a declared hardware identity can attempt the open immediately. A
+different board, a busy port, or a permission error ends the wait immediately.
+If the window expires, the step returns the last error, including
+`identity.status` for an unverified port. If the first identity check finishes
+after the window with a match, the step returns `com_port_identity_unverified`
+with status `wait_window_elapsed`. The step records the elapsed time as
+`waited_present_s` on success or refusal.
 
 On an open decoding UART session, `defmt_expect` waits for a decoded frame with
 a positive `timeout_s`. Its selectors may be combined: `level` and `format` use

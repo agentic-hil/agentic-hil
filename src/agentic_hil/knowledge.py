@@ -2718,6 +2718,8 @@ ERROR_CATALOGUE: dict[str, ErrorRemedy] = {
             "A missing device means the adapter is unplugged or the host lists it under another name: plug it in, and "
             "`agentic-hil com-ports` shows what this host lists right now. On Windows, close the terminal, IDE serial "
             "monitor or flashing tool that holds the port.",
+            "After deep sleep or reset, use `wait_present_s` on the plan's `uart_open` (plan format v8) to wait for "
+            "identity verification and retry a safe open failure when the USB device is gone or still coming up.",
             "With `cleanup_error` present, call `com_session_start` again once the cause is fixed: that open is what "
             "settles the recorded handle, since the operating system refuses it if the handle is really still held.",
         ),
@@ -2806,7 +2808,8 @@ ERROR_CATALOGUE: dict[str, ErrorRemedy] = {
             "ids for `serial_unknown` and `usb_ids_unknown`.",
             "Then call `com_session_start` again. Nothing was touched, so there is nothing to recover.",
             "If the board is itself the USB serial device and disappears from the host during deep sleep or reset, "
-            "use `wait_present_s` on the plan's `uart_open` (plan format v8) in place of a fixed `delay`.",
+            "use `wait_present_s` on the plan's `uart_open` (plan format v8) in place of a fixed `delay`. The window "
+            "covers both identity verification and retries for a USB device that is still coming up.",
         ),
         do_not=(
             "Do not delete `serial_number`, `vid` or `pid` from the entry to get it opened. Drop them only if the "

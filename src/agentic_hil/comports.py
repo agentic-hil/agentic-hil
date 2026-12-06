@@ -484,7 +484,7 @@ def port_identity_listing_timeout(config: AgenticHILConfig, port_id: str, tool: 
         "summary": "The host confirmed the serial port identity after the wait window elapsed.",
     }
     result = _identity_unverified(tool, port_id, port, expectation, identity)
-    result["next_step"] = "Retry with a `wait_present_s` window long enough for identity verification to complete."
+    result["next_step"] = "Retry with a `wait_present_s` window long enough to verify the identity and open the port."
     return result
 
 
@@ -714,6 +714,13 @@ def verify_port_identity(config: AgenticHILConfig, port_id: str, tool: str) -> J
 # missing group membership than a second holder, and answering "busy" to a
 # permissions problem sends the reader hunting for a process that does not exist.
 PORT_BUSY_ERRNOS = (errno.EWOULDBLOCK, errno.EAGAIN, errno.EBUSY)
+
+
+def _serial_device_not_ready(error: BaseException) -> bool:
+    return (
+        any(raised_errno(error, number) for number in (errno.ENODEV, errno.ENOENT, errno.EIO))
+        and not any(raised_errno(error, number) for number in (errno.EACCES, errno.EPERM))
+    )
 
 
 def serial_port_busy(
@@ -1045,7 +1052,11 @@ class ComPortSession:
         try:
             while self.active:
                 with self.io_lock:
+                    if not self.active:
+                        break
                     waiting = int(getattr(self.serial_handle, "in_waiting", 0) or 0)
+                    if not self.active:
+                        break
                     read_size = min(max(waiting, 1), self.port_config.max_buffer_bytes, 4096)
                     data = self.serial_handle.read(read_size)
                     if data:
@@ -2023,6 +2034,8 @@ class ComPortService:
             # that cycle never needed a physical inspection.
             busy = serial_port_busy(error, port_id, port_config, lock_root=self.coordinator.bench.root)
             failure = busy if busy is not None else open_failure(error)
+            if busy is None and _serial_device_not_ready(error):
+                failure["device_not_ready"] = True
             if not getattr(serial_handle, "is_open", False):
                 return {**failure, "cleanup_confirmed": True, "side_effect_committed": False, "side_effect_status": "not_started", "retry_safe": True}
             # A handle that says it is open after the open that failed
@@ -2194,6 +2207,8 @@ class ComPortService:
                         session.defmt.overflow_seen = 0
         except BaseException as error:
             result: JsonObject = {"ok": False, "tool": "com_session_start", "port_id": session.port_id, "error_type": "com_buffer_clear_failed", "summary": "COM input buffers could not be cleared.", "backend_error": str(error), "side_effect_committed": reset_started, "side_effect_status": "unknown" if reset_started else "not_started", "retry_safe": not reset_started, **remediation_fields("com_buffer_clear_failed")}
+            if _serial_device_not_ready(error):
+                result["device_not_ready"] = True
             if reset_started:
                 session.lease.quarantine("com_buffer_clear_unconfirmed", error)
                 result.update({"cleanup_required": True, "quarantined": True})
@@ -2212,12 +2227,24 @@ class ComPortService:
             return None
         errors: list[tuple[str, BaseException]] = []
         interrupt: BaseException | None = None
+        reader = session.reader
+        if reader is threading.current_thread():
+            reader = None
+        join_timeout = max(1.0, session.port_config.timeout_s + 0.5)
         cancel_read = getattr(session.serial_handle, "cancel_read", None)
         if callable(cancel_read):
+            stage = "cancel_read"
             try:
                 cancel_read()
+                if reader is not None:
+                    # POSIX pyserial wakes read() through a pipe that close()
+                    # destroys. Let the reader consume the wakeup first, while
+                    # reserving half a second for a reader that needs close().
+                    stage = "reader"
+                    reader.join(timeout=join_timeout - 0.5)
+                    join_timeout = 0.5
             except BaseException as error:
-                errors.append(("cancel_read", error))
+                errors.append((stage, error))
                 if isinstance(error, (KeyboardInterrupt, SystemExit)):
                     interrupt = error
         try:
@@ -2226,10 +2253,10 @@ class ComPortService:
             errors.append(("close", error))
             if interrupt is None and isinstance(error, (KeyboardInterrupt, SystemExit)):
                 interrupt = error
-        if session.reader is not None and session.reader is not threading.current_thread():
+        if reader is not None:
             try:
-                session.reader.join(timeout=max(1.0, session.port_config.timeout_s + 0.5))
-                if session.reader.is_alive():
+                reader.join(timeout=join_timeout)
+                if reader.is_alive():
                     raise RuntimeError("COM port reader remained active after close.")
             except BaseException as error:
                 errors.append(("reader", error))
