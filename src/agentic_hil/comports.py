@@ -484,7 +484,7 @@ def port_identity_listing_timeout(config: AgenticHILConfig, port_id: str, tool: 
         "summary": "The host confirmed the serial port identity after the wait window elapsed.",
     }
     result = _identity_unverified(tool, port_id, port, expectation, identity)
-    result["next_step"] = "Retry with a `wait_present_s` window long enough for identity verification to complete."
+    result["next_step"] = "Retry with a `wait_present_s` window long enough to verify the identity and open the port."
     return result
 
 
@@ -2023,6 +2023,12 @@ class ComPortService:
             # that cycle never needed a physical inspection.
             busy = serial_port_busy(error, port_id, port_config, lock_root=self.coordinator.bench.root)
             failure = busy if busy is not None else open_failure(error)
+            if (
+                busy is None
+                and any(raised_errno(error, number) for number in (errno.ENODEV, errno.ENOENT, errno.EIO))
+                and not any(raised_errno(error, number) for number in (errno.EACCES, errno.EPERM))
+            ):
+                failure["device_not_ready"] = True
             if not getattr(serial_handle, "is_open", False):
                 return {**failure, "cleanup_confirmed": True, "side_effect_committed": False, "side_effect_status": "not_started", "retry_safe": True}
             # A handle that says it is open after the open that failed

@@ -2032,38 +2032,41 @@ class UartRunner(SessionDevice):
         if self._defmt_frames:
             self._sync_defmt()
         wait_s = step.arguments.get("wait_present_s")
-        waited_s = None
-        if wait_s is not None:
+        if wait_s is None:
+            result = self.open_session(step)
+        else:
             started = time.monotonic()
             deadline = started + wait_s
-            last_unverified = None
+            last_failure = None
             while True:
-                identity = comports.verify_port_identity(self.service.config, self.id, "com_session_start")
-                now = time.monotonic()
-                remaining = deadline - now
-                if identity["ok"]:
-                    if remaining <= 0 and identity["identity"]["status"] != "not_declared":
-                        identity = last_unverified or comports.port_identity_listing_timeout(
+                result = comports.verify_port_identity(self.service.config, self.id, "com_session_start")
+                if result["ok"]:
+                    if time.monotonic() >= deadline and result["identity"]["status"] != "not_declared":
+                        result = last_failure or comports.port_identity_listing_timeout(
                             self.service.config, self.id, "com_session_start"
                         )
-                    break
-                if remaining <= 0 or identity.get("error_type") != comports.COM_PORT_IDENTITY_UNVERIFIED:
-                    break
-                last_unverified = identity
-                time.sleep(min(UART_OPEN_PRESENCE_POLL_S, remaining))
-                now = time.monotonic()
-                if now >= deadline:
-                    break
-            waited_s = round(now - started, 3)
-            if not identity["ok"]:
-                return {**identity, "waited_present_s": waited_s}
+                        break
+                    # Session start checks identity again before opening the handle.
+                    result = self.open_session(step)
 
-        # The session start checks identity again before opening the handle.
-        result = self.open_session(step)
+                retryable = (
+                    result.get("error_type") == comports.COM_PORT_IDENTITY_UNVERIFIED
+                    or (result.get("error_type") == "com_port_open_failed" and result.get("device_not_ready") is True)
+                )
+                remaining = deadline - time.monotonic()
+                if (
+                    remaining <= 0 or not retryable or result.get("retry_safe") is not True
+                    or not overall_success({**result, "ok": True})
+                ):
+                    break
+                last_failure = result
+                time.sleep(min(UART_OPEN_PRESENCE_POLL_S, remaining))
+                if time.monotonic() >= deadline:
+                    break
+            result = {**result, "waited_present_s": round(time.monotonic() - started, 3)}
+
         if self._defmt_frames:
             self._sync_defmt()
-        if waited_s is not None:
-            return {**result, "waited_present_s": waited_s}
         return result
 
     @step_action("uart_close", schema="uartClose", tool="com_session_stop", role="close")

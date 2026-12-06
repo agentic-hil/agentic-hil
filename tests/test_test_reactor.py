@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import json
 import math
 import re
@@ -13,7 +14,7 @@ from conftest import DEFAULT_TEST_PERMISSIONS, FAKE_GDB, FAKE_OPENOCD, write_aut
 from defmt_wire import build_elf, defmt_symbol, encode_frame, rzcobs_stream
 from parameter_rows import check_parameter_rows, parameter_rows
 from support import scaled_time_bound
-from test_flash_capture import Board, BoardBackend
+from test_flash_capture import Board, BoardBackend, BoardUart
 
 from agentic_hil import comports, test_reactor
 from agentic_hil.backends.gdbdebug import decode_symbol_value
@@ -2746,6 +2747,7 @@ UART_WAIT_MISMATCH = {"device": UART_WAIT_DEVICE, "serial_number": "REACTOR-WAIT
 
 def run_uart_open_presence_plan(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wait_window: float, listings: tuple[tuple[JsonObject | None, float], ...],
+    *, open_errors: tuple[int, ...] = (),
 ) -> tuple[JsonObject, Board, int]:
     config_path = write_config(
         tmp_path, com_ports_yaml=f"com_ports:\n  dut_uart:\n    device: {UART_WAIT_DEVICE}\n    serial_number: {UART_WAIT_MATCH['serial_number']}\n",
@@ -2755,7 +2757,19 @@ def run_uart_open_presence_plan(
         f"version: 8\nsteps:\n  - {{port_id: dut_uart, action: uart_open, wait_present_s: {wait_window}}}\n",
     )
     board = Board()
-    monkeypatch.setitem(sys.modules, "serial", SimpleNamespace(Serial=board.construct))
+    scripted_errors = iter(open_errors)
+
+    def construct_serial() -> BoardUart:
+        handle = board.construct()
+        error = next(scripted_errors, None)
+        if error is not None:
+            def fail_open() -> None:
+                raise OSError(error, f"open attempt {board.constructed}")
+
+            monkeypatch.setattr(handle, "open", fail_open)
+        return handle
+
+    monkeypatch.setitem(sys.modules, "serial", SimpleNamespace(Serial=construct_serial))
     scripted_listings = iter(listings)
     listing_reads = 0
     elapsed_s = 0.0
@@ -2855,6 +2869,60 @@ def test_uart_open_wait_rechecks_timely_match_before_open(tmp_path: Path, monkey
     assert result["steps"][0]["result"]["error_type"] == "com_port_identity_mismatch"
     assert listing_reads == 2
     assert board.opens == 0
+
+
+def test_uart_open_wait_retries_when_verified_device_is_gone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    wait_window = 1.0
+    result, board, _ = run_uart_open_presence_plan(
+        tmp_path, monkeypatch, wait_window, ((UART_WAIT_MATCH, 0.0),) * 4, open_errors=(errno.ENODEV,),
+    )
+
+    assert result["ok"] is True, result
+    assert board.constructed == 2
+    assert board.opens == 1
+    assert 0 < result["steps"][0]["result"]["waited_present_s"] < wait_window
+
+
+def test_uart_open_wait_refuses_mismatch_after_open_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    listings = ((UART_WAIT_MATCH, 0.0), (UART_WAIT_MATCH, 0.0), (UART_WAIT_MISMATCH, 0.0))
+    result, board, listing_reads = run_uart_open_presence_plan(
+        tmp_path, monkeypatch, 1.0, listings, open_errors=(errno.ENODEV,),
+    )
+
+    step_result = result["steps"][0]["result"]
+    assert step_result["error_type"] == "com_port_identity_mismatch"
+    assert step_result["waited_present_s"] == test_reactor.UART_OPEN_PRESENCE_POLL_S
+    assert listing_reads == 3
+    assert board.constructed == 1
+    assert board.opens == 0
+
+
+def test_uart_open_wait_reports_last_open_failure_at_deadline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    wait_window = 0.75
+    result, board, _ = run_uart_open_presence_plan(
+        tmp_path, monkeypatch, wait_window, ((UART_WAIT_MATCH, 0.0),) * 8,
+        open_errors=(errno.ENODEV, errno.ENOENT, errno.EIO),
+    )
+
+    step_result = result["steps"][0]["result"]
+    assert step_result["error_type"] == "com_port_open_failed"
+    assert step_result["backend_error"] == str(OSError(errno.EIO, "open attempt 3"))
+    assert step_result["waited_present_s"] == wait_window
+    assert board.constructed == 3
+    assert board.opens == 0
+
+
+@pytest.mark.parametrize("error", [errno.EACCES, errno.EPERM, errno.EBUSY])
+def test_uart_open_wait_refuses_permissions_and_busy_immediately(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: int) -> None:
+    result, board, listing_reads = run_uart_open_presence_plan(
+        tmp_path, monkeypatch, 1.0, ((UART_WAIT_MATCH, 0.0),) * 4, open_errors=(error,),
+    )
+
+    step_result = result["steps"][0]["result"]
+    assert step_result["error_type"] == ("com_port_busy" if error == errno.EBUSY else "com_port_open_failed")
+    assert step_result["waited_present_s"] == 0.0
+    assert listing_reads == 2
+    assert board.constructed == 1
 
 
 @pytest.fixture

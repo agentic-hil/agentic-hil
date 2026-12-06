@@ -218,7 +218,9 @@ MCP_TOOLS: list[JsonObject] = [
             "Run a test plan file (agentic-hil://reference/test-plan) on the board. For calls made one by one, use "
             "bench_run_start, whose open run refuses this with `run_already_active`. `permission_denied` and "
             "`device_busy` refuse at once, before any step. A failing step gets the recovery `recovery.auto_recover` "
-            "allows, reported in `recovery`. With detach, poll test_reactor_status; test_reactor_stop ends it."
+            "allows, reported in `recovery`. In plan format v8, `uart_open` with `wait_present_s` waits for identity "
+            "verification and retries when the USB port is still coming up. With detach, poll test_reactor_status; "
+            "test_reactor_stop ends it."
         ),
         "inputSchema": object_schema(
             {
