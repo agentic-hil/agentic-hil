@@ -1,0 +1,22 @@
+{
+  "builds": [
+    {
+      "name": "pristine-f446",
+      "sketch": "sketches/spi_transfer16",
+      "core": "pristine",
+      "fqbn": "STMicroelectronics:stm32:Nucleo_64:pnum=NUCLEO_F446RE"
+    },
+    {
+      "name": "candidate-f446",
+      "sketch": "sketches/spi_transfer16",
+      "core": "patched",
+      "fqbn": "STMicroelectronics:stm32:Nucleo_64:pnum=NUCLEO_F446RE"
+    },
+    {
+      "name": "candidate-h533",
+      "sketch": "sketches/spi_h533_smoke",
+      "core": "patched",
+      "fqbn": "STMicroelectronics:stm32:Nucleo_64:pnum=NUCLEO_H533RE"
+    }
+  ]
+}

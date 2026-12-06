@@ -1,0 +1,126 @@
+version: 7
+name: HQ740 F446 SPI2 transfer16 pristine acquisition
+steps:
+  - action: flash
+    debugger: f446re
+    image_path: validation/hq-740/firmware/out/pristine-f446.elf
+  - action: uart_open
+    port_id: f446re_vcp
+    clear_buffer: true
+  - action: debug_start
+    debugger: f446re
+    image_path: validation/hq-740/firmware/out/pristine-f446.elf
+    mode: reset_halt
+  # Each UART match retains its bytes in the receipt. Breakpoints separate
+  # flushed records and leave every timed transfer uninterrupted.
+  - &record_ready
+    action: run_until_breakpoint
+    debugger: f446re
+    location: hq740_uart_record_ready
+    timeout_s: 15
+  - action: uart_read
+    port_id: f446re_vcp
+    comparator:
+      pattern: >-
+        (?x)
+        HQ740\ J\ high=1\ low=1\r?\n
+        HQ740\ T\ timer_hz=[0-9]+\ spi_bus_hz=[0-9]+\ endpoint_tolerance_ticks=[0-9]+\ boundary_tolerance_ticks=[0-9]+\r?\n
+    timeout_s: 5
+  - *record_ready
+  - action: uart_read
+    port_id: f446re_vcp
+    comparator:
+      pattern: >-
+        (?x)
+        HQ740\ C\ msb_before\ tx=[0-9A-F]+\ mosi=[0-9A-F]+\ cr1=[0-9A-F]+\ sr=[0-9A-F]+\ dma=[0-9A-F]+\ period=[0-9]+\ boundary=[0-9]+\ other_min=[0-9]+\ other_max=[0-9]+\ ok=1\ edges=[0-9A-F]{1,4}(?:,[0-9A-F]{1,4}){15}\ pads=[0-9A-F]{1,4}(?:,[0-9A-F]{1,4}){7}\r?\n
+    timeout_s: 5
+  - *record_ready
+  - action: uart_read
+    port_id: f446re_vcp
+    comparator:
+      pattern: >-
+        (?x)
+        HQ740\ C\ msb_word\ tx=[0-9A-F]+\ mosi=[0-9A-F]+\ cr1=[0-9A-F]+\ sr=[0-9A-F]+\ dma=[0-9A-F]+\ period=[0-9]+\ boundary=[0-9]+\ other_min=[0-9]+\ other_max=[0-9]+\ ok=1\ edges=[0-9A-F]{1,4}(?:,[0-9A-F]{1,4}){31}\ pads=[0-9A-F]{1,4}(?:,[0-9A-F]{1,4}){15}\r?\n
+    timeout_s: 5
+  - *record_ready
+  - action: uart_read
+    port_id: f446re_vcp
+    comparator:
+      pattern: >-
+        (?x)
+        HQ740\ C\ msb_after\ tx=[0-9A-F]+\ mosi=[0-9A-F]+\ cr1=[0-9A-F]+\ sr=[0-9A-F]+\ dma=[0-9A-F]+\ period=[0-9]+\ boundary=[0-9]+\ other_min=[0-9]+\ other_max=[0-9]+\ ok=1\ edges=[0-9A-F]{1,4}(?:,[0-9A-F]{1,4}){15}\ pads=[0-9A-F]{1,4}(?:,[0-9A-F]{1,4}){7}\r?\n
+    timeout_s: 5
+  - *record_ready
+  - action: uart_read
+    port_id: f446re_vcp
+    comparator:
+      pattern: >-
+        (?x)
+        HQ740\ C\ lsb_before\ tx=[0-9A-F]+\ mosi=[0-9A-F]+\ cr1=[0-9A-F]+\ sr=[0-9A-F]+\ dma=[0-9A-F]+\ period=[0-9]+\ boundary=[0-9]+\ other_min=[0-9]+\ other_max=[0-9]+\ ok=1\ edges=[0-9A-F]{1,4}(?:,[0-9A-F]{1,4}){15}\ pads=[0-9A-F]{1,4}(?:,[0-9A-F]{1,4}){7}\r?\n
+    timeout_s: 5
+  - *record_ready
+  - action: uart_read
+    port_id: f446re_vcp
+    comparator:
+      pattern: >-
+        (?x)
+        HQ740\ C\ lsb_word\ tx=[0-9A-F]+\ mosi=[0-9A-F]+\ cr1=[0-9A-F]+\ sr=[0-9A-F]+\ dma=[0-9A-F]+\ period=[0-9]+\ boundary=[0-9]+\ other_min=[0-9]+\ other_max=[0-9]+\ ok=1\ edges=[0-9A-F]{1,4}(?:,[0-9A-F]{1,4}){31}\ pads=[0-9A-F]{1,4}(?:,[0-9A-F]{1,4}){15}\r?\n
+    timeout_s: 5
+  - *record_ready
+  - action: uart_read
+    port_id: f446re_vcp
+    comparator:
+      pattern: >-
+        (?x)
+        HQ740\ C\ lsb_after\ tx=[0-9A-F]+\ mosi=[0-9A-F]+\ cr1=[0-9A-F]+\ sr=[0-9A-F]+\ dma=[0-9A-F]+\ period=[0-9]+\ boundary=[0-9]+\ other_min=[0-9]+\ other_max=[0-9]+\ ok=1\ edges=[0-9A-F]{1,4}(?:,[0-9A-F]{1,4}){15}\ pads=[0-9A-F]{1,4}(?:,[0-9A-F]{1,4}){7}\r?\n
+    timeout_s: 5
+  - action: run_until_breakpoint
+    debugger: f446re
+    location: hq740_capture_complete
+    timeout_s: 15
+  - action: uart_read
+    port_id: f446re_vcp
+    comparator:
+      pattern: >-
+        (?x)
+        HQ740\ END\ acquisition=1\r?\n
+    timeout_s: 5
+  - action: read_symbol
+    debugger: f446re
+    symbol: hq740_acquisition_ok
+    size_bytes: 4
+    comparator: {equals: 1}
+  # A separate transfer runs with the DMA capture stopped. Halt at the first
+  # rising-edge callback and preserve the register values it sampled live.
+  - action: run_until_breakpoint
+    debugger: f446re
+    location: hq740_first_edge
+    timeout_s: 15
+  - action: read_symbol
+    debugger: f446re
+    symbol: hq740_live_cr1
+    size_bytes: 4
+  - action: read_symbol
+    debugger: f446re
+    symbol: hq740_live_dff
+    size_bytes: 4
+  - action: read_symbol
+    debugger: f446re
+    symbol: hq740_live_sr
+    size_bytes: 4
+  - action: read_symbol
+    debugger: f446re
+    symbol: hq740_first_edge_ok
+    size_bytes: 4
+    comparator: {equals: 1}
+  - action: run_until_breakpoint
+    debugger: f446re
+    location: hq740_diagnostic_complete
+    timeout_s: 15
+  - action: read_symbol
+    debugger: f446re
+    symbol: hq740_cleanup_ok
+    size_bytes: 4
+    comparator: {equals: 1}
+  - {action: debug_stop, debugger: f446re}
+  - {action: uart_close, port_id: f446re_vcp}

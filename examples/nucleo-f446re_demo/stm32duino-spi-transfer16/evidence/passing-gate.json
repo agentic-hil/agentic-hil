@@ -1,0 +1,174 @@
+{
+  "source": "Passing frozen product gate",
+  "source_evidence_sha256": "bb2ae408241959233bdb9c9a213f22fdac27c7b38a313adeb87ca2c511e08642",
+  "board": "NUCLEO-F446RE",
+  "backend": "ST-LINK/OpenOCD",
+  "checks": {
+    "pytest": {
+      "exit_code": 0,
+      "tests_passed": 254
+    },
+    "toolchain": {
+      "exit_code": 0
+    },
+    "runner_help": {
+      "exit_code": 0
+    },
+    "build": {
+      "exit_code": 0
+    },
+    "baseline": {
+      "exit_code": 0
+    },
+    "candidate": {
+      "exit_code": 0
+    }
+  },
+  "build_manifest": "build-manifest.json",
+  "baseline": {
+    "plan": "plans/spi-baseline.yaml",
+    "elf_sha256": "a5eece9be6f70f0efacfeb5f95aece27647ad35ed4ff52644bb8cbc8eba716a9",
+    "exit_code": 0,
+    "cleanup": {
+      "debug_stop": "released",
+      "uart_close": "released"
+    },
+    "uart_steps_retained": [
+      5,
+      7,
+      9,
+      11,
+      13,
+      15,
+      17,
+      19
+    ],
+    "uart": "pristine-f446.uart.txt",
+    "readings": {
+      "20": {
+        "symbol": "hq740_acquisition_ok",
+        "value": 1
+      },
+      "22": {
+        "symbol": "hq740_live_cr1",
+        "value": 892
+      },
+      "23": {
+        "symbol": "hq740_live_dff",
+        "value": 0
+      },
+      "24": {
+        "symbol": "hq740_live_sr",
+        "value": 128
+      },
+      "25": {
+        "symbol": "hq740_first_edge_ok",
+        "value": 1
+      },
+      "27": {
+        "symbol": "hq740_cleanup_ok",
+        "value": 1
+      }
+    }
+  },
+  "candidate": {
+    "plan": "plans/spi-candidate.yaml",
+    "elf_sha256": "d8a4449a354cb6a67690782c49ae91f84ac5eda37ba5e6be4d8beb588f82ffbc",
+    "exit_code": 0,
+    "cleanup": {
+      "debug_stop": "released",
+      "uart_close": "released"
+    },
+    "uart_steps_retained": [
+      11,
+      13,
+      15,
+      17,
+      19
+    ],
+    "uart": "candidate-gate.partial.uart.txt",
+    "uart_steps_omitted_from_retained_output": [
+      5,
+      7,
+      9
+    ],
+    "readings": {
+      "20": {
+        "symbol": "hq740_acquisition_ok",
+        "value": 1
+      },
+      "22": {
+        "symbol": "hq740_live_cr1",
+        "value": 2940
+      },
+      "23": {
+        "symbol": "hq740_live_sr",
+        "value": 128
+      },
+      "24": {
+        "symbol": "hq740_first_edge_ok",
+        "value": 1
+      },
+      "25": {
+        "symbol": "hq740_live_dff",
+        "value": 1
+      },
+      "26": {
+        "symbol": "hq740_msb_wire_ok",
+        "value": 1
+      },
+      "27": {
+        "symbol": "hq740_lsb_wire_ok",
+        "value": 1
+      },
+      "29": {
+        "symbol": "hq740_cleanup_ok",
+        "value": 1
+      },
+      "31": {
+        "symbol": "hq740_live_cr1",
+        "value": 3068
+      },
+      "32": {
+        "symbol": "hq740_live_sr",
+        "value": 128
+      },
+      "33": {
+        "symbol": "hq740_first_edge_ok",
+        "value": 1
+      },
+      "34": {
+        "symbol": "hq740_live_dff",
+        "value": 1
+      },
+      "36": {
+        "symbol": "hq740_cleanup_ok",
+        "value": 1
+      },
+      "38": {
+        "symbol": "hq740_receive_pulls_ok",
+        "value": 1
+      },
+      "39": {
+        "symbol": "hq740_msb_rx_pull_up",
+        "value": 65535
+      },
+      "40": {
+        "symbol": "hq740_msb_rx_pull_down",
+        "value": 0
+      },
+      "41": {
+        "symbol": "hq740_lsb_rx_pull_up",
+        "value": 65535
+      },
+      "42": {
+        "symbol": "hq740_lsb_rx_pull_down",
+        "value": 0
+      },
+      "43": {
+        "symbol": "hq740_cleanup_ok",
+        "value": 1
+      }
+    }
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "source": "Pristine candidate gap proof. The F446 baseline and candidate-named pristine ELF hashes matched.",
+  "gate_evidence_sha256": "be83eb846c1ba85783f716c71371ba0fbfc5852bca427281b858d4316c4d7073",
+  "plan": "plans/spi-candidate.yaml",
+  "build": {
+    "core_commit": "3ceb5e212ca8048055f5cb9d09cef19c0633184b",
+    "arduino_cli": "1.6.0",
+    "elf_sha256": "a5eece9be6f70f0efacfeb5f95aece27647ad35ed4ff52644bb8cbc8eba716a9"
+  },
+  "expected_failure": {
+    "step": 25,
+    "error": "comparator_unmet",
+    "spi2_cr1": 892,
+    "spi2_sr": 128,
+    "dff_observed": 0,
+    "dff_expected": 1
+  },
+  "cleanup": "Debug and UART leases released."
+}

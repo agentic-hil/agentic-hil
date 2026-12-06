@@ -1,0 +1,121 @@
+diff --git a/libraries/SPI/src/SPI.cpp b/libraries/SPI/src/SPI.cpp
+index 4bf4fe3..3e3f522 100644
+--- a/libraries/SPI/src/SPI.cpp
++++ b/libraries/SPI/src/SPI.cpp
+@@ -60,20 +60,8 @@ uint8_t SPIClass::transfer(uint8_t data, bool skipReceive)
+ 
+ uint16_t SPIClass::transfer16(uint16_t data, bool skipReceive)
+ {
+-  uint16_t tmp;
+-
+-  if (_spiSettings.getBitOrder()) {
+-    tmp = ((data & 0xff00) >> 8) | ((data & 0xff) << 8);
+-    data = tmp;
+-  }
+-  spi_transfer(&_spi, (uint8_t *)&data, (!skipReceive) ? (uint8_t *)&data : NULL, sizeof(uint16_t));
+-
+-  if (_spiSettings.getBitOrder()) {
+-    tmp = ((data & 0xff00) >> 8) | ((data & 0xff) << 8);
+-    data = tmp;
+-  }
+-
+-  return data;
++  const uint16_t received = spi_transfer16(&_spi, data);
++  return skipReceive ? data : received;
+ }
+ 
+ void SPIClass::transfer(void *buf, size_t count, bool skipReceive)
+diff --git a/libraries/SPI/src/utility/spi_com.c b/libraries/SPI/src/utility/spi_com.c
+index 52c749b..4746e65 100644
+--- a/libraries/SPI/src/utility/spi_com.c
++++ b/libraries/SPI/src/utility/spi_com.c
+@@ -596,6 +596,71 @@ spi_status_e spi_transfer(spi_t *obj, const uint8_t *tx_buffer, uint8_t *rx_buff
+   return ret;
+ }
+ 
++uint16_t spi_transfer16(spi_t *obj, uint16_t data)
++{
++  SPI_TypeDef *_SPI = obj->spi;
++  const uint32_t dataWidth = LL_SPI_GetDataWidth(_SPI);
++#if defined(SPI_CR2_FRXTH)
++  const uint32_t rxThreshold = LL_SPI_GetRxFIFOThreshold(_SPI);
++#endif
++#if !defined(SPI_IFCR_EOTC)
++  const uint32_t wasEnabled = LL_SPI_IsEnabled(_SPI);
++#endif
++
++  /* The frame width can only be changed with SPI disabled. */
++  LL_SPI_Disable(_SPI);
++#if defined(USE_HALV2_DRIVER)
++  LL_SPI_SetDataWidth(_SPI, LL_SPI_DATA_WIDTH_16_BIT);
++#else
++  LL_SPI_SetDataWidth(_SPI, LL_SPI_DATAWIDTH_16BIT);
++#endif
++#if defined(SPI_CR2_FRXTH)
++  LL_SPI_SetRxFIFOThreshold(_SPI, LL_SPI_RX_FIFO_TH_HALF);
++#endif
++#if defined(SPI_CR2_TSIZE)
++  LL_SPI_SetTransferSize(_SPI, 1);
++#endif
++  LL_SPI_Enable(_SPI);
++#if defined(SPI_CR2_TSIZE)
++  LL_SPI_StartMasterTransfer(_SPI);
++#endif
++
++#if defined(SPI_SR_TXP)
++  while (!LL_SPI_IsActiveFlag_TXP(_SPI));
++#else
++  while (!LL_SPI_IsActiveFlag_TXE(_SPI));
++#endif
++  LL_SPI_TransmitData16(_SPI, data);
++#if defined(SPI_SR_RXP)
++  while (!LL_SPI_IsActiveFlag_RXP(_SPI));
++#else
++  while (!LL_SPI_IsActiveFlag_RXNE(_SPI));
++#endif
++  const uint16_t received = LL_SPI_ReceiveData16(_SPI);
++
++#if defined(SPI_IFCR_EOTC)
++  while (!LL_SPI_IsActiveFlag_EOT(_SPI));
++  // Keep the last bit and clock intact before disabling SPI (issue #1294).
++  delayMicroseconds(obj->disable_delay);
++  LL_SPI_ClearFlag_EOT(_SPI);
++  LL_SPI_ClearFlag_TXTF(_SPI);
++#else
++  while (LL_SPI_IsActiveFlag_BSY(_SPI));
++#endif
++  LL_SPI_Disable(_SPI);
++
++  LL_SPI_SetDataWidth(_SPI, dataWidth);
++#if defined(SPI_CR2_FRXTH)
++  LL_SPI_SetRxFIFOThreshold(_SPI, rxThreshold);
++#endif
++#if !defined(SPI_IFCR_EOTC)
++  if (wasEnabled) {
++    LL_SPI_Enable(_SPI);
++  }
++#endif
++  return received;
++}
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/libraries/SPI/src/utility/spi_com.h b/libraries/SPI/src/utility/spi_com.h
+index 85aaa08..66de9db 100644
+--- a/libraries/SPI/src/utility/spi_com.h
++++ b/libraries/SPI/src/utility/spi_com.h
+@@ -136,6 +136,13 @@ void spi_deinit(spi_t *obj);
+   * @retval SPI_ERROR if len is 0.
+   */
+ spi_status_e spi_transfer(spi_t *obj, const uint8_t *tx_buffer, uint8_t *rx_buffer, uint16_t len);
++/**
++  * @brief  Exchange one 16-bit SPI frame.
++  * @param  obj Pointer to spi_t structure.
++  * @param  data Word to transmit in the configured bit order.
++  * @return Received word.
++  */
++uint16_t spi_transfer16(spi_t *obj, uint16_t data);
+ /**
+   * @brief  Return the clock frequency of an SPI instance.
+   * @param  obj Pointer to spi_t structure.
