@@ -1,0 +1,2 @@
+# UART records are kept byte for byte (CRLF as recorded by the bench).
+*.uart.txt -text
