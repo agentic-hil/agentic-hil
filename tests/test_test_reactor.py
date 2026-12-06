@@ -2810,6 +2810,51 @@ def test_uart_open_wait_stops_on_identity_mismatch(tmp_path: Path, monkeypatch: 
     assert result["steps"][0]["result"]["waited_present_s"] < scaled_time_bound(base_ceiling)
 
 
+@pytest.fixture
+def uart_wait_poll_calls(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    calls: list[float] = []
+
+    def record_poll(_runner: UartRunner, timeout_s: float) -> float:
+        calls.append(timeout_s)
+        return 0.0
+
+    monkeypatch.setattr(UartRunner, "_wait_for_port_identity", record_poll)
+    return calls
+
+
+def test_uart_open_rejects_nonfinite_wait_present_s_in_direct_dispatch(tmp_path: Path, uart_wait_poll_calls: list[float]) -> None:
+    service = RecordingService()
+    reactor = TestReactor(uart_config(tmp_path), service)  # type: ignore[arg-type]
+
+    for window in (math.nan, math.inf, -math.inf):
+        step = build_test_step({"action": "uart_open", "port_id": "dut_uart", "wait_present_s": window})
+        result = reactor.execute_step(step)
+
+        if result.get("ok") is not False or result.get("error_type") != "invalid_argument" or result.get("field") != "wait_present_s":
+            raise AssertionError("Direct dispatch must return invalid_argument naming wait_present_s for NaN and both infinities before polling or session start.")
+
+    assert uart_wait_poll_calls == []
+    assert service.calls == []
+
+
+def test_uart_open_rejects_nonfinite_wait_present_s_in_preflight(tmp_path: Path, uart_wait_poll_calls: list[float]) -> None:
+    from agentic_hil.test_reactor import TestConfig
+
+    service = RecordingService()
+    reactor = TestReactor(uart_config(tmp_path), service)  # type: ignore[arg-type]
+
+    for window in (math.nan, math.inf, -math.inf):
+        step = build_test_step({"action": "uart_open", "port_id": "dut_uart", "wait_present_s": window})
+        plan = TestConfig(path=str(tmp_path / "plan.yaml"), name="direct", steps=[step])
+        refusal = reactor.preflight(plan)
+
+        if refusal is None or refusal.get("field") != "steps[0].wait_present_s":
+            raise AssertionError("Preflight must reject NaN and both infinities as steps[0].wait_present_s before polling or session start.")
+
+    assert uart_wait_poll_calls == []
+    assert service.calls == []
+
+
 def test_plan_v7_refuses_uart_open_wait_present_s(tmp_path: Path) -> None:
     path = write_test_config(tmp_path, "version: 7\nsteps:\n  - {port_id: dut_uart, action: uart_open, wait_present_s: 0.5}\n")
 

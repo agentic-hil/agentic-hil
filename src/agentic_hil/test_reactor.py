@@ -938,6 +938,19 @@ def validate_test_steps_schema(steps: list[Any], schema: JsonObject, path: str |
             validate_test_steps_schema(nested, schema, path, [*prefix, str(index), "steps"])
 
 
+def _uart_open_wait_contract_issue(step: TestStep) -> JsonObject | None:
+    if step.action != "uart_open":
+        return None
+    wait_s = step.arguments.get("wait_present_s")
+    if isinstance(wait_s, float) and not math.isfinite(wait_s):
+        return {
+            "field_parts": ["wait_present_s"],
+            "summary": "UART wait_present_s must be finite.",
+            "validator": "finite",
+        }
+    return None
+
+
 def defmt_step_contract_issue(document: Mapping[str, Any], schema: JsonObject | None = None) -> JsonObject | None:
     """Return the first invalid field in a defmt-bearing plan step.
 
@@ -1634,6 +1647,8 @@ class StepDevice:
         `load_test_config` already does this for a plan it read; this is the same
         check on the dispatch path, so a step some other caller assembled cannot
         reach a device method carrying arguments the format never allowed."""
+        if contract_issue is None:
+            contract_issue = _uart_open_wait_contract_issue(step)
         if contract_issue is not None:
             result: JsonObject = {
                 "ok": False,
@@ -3442,6 +3457,11 @@ class TestReactor:
         The device supplies its own config-entry name, so a step cannot address
         one entry and reach another, and the reactor does not need to know which
         kind of thing it just asked."""
+        wait_issue = _uart_open_wait_contract_issue(step)
+        if wait_issue is not None:
+            refusal = UartRunner.schema_refusal(None, step, contract_issue=wait_issue)
+            assert refusal is not None
+            return refusal
         if step.action == "defmt_expect" or (step.action == "uart_open" and "defmt" in step.arguments):
             issue = defmt_step_contract_issue(test_step_document(step))
             if issue is not None:
@@ -3850,9 +3870,9 @@ class TestReactor:
         serves its action, which answers for its own config entry, its own
         permissions and its own session. Nothing here is built: see PlanState."""
         located = list(located_test_steps(test_config.steps, StepLocation.top))
-        # Validate every defmt addition before any step can drive hardware.
+        # Validate reactor-specific fields before projecting tool arguments.
         for location, step in located:
-            issue = defmt_step_contract_issue(test_step_document(step))
+            issue = _uart_open_wait_contract_issue(step) or defmt_step_contract_issue(test_step_document(step))
             if issue is not None:
                 refusal = StepDevice.schema_refusal(None, step, contract_issue=issue)
                 details = {
