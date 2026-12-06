@@ -15,7 +15,7 @@ from parameter_rows import check_parameter_rows, parameter_rows
 from support import scaled_time_bound
 from test_flash_capture import Board, BoardBackend
 
-from agentic_hil import comports
+from agentic_hil import comports, test_reactor
 from agentic_hil.backends.gdbdebug import decode_symbol_value
 from agentic_hil.cli import build_parser, entrypoint
 from agentic_hil.config import ConfigError, load_config
@@ -2739,15 +2739,16 @@ def test_uart_open_refuses_a_non_boolean_clean_buffer(tmp_path: Path) -> None:
     assert refused.value.details["validator"] == "type"
 
 
-UART_WAIT_SERIAL = "REACTOR-WAIT-BOARD"
+UART_WAIT_DEVICE = "COM_REACTOR_WAIT"
+UART_WAIT_MATCH = {"device": UART_WAIT_DEVICE, "serial_number": "REACTOR-WAIT-BOARD"}
+UART_WAIT_MISMATCH = {"device": UART_WAIT_DEVICE, "serial_number": "REACTOR-WAIT-OTHER-BOARD"}
 
 
 def run_uart_open_presence_plan(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wait_window: float, serials: tuple[str | None, ...],
-) -> tuple[dict, Board, int]:
-    device = "COM_REACTOR_WAIT"
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wait_window: float, listings: tuple[tuple[JsonObject | None, float], ...],
+) -> tuple[JsonObject, Board, int]:
     config_path = write_config(
-        tmp_path, com_ports_yaml=f"com_ports:\n  dut_uart:\n    device: {device}\n    serial_number: {UART_WAIT_SERIAL}\n",
+        tmp_path, com_ports_yaml=f"com_ports:\n  dut_uart:\n    device: {UART_WAIT_DEVICE}\n    serial_number: {UART_WAIT_MATCH['serial_number']}\n",
     )
     plan_path = write_test_config(
         tmp_path,
@@ -2755,16 +2756,22 @@ def run_uart_open_presence_plan(
     )
     board = Board()
     monkeypatch.setitem(sys.modules, "serial", SimpleNamespace(Serial=board.construct))
-    scripted_serials = iter(serials)
+    scripted_listings = iter(listings)
     listing_reads = 0
+    elapsed_s = 0.0
 
-    def list_ports(tool: str = "com_ports_available") -> dict:
+    def advance_clock(seconds: float) -> None:
+        nonlocal elapsed_s
+        elapsed_s += seconds
+
+    def list_ports(tool: str = "com_ports_available") -> JsonObject:
         nonlocal listing_reads
         listing_reads += 1
-        # The final listing persists for the session start's own identity check.
-        serial = next(scripted_serials, serials[-1])
-        return {"ok": True, "tool": tool, "ports": [] if serial is None else [{"device": device, "serial_number": serial}]}
+        port, duration_s = next(scripted_listings, (None, 0.0))
+        advance_clock(duration_s)
+        return {"ok": True, "tool": tool, "ports": [] if port is None else [port]}
 
+    monkeypatch.setattr(test_reactor, "time", SimpleNamespace(monotonic=lambda: elapsed_s, sleep=advance_clock))
     monkeypatch.setattr(comports, "list_available_com_ports", list_ports)
     config = load_config(str(config_path))
     service = AgenticHILToolService(config)
@@ -2777,7 +2784,8 @@ def run_uart_open_presence_plan(
 
 def test_uart_open_waits_for_matching_port(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     wait_window = scaled_time_bound(2.0)
-    result, board, listing_reads = run_uart_open_presence_plan(tmp_path, monkeypatch, wait_window, (None, None, UART_WAIT_SERIAL))
+    listings = ((None, 0.0), (None, 0.0), (UART_WAIT_MATCH, 0.0), (UART_WAIT_MATCH, 0.0))
+    result, board, listing_reads = run_uart_open_presence_plan(tmp_path, monkeypatch, wait_window, listings)
 
     if result["ok"] is not True:
         raise AssertionError("uart_open did not succeed when the matching port appeared within the window")
@@ -2788,7 +2796,7 @@ def test_uart_open_waits_for_matching_port(tmp_path: Path, monkeypatch: pytest.M
 
 def test_uart_open_wait_times_out_when_port_is_absent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     wait_window = 0.5
-    result, board, _ = run_uart_open_presence_plan(tmp_path, monkeypatch, wait_window, (None,))
+    result, board, _ = run_uart_open_presence_plan(tmp_path, monkeypatch, wait_window, ())
 
     if result.get("error_type") != "com_port_identity_unverified":
         raise AssertionError("uart_open did not report com_port_identity_unverified for a port absent throughout the window")
@@ -2800,7 +2808,7 @@ def test_uart_open_wait_times_out_when_port_is_absent(tmp_path: Path, monkeypatc
 
 def test_uart_open_wait_stops_on_identity_mismatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     wait_window = 10.0
-    result, board, _ = run_uart_open_presence_plan(tmp_path, monkeypatch, wait_window, ("REACTOR-WAIT-OTHER-BOARD",))
+    result, board, _ = run_uart_open_presence_plan(tmp_path, monkeypatch, wait_window, ((UART_WAIT_MISMATCH, 0.0),))
 
     if result.get("error_type") != "com_port_identity_mismatch":
         raise AssertionError("uart_open did not report com_port_identity_mismatch for a different serial number")
@@ -2808,6 +2816,45 @@ def test_uart_open_wait_stops_on_identity_mismatch(tmp_path: Path, monkeypatch: 
     # Allow timing slack up to a quarter of the configured window.
     base_ceiling = min(1.0, wait_window / (4 * scaled_time_bound(1.0)))
     assert result["steps"][0]["result"]["waited_present_s"] < scaled_time_bound(base_ceiling)
+
+
+def test_uart_open_wait_refuses_transient_identity_mismatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    listings = ((UART_WAIT_MISMATCH, 0.0), (UART_WAIT_MATCH, 0.0))
+    result, board, listing_reads = run_uart_open_presence_plan(tmp_path, monkeypatch, 1.0, listings)
+
+    step_result = result["steps"][0]["result"]
+    assert step_result["error_type"] == "com_port_identity_mismatch"
+    assert step_result["waited_present_s"] == 0.0
+    assert listing_reads == 1
+    assert board.opens == 0
+
+
+def test_uart_open_wait_refuses_late_confirmation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    result, board, _ = run_uart_open_presence_plan(tmp_path, monkeypatch, 1.0, ((UART_WAIT_MATCH, 1.25),))
+
+    step_result = result["steps"][0]["result"]
+    assert step_result["error_type"] == "com_port_identity_unverified"
+    assert step_result["identity"]["status"] == "wait_window_elapsed"
+    assert board.opens == 0
+
+
+def test_uart_open_wait_preserves_late_unverified_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    listings = ((None, 0.0), ({"device": UART_WAIT_DEVICE}, 1.25))
+    result, board, _ = run_uart_open_presence_plan(tmp_path, monkeypatch, 1.0, listings)
+
+    step_result = result["steps"][0]["result"]
+    assert step_result["error_type"] == "com_port_identity_unverified"
+    assert step_result["identity"]["status"] == "serial_unknown"
+    assert board.opens == 0
+
+
+def test_uart_open_wait_rechecks_timely_match_before_open(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    listings = ((UART_WAIT_MATCH, 0.125), (UART_WAIT_MISMATCH, 0.0))
+    result, board, listing_reads = run_uart_open_presence_plan(tmp_path, monkeypatch, 1.0, listings)
+
+    assert result["steps"][0]["result"]["error_type"] == "com_port_identity_mismatch"
+    assert listing_reads == 2
+    assert board.opens == 0
 
 
 @pytest.fixture
