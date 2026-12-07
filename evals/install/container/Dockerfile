@@ -161,5 +161,41 @@ USER eval
 WORKDIR /home/eval
 ENTRYPOINT ["/usr/bin/python3", "-m", "evals.install.registration_gate"]
 
+# Plugin install gate: the marketplace route with the locked real Claude Code CLI.
+# Agentic HIL is not installed here. The plugin is installed from a copy of the
+# marketplace, and the only Agentic HIL wheel is built from this checkout stamped
+# with the release the plugin's launch pins. uv is the version and hashes that
+# requirements/container.txt pins, installed into its own tool environment.
+FROM agent-clis AS plugin-gate
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends pipx \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --create-home --user-group --shell /bin/bash eval
+COPY evals/install/container/plugin-gate-requirements.txt /tmp/plugin-gate-requirements.txt
+RUN python3 -m venv /opt/plugin-gate-tools \
+    && /opt/plugin-gate-tools/bin/pip install --no-cache-dir --require-hashes -r /tmp/plugin-gate-requirements.txt \
+    && ln -s /opt/plugin-gate-tools/bin/uv /usr/local/bin/uv \
+    && ln -s /opt/plugin-gate-tools/bin/uvx /usr/local/bin/uvx \
+    && rm /tmp/plugin-gate-requirements.txt
+COPY evals /opt/evals
+COPY pyproject.toml README.md LICENSE /opt/plugin-source/
+COPY src /opt/plugin-source/src
+COPY .claude-plugin /opt/plugin-marketplace/.claude-plugin
+COPY plugins /opt/plugin-marketplace/plugins
+RUN PYTHONPATH=/opt /opt/install-eval-verifier/bin/python -m evals.install.plugin_gate build \
+        --source /opt/plugin-source --marketplace /opt/plugin-marketplace --wheelhouse /opt/plugin-wheels \
+    && rm -rf /opt/plugin-source
+ENV HOME=/home/eval \
+    USERPROFILE=/home/eval \
+    PYTHONPATH=/opt \
+    DISABLE_AUTOUPDATER=1 \
+    UV_OFFLINE=1 \
+    UV_FIND_LINKS=/opt/plugin-wheels \
+    UV_PYTHON_DOWNLOADS=never \
+    PATH=/opt/agent-clis/node_modules/.bin:/usr/local/bin:/usr/bin:/bin
+USER eval
+WORKDIR /home/eval
+ENTRYPOINT ["/usr/bin/python3", "-m", "evals.install.plugin_gate"]
+
 # Preserve the existing evaluation image as the default build target.
 FROM install-eval AS runtime

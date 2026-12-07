@@ -7,7 +7,7 @@ Every hardware action passes a policy gate. The bench owner decides which boards
 ## What the plugin contains
 
 - The `agentic-hil` skill. It tells the agent how to plan a hardware test, run it on the bench and read the evidence.
-- The Agentic HIL MCP server provides the hardware tools. Install it once per user account.
+- The Agentic HIL MCP server, which the plugin starts itself. It provides the hardware tools.
 
 ## Install
 
@@ -18,9 +18,19 @@ Add the marketplace and install the plugin in Claude Code:
 /plugin install agentic-hil@agentic-hil
 ```
 
-Follow the [installation guide](https://github.com/agentic-hil/agentic-hil/blob/master/docs/installation.md) to install the Agentic HIL command and MCP server for your user account on Linux, macOS or Windows. No admin rights are needed.
+Follow the [installation guide](https://github.com/agentic-hil/agentic-hil/blob/master/docs/installation.md) to install the Agentic HIL command for your user account on Linux, macOS or Windows, if you want a persistent install. No admin rights are needed. The plugin does not need this step to start the server.
 
-Restart Claude Code after the installation so that it loads the server.
+Restart Claude Code after the installation so that it starts the server.
+
+## What the plugin runs and fetches
+
+The plugin starts the MCP server with this command, from its `.mcp.json`:
+
+```text
+uvx --from "agentic-hil==0.29.0" agentic-hil mcp-stdio
+```
+
+`uvx` runs Agentic HIL release 0.29.0 from PyPI. The first start downloads it into uv's cache, and later starts reuse that copy. The server needs `uv` on your `PATH` and network access to PyPI on the first start. If you also have Agentic HIL registered for your user account, the plugin's server stands down and that registration serves the tools.
 
 ## Requirements
 

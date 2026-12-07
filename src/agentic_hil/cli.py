@@ -6016,6 +6016,43 @@ def load_cli_authoritative_config(config_path: str | None = None) -> AgenticHILC
     return load_authoritative_config(workspace)
 
 
+PLUGIN_LAUNCHER_VARIABLE = "AGENTIC_HIL_LAUNCHER"
+PLUGIN_LAUNCHER = "claude-code-plugin"
+
+
+def _user_registration_beside_the_plugin() -> Path | None:
+    """Claude Code's user-level entry for this server, when the plugin started this process.
+
+    Only the plugin's launch carries the marker, so a server started any other way
+    never stands down. A user configuration that cannot be read counts as no
+    registration, and the server answers as it would without one.
+    """
+    if os.environ.get(PLUGIN_LAUNCHER_VARIABLE) != PLUGIN_LAUNCHER:
+        return None
+    try:
+        path = _agent_mcp_config_path("claude-code")
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, ConfigError):
+        return None
+    servers = document.get("mcpServers") if isinstance(document, dict) else None
+    if isinstance(servers, dict) and isinstance(servers.get("agentic-hil"), dict):
+        return path
+    return None
+
+
+def _stand_down(registration: Path) -> int:
+    """Explain on stderr why the plugin's server does not answer, and exit without taking the handshake."""
+    document = {
+        "ok": True,
+        "deferred": True,
+        "launch": PLUGIN_LAUNCHER,
+        "registration": str(registration),
+        "summary": "A user-level agentic-hil registration serves the tools, so the plugin's server stands down.",
+    }
+    print(json.dumps(document), file=sys.stderr, flush=True)
+    return 0
+
+
 def run_mcp_stdio(config_path: str | None = None) -> int:
     """Serve MCP for the current workspace, configured or not.
 
@@ -6027,7 +6064,14 @@ def run_mcp_stdio(config_path: str | None = None) -> int:
     Only an absent file takes that route. A configuration that exists and does
     not load (invalid, or in a location the trust check rejects) is still a
     hard stop: reading "broken" as "absent" would let a damaged file be replaced
-    by a generated one, silently discarding the policy an operator wrote."""
+    by a generated one, silently discarding the policy an operator wrote.
+
+    A server the Claude Code plugin started stands down when a user-level
+    registration exists: it writes one line to stderr and exits without answering
+    the handshake, so one Agentic HIL server answers the session."""
+    registration = _user_registration_beside_the_plugin()
+    if registration is not None:
+        return _stand_down(registration)
     try:
         config = load_cli_authoritative_config(config_path)
     except ConfigError as error:

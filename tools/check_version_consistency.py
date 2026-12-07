@@ -483,6 +483,13 @@ def _json_document(root: Path, relative: str) -> dict:
     return json.loads(_read(root, relative))
 
 
+PLUGIN_MCP = "plugins/agentic-hil/.mcp.json"
+PLUGIN_README = "plugins/agentic-hil/README.md"
+PLUGIN_SKILL = "plugins/agentic-hil/skills/agentic-hil/SKILL.md"
+PLUGIN_LAUNCHER_VARIABLE = "AGENTIC_HIL_LAUNCHER"
+PLUGIN_LAUNCHER = "claude-code-plugin"
+
+
 def locations(root: Path) -> list[Location]:
     """Every place the release version has to appear, and what carries it there.
 
@@ -535,11 +542,21 @@ def locations(root: Path) -> list[Location]:
         ),
         Location(
             "plugins/agentic-hil/skills/agentic-hil/SKILL.md",
-            "agentic_hil_version metadata, the pinned install command, and every version stated in the body",
+            "agentic_hil_version metadata, the pinned launch line, and every version stated in the body",
             (
                 _skill_metadata_version(root, "plugins/agentic-hil/skills/agentic-hil/SKILL.md"),
                 *_skill_body_versions(root, "plugins/agentic-hil/skills/agentic-hil/SKILL.md"),
             ),
+        ),
+        Location(
+            PLUGIN_MCP,
+            "the plugin's MCP server launch: the release its uvx command pins",
+            _requirement_pins(root, PLUGIN_MCP) if (root / PLUGIN_MCP).exists() else (),
+        ),
+        Location(
+            PLUGIN_README,
+            "the plugin README's launch line: the release its uvx command pins",
+            _requirement_pins(root, PLUGIN_README),
         ),
         Location(
             "TROUBLESHOOTING.md",
@@ -770,6 +787,41 @@ def unclaimed_pins(root: Path) -> list[str]:
     return found
 
 
+def _plugin_launch_line(version: str) -> str:
+    """The command the plugin's own server starts with, as the skill and the README state it."""
+    return f'uvx --from "agentic-hil=={version}" agentic-hil mcp-stdio'
+
+
+def _plugin_server_problems(root: Path, version: str) -> list[str]:
+    """The plugin's own MCP server is one launch of this release, marked as the plugin's.
+
+    A missing file, a launch that names no release and a launch without the marker
+    are three ways for the plugin to ship a server the release cannot vouch for.
+    The marker is what lets the server stand down beside a user-level registration.
+    """
+    if not (root / PLUGIN_MCP).exists():
+        return [f"{PLUGIN_MCP} is missing: the plugin must ship its own MCP server, pinned to the release"]
+    try:
+        document = _json_document(root, PLUGIN_MCP)
+    except ValueError:
+        return [f"{PLUGIN_MCP} is not valid JSON"]
+    expected = {
+        "mcpServers": {
+            "agentic-hil": {
+                "command": "uvx",
+                "args": ["--from", f"agentic-hil=={version}", "agentic-hil", "mcp-stdio"],
+                "env": {PLUGIN_LAUNCHER_VARIABLE: PLUGIN_LAUNCHER},
+            }
+        }
+    }
+    if document != expected:
+        return [
+            f"{PLUGIN_MCP} must launch agentic-hil=={version} through uvx, marked with "
+            f"{PLUGIN_LAUNCHER_VARIABLE}={PLUGIN_LAUNCHER}"
+        ]
+    return []
+
+
 def contract_problems(root: Path) -> list[str]:
     """The three published manifests, byte for byte against the release contract.
 
@@ -790,20 +842,16 @@ def contract_problems(root: Path) -> list[str]:
     version = release_version(root)
     found = []
 
-    if (root / "plugins/agentic-hil/.mcp.json").exists():
-        found.append("plugin must not persist a portable bare or transient MCP server command")
+    found.extend(_plugin_server_problems(root, version))
 
     project = _project_table(root)
     if project.get("name") != "agentic-hil":
         found.append("Python package name must be agentic-hil")
 
-    plugin_skill = _read(root, "plugins/agentic-hil/skills/agentic-hil/SKILL.md")
-    required_plugin_guidance = [
-        f'uv tool install --upgrade "agentic-hil=={version}"',
-        "agentic-hil setup --agent claude",
-    ]
-    if any(command not in plugin_skill for command in required_plugin_guidance):
-        found.append("plugin skill must pin the persistent package and delegate MCP registration to setup")
+    launch = _plugin_launch_line(version)
+    for label, relative in (("plugin skill", PLUGIN_SKILL), ("plugin README", PLUGIN_README)):
+        if launch not in _read(root, relative):
+            found.append(f"the {label} ({relative}) does not state the plugin launch line: {launch}")
 
     registry = _json_document(root, "server.json")
     expected_registry = {

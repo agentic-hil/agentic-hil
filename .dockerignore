@@ -15,5 +15,10 @@ evals/install/artifacts/
 # And the installer under review, so the same eval can run the file this
 # working tree would publish instead of only the one already published.
 !install.sh
+# The marketplace copy the plugin-gate target installs the plugin from.
+!.claude-plugin/
+!.claude-plugin/**
+!plugins/
+!plugins/**
 **/__pycache__/
 **/*.py[cod]

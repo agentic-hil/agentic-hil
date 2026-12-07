@@ -7482,9 +7482,6 @@ def test_plugin_skill_carries_the_packaged_guidance() -> None:
     body = packaged.split("---\n", 2)[2].strip()
 
     assert body in plugin
-    # What only the plugin can say: it registers no server command of its own.
-    assert 'uv tool install --upgrade "agentic-hil==' in plugin
-    assert "agentic-hil setup --agent claude" in plugin
 
 
 def test_setup_asks_the_agent_to_refuse_writing_the_policy_files(

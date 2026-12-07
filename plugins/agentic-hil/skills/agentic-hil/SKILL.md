@@ -435,14 +435,34 @@ Names: the Python distribution, CLI command, repository URL, and MCP server name
 use `agentic-hil`; Python imports, the pytest plugin, and fixtures use
 `agentic_hil`.
 
-## This plugin ships guidance, not the bridge
+## This plugin starts the server
 
-A portable plugin cannot embed the verified absolute path of a persistent,
-user-local executable, so it registers no MCP server command. The one
-registration is the user-level entry the installer from the installation guide
-writes, so the plugin and the installer never register the server twice. To hold the package at
-exactly this plugin's release instead of the latest one, install that version
-first:
+The plugin starts the Agentic HIL MCP server itself. Claude Code starts it with the
+session, from the command in the plugin's `.mcp.json`, which pins this plugin's release:
+
+```bash
+uvx --from "agentic-hil==0.29.0" agentic-hil mcp-stdio
+```
+
+The first start needs `uv` on the machine, which provides `uvx`, and access to the
+package index, because `uvx` downloads the release into uv's cache. Without `uvx` the
+server does not start: point the user to the [installation guide](https://github.com/agentic-hil/agentic-hil/blob/master/docs/installation.md)
+and ask for a restart once it is in place.
+
+Claude Code lists the server as `plugin:agentic-hil:agentic-hil`. The registration check
+above runs `claude mcp get agentic-hil`, which does not list a plugin server, so look for
+`plugin:agentic-hil:agentic-hil` among the session's MCP servers before you decide that
+the server is missing.
+
+If `agentic-hil` is also registered for your user account, the plugin's server stands
+down: it writes one line to stderr and exits without answering, and the user-level
+registration serves the tools. That is the intended result. Do not try to make the
+plugin's server answer beside it.
+
+For an unattended bench, or a package that must not live in uv's cache, install a
+persistent copy as the installation guide describes, pinned to this release, then
+register it. To hold the package at exactly this plugin's release instead of the latest
+one, install that version first:
 
 ```bash
 uv tool install --upgrade "agentic-hil==0.29.0"
@@ -460,8 +480,7 @@ certificate: UnknownIssuer` is not `uv` being unavailable: it is a
 TLS-intercepting proxy, and the same command with `--system-certs` reads the
 operating system's trust store instead of uv's bundled roots.
 
-**Why `==` here, and what it costs.** This is the one install command in the
-project that pins exactly, because this file *is* the plugin's copy of the
+**Why `==` here, and what it costs.** The plugin's launch pins the same way, because this file *is* the plugin's copy of the
 guidance for this release: a package a release ahead of the plugin answers
 differently from what you are reading. The cost is that `uv` records that exact
 pin, and `uv tool upgrade` (what `agentic-hil upgrade` runs underneath) cannot
@@ -487,7 +506,8 @@ the verified absolute persistent console-script path, and creates the project
 configuration, with every permission granted except the two flashing is
 interlocked against. The first two are available alone as
 `agentic-hil agent-install --agent claude` (user scope), the last as
-`agentic-hil init` (project scope).
+`agentic-hil init` (project scope). The registration `setup` writes is the one the
+plugin's server stands down for.
 
 Writing the agent's own skill directory and MCP registration is what a host's
 permission system is built to stop, so expect it to ask before `setup` runs.

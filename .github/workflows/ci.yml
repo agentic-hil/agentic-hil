@@ -439,6 +439,17 @@ jobs:
           path: evals/install/artifacts/registration-gate/
           if-no-files-found: error
 
+      - name: Verify the plugin installs and loads in Docker with real Claude Code
+        run: python tools/test_plugin_install.py --engine docker --output evals/install/artifacts/plugin-gate
+
+      - name: Upload plugin install gate evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: plugin-install-gate
+          path: evals/install/artifacts/plugin-gate/
+          if-no-files-found: error
+
   # The mean Tool Definition Quality Score of the MCP tools/list, base
   # against head, scored by the pinned model through the pinned Claude Code
   # command line (tools/tdqs). A pull request whose tool definitions are
