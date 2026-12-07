@@ -897,10 +897,56 @@ def test_the_package_must_keep_its_name(tree: Path) -> None:
     assert any("package name" in problem for problem in contract_problems(tree))
 
 
-def test_a_persisted_plugin_mcp_command_is_refused(tree: Path) -> None:
-    (tree / "plugins" / "agentic-hil" / ".mcp.json").write_text("{}", encoding="utf-8")
+PLUGIN_MCP = "plugins/agentic-hil/.mcp.json"
+PLUGIN_SKILL = "plugins/agentic-hil/skills/agentic-hil/SKILL.md"
+PLUGIN_README = "plugins/agentic-hil/README.md"
+PLUGIN_LAUNCHER = "claude-code-plugin"
 
-    assert any("MCP server command" in problem for problem in contract_problems(tree))
+
+@pytest.mark.parametrize("case", ["missing", "unpinned", "unmarked"])
+def test_the_plugin_ships_its_mcp_server_under_the_release_contract(tree: Path, case: str) -> None:
+    """The plugin's own server is a pinned launch of the release, marked as the plugin's.
+
+    Three shapes the shipped file must not take: no file at all, a launch that names
+    no release, and a pinned launch without the marker that tells the server it runs
+    from the plugin. The contract names the file for each of them.
+    """
+    path = tree / PLUGIN_MCP
+    if case == "missing":
+        path.unlink(missing_ok=True)
+    else:
+        server = {"command": "uvx", "args": ["--from", f"agentic-hil=={release_version(tree)}", "agentic-hil", "mcp-stdio"]}
+        if case == "unpinned":
+            server = {
+                "command": "uvx",
+                "args": ["--from", "agentic-hil", "agentic-hil", "mcp-stdio"],
+                "env": {"AGENTIC_HIL_LAUNCHER": PLUGIN_LAUNCHER},
+            }
+        path.write_text(json.dumps({"mcpServers": {"agentic-hil": server}}), encoding="utf-8")
+
+    if not any(PLUGIN_MCP in problem for problem in contract_problems(tree)):
+        raise AssertionError(f"the release contract does not name {PLUGIN_MCP} when it is {case}")
+
+
+@pytest.mark.parametrize("case", ["skill", "readme"])
+def test_the_plugin_documents_must_state_the_launch_line(tree: Path, case: str) -> None:
+    """The plugin skill and README state the launch line the shipped server runs, with its pin.
+
+    The README is not among the copied positions, so it is copied in first. The
+    launch line is removed from the document under test, and the contract has to name
+    that document and the line it must carry.
+    """
+    readme = tree / PLUGIN_README
+    if not readme.exists():
+        readme.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(REPOSITORY_ROOT / PLUGIN_README, readme)
+    document, label = (tree / PLUGIN_SKILL, "plugin skill") if case == "skill" else (readme, "plugin README")
+    lines = document.read_text(encoding="utf-8").splitlines(keepends=True)
+    document.write_text("".join(line for line in lines if "uvx --from" not in line), encoding="utf-8")
+
+    launch_line = f'uvx --from "agentic-hil=={release_version(tree)}" agentic-hil mcp-stdio'
+    if not any(label in problem and launch_line in problem for problem in contract_problems(tree)):
+        raise AssertionError(f"the release contract does not require the {label} to state the plugin launch line")
 
 
 def test_the_shipped_registry_description_fits_the_schema(tree: Path) -> None:

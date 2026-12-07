@@ -189,8 +189,11 @@ uv tool install agentic-hil       # or: pipx install agentic-hil
 
 Never use `pip install --break-system-packages`. Never persist a `uvx`
 invocation, a workspace virtual environment, or a bare `PATH` name as the MCP
-launcher: each resolves anew later, so the program behind the hardware gate
-could change without anyone editing anything.
+launcher, except the Claude Code plugin's own launch: its `.mcp.json` runs `uvx`
+pinned to the plugin's release, and that server stands down while a user-level
+registration serves the tools. [The MCP host guide](mcp-hosts.md) describes it.
+Any other `uvx` launch resolves anew later, so the program behind the hardware
+gate could change without anyone editing anything.
 
 To check a version without installing anything, `uvx --from agentic-hil
 agentic-hil --version` is a diagnostic only.
@@ -230,8 +233,8 @@ release it is already running: nothing was withheld, so neither is a refusal.
 A pin that does hold a newer release back is the one refusal here, exit 1 with
 `upgrade_blocked_by_pin` and the line that reinstalls the installation whole.
 Installing without an exact pin, as the lines above do, keeps that case from
-arising at all; the Claude Code plugin pins on purpose and states the
-consequence where it does.
+arising at all; the Claude Code plugin pins on purpose, in the launch its server
+starts with, and states the consequence where it does.
 
 `restart_required` is true whenever an MCP server started out of this
 installation is still running, on an upgrade that moved and on one that found

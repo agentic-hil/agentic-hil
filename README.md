@@ -41,9 +41,9 @@ A fresh installation gets `agentic-hil[can]` from PyPI. Use `--version <x.y.z>` 
 
 For a guided first run, try [the STM32 starter](https://github.com/agentic-hil/stm32-starter). It has the firmware, test plans, and a planted defect ready for a three-step walkthrough on a Nucleo-F446RE.
 
-Claude Code can also install the skill from the plugin marketplace:
+Claude Code can also install the skill and the MCP server from the plugin marketplace:
 `/plugin marketplace add agentic-hil/agentic-hil`, then `/plugin install agentic-hil@agentic-hil`.
-The plugin carries the skill only. If Agentic HIL is not installed yet, also run the installer line for your system:
+The plugin starts the MCP server itself with `uvx`, pinned to its release, so it needs `uv` on your machine and PyPI access on the first start. For a persistent install, which unattended benches should use, also run the installer line for your system:
 
 ```bash
 curl -LsSf https://agentic-hil.github.io/install.sh | sh
@@ -53,7 +53,7 @@ curl -LsSf https://agentic-hil.github.io/install.sh | sh
 irm https://agentic-hil.github.io/install.ps1 | iex
 ```
 
-Then start a new session. The installer registers the MCP server once, at user level, with a verified absolute executable path outside your repository.
+Then start a new session. The installer registers the MCP server once, at user level, with a verified absolute executable path outside your repository. While that registration exists, the plugin's server stands down, so one Agentic HIL server answers.
 
 See [installation](docs/installation.md) for `cmd.exe`, registering one agent, using your own package manager, setting up an attached bench, optional components, and upgrades. The same installer command can repair an installation when `agentic-hil upgrade` fails. [Troubleshooting](TROUBLESHOOTING.md) covers startup problems.
 

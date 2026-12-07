@@ -7,8 +7,13 @@ the two skill copies, the plugin README, and the repository README.
 
 from __future__ import annotations
 
+import io
+import json
 import re
+import sys
 from pathlib import Path
+
+import pytest
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 
@@ -220,3 +225,96 @@ def test_the_skill_sends_an_unregistered_server_to_agent_install() -> None:
     copies = (PLUGIN_SKILL.read_text(encoding="utf-8"), PACKAGED_SKILL.read_text(encoding="utf-8"))
     if not all(_sends_an_unregistered_server_to_agent_install(text) for text in copies):
         raise AssertionError("the skill does not send an unregistered server to agent-install")
+
+
+PLUGIN_LAUNCHER_VARIABLE = "AGENTIC_HIL_LAUNCHER"
+PLUGIN_LAUNCHER = "claude-code-plugin"
+USER_REGISTRATION = {"type": "stdio", "command": "/opt/agentic-hil/bin/agentic-hil", "args": ["mcp-stdio"]}
+INITIALIZE = (
+    '{"jsonrpc": "2.0", "id": 1, "method": "initialize", '
+    '"params": {"protocolVersion": "2025-06-18", "capabilities": {}, '
+    '"clientInfo": {"name": "plugin-route-test", "version": "0"}}}\n'
+)
+
+
+def _serve_one_handshake(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    launcher: str | None,
+    registration: dict | None,
+) -> tuple[int, str, str]:
+    """Run the stdio server in this process on one initialize request; return its status and both streams.
+
+    The home is the isolated one from tests/conftest.py, so the user configuration
+    written here belongs to this test alone.
+    """
+    from agentic_hil.cli import run_mcp_stdio
+
+    if registration is not None:
+        (Path.home() / ".claude.json").write_text(json.dumps({"mcpServers": {"agentic-hil": registration}}), encoding="utf-8")
+    project = tmp_path / "project"
+    project.mkdir()
+    monkeypatch.chdir(project)
+    if launcher is None:
+        monkeypatch.delenv(PLUGIN_LAUNCHER_VARIABLE, raising=False)
+    else:
+        monkeypatch.setenv(PLUGIN_LAUNCHER_VARIABLE, launcher)
+    stdout, stderr = io.StringIO(), io.StringIO()
+    monkeypatch.setattr(sys, "stdin", io.StringIO(INITIALIZE))
+    monkeypatch.setattr(sys, "stdout", stdout)
+    monkeypatch.setattr(sys, "stderr", stderr)
+    status = run_mcp_stdio()
+    return status, stdout.getvalue(), stderr.getvalue()
+
+
+def _answers_the_handshake(stdout: str) -> bool:
+    lines = stdout.splitlines()
+    if not lines:
+        return False
+    reply = json.loads(lines[0])
+    return isinstance(reply, dict) and reply.get("id") == 1 and "result" in reply
+
+
+def _stderr_documents(stderr: str) -> list[dict]:
+    documents = []
+    for line in stderr.splitlines():
+        try:
+            document = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(document, dict):
+            documents.append(document)
+    return documents
+
+
+def test_the_plugin_launched_server_stands_down_for_a_user_registration(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The plugin's server starts beside a user-level registration and must not answer as a second server.
+
+    Claude Code would otherwise connect the user-level server and the plugin's server,
+    and the user would have two working Agentic HIL servers. The plugin launch marker
+    makes the plugin's server defer: it writes one JSON line that names the user
+    configuration to stderr, exits 0 and never answers initialize.
+    """
+    status, stdout, stderr = _serve_one_handshake(tmp_path, monkeypatch, launcher=PLUGIN_LAUNCHER, registration=USER_REGISTRATION)
+
+    if stdout:
+        raise AssertionError("the plugin-launched server answered the MCP handshake beside a user-level registration")
+    assert status == 0
+    deferred = [document for document in _stderr_documents(stderr) if document.get("deferred") is True]
+    assert deferred, stderr
+    assert ".claude.json" in json.dumps(deferred[0]), deferred[0]
+
+
+def test_without_the_plugin_marker_the_server_answers_beside_a_user_registration(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A server that is not the plugin's keeps answering, whatever user registration exists."""
+    _, stdout, _ = _serve_one_handshake(tmp_path, monkeypatch, launcher=None, registration=USER_REGISTRATION)
+
+    assert _answers_the_handshake(stdout), stdout
+
+
+def test_the_plugin_marker_without_a_user_registration_answers_the_handshake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """With no user registration the plugin's server is the only Agentic HIL server, so it answers."""
+    _, stdout, _ = _serve_one_handshake(tmp_path, monkeypatch, launcher=PLUGIN_LAUNCHER, registration=None)
+
+    assert _answers_the_handshake(stdout), stdout

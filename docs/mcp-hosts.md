@@ -215,6 +215,8 @@ claude mcp add --transport stdio --scope user agentic-hil -- "/absolute/path/to/
 
 Source: [Claude Code MCP documentation](https://code.claude.com/docs/en/mcp).
 
+The Claude Code plugin is a second route with a different launch, not a second registration. Its `.mcp.json` starts the server with `uvx`, pinned to the plugin's release, and sets `AGENTIC_HIL_LAUNCHER=claude-code-plugin` so the server knows the plugin started it. A `uvx` launch runs from uv's cache, which is not an installation boundary, so the pin is what keeps it at one release. The plugin's server stands down while the user-level entry above exists and answers only without one, so a registration made with `setup --agent claude` stays the one server a bench depends on. The server binds the directory Claude Code starts it in, as the launches above do.
+
 ## OpenCode
 
 Add this server to the operator-controlled `~/.config/opencode/opencode.json` and replace `cwd` with the absolute firmware repository root:
