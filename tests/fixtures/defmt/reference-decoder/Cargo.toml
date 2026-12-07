@@ -6,7 +6,7 @@ edition = "2024"
 [dependencies]
 anyhow = "1.0.104"
 defmt-decoder = "=1.2.0"
-serde_json = "1.0.154"
+serde_json = "1.0.157"
 
 [patch.crates-io]
 # crates.io defmt-decoder 1.2.0 pulls in the unmaintained chrono crate through
