@@ -1,0 +1,1798 @@
+{
+  "ok": true,
+  "tool": "test_reactor_run",
+  "name": "HQ741 rpi_pico watchdog after sys_reboot (pr-y)",
+  "test_config_path": "<host>/.agentic-hil/testconfig.yaml",
+  "test_config_sha256": "4d752494927bf5a10ab0260f3fe40ab1d3dfeae6254ea720abc3e910a3771192",
+  "steps": [
+    {
+      "index": 1,
+      "route": "pico_h",
+      "action": "flash",
+      "result": {
+        "ok": true,
+        "tool": "flash_firmware",
+        "backend": "pyocd",
+        "started_at": "2026-12-07T01:57:59.129Z",
+        "finished_at": "2026-12-07T01:58:01.576Z",
+        "elapsed_ms": 2446,
+        "summary": "Firmware flashed. Target was not reset.",
+        "log_path": ".agentic-hil/logs/pyocd-20261207T015759130Z-flash_firmware.log",
+        "artifact": {
+          "source": "path",
+          "path": "runner-firmware/zephyr.elf",
+          "sha256": "de02cf52cf7c454232da5788f6b29dd54b71b609506a8053982bbde3b38bae7b"
+        },
+        "verify": false,
+        "reset_after_flash": false,
+        "side_effect_committed": true,
+        "side_effect_status": "committed",
+        "retry_safe": false,
+        "job_id": "job-03dd4e6fb3fe6141",
+        "submitted_by": "development-runner-4b3a66154a18",
+        "submitted_by_source": "client",
+        "audit_ok": true,
+        "config_in_force": {
+          "path": "<host>/shared-bench-86fd7daf25/config.yaml",
+          "digest_algorithm": "sha256",
+          "digest": "sha256:02990cfa0d606176112fbbe25264468d0634f26be24bdcb862c946b80dbeaa60",
+          "description_source": "startup",
+          "file_state": "unchanged",
+          "file_digest": "sha256:02990cfa0d606176112fbbe25264468d0634f26be24bdcb862c946b80dbeaa60",
+          "diverged_from_file": false,
+          "checked_at": "2026-12-07T01:58:01Z"
+        },
+        "report_path": ".agentic-hil/reports/last-report.json",
+        "lease_id": "e86cd3ff26115a7cd7ad639bb66363f0",
+        "resources": [
+          "debugger-discovery:all",
+          "probe:<probe-serial>"
+        ],
+        "lease_state": "released",
+        "safe_state_confirmed": true,
+        "processes_reaped": true,
+        "cleanup_required": false,
+        "quarantined": false,
+        "cleanup_reasons": [],
+        "quarantine_id": null
+      },
+      "elapsed_ms": 3274
+    },
+    {
+      "index": 2,
+      "route": "pico_h_uart",
+      "action": "uart_open",
+      "result": {
+        "ok": true,
+        "tool": "com_session_start",
+        "port_id": "pico_h_uart",
+        "already_active": false,
+        "session": {
+          "session_active": true,
+          "started_at": "2026-12-07T01:58:01.845Z",
+          "rx_buffer_bytes": 0,
+          "overflow_bytes": 0,
+          "log_path": ".agentic-hil/logs/com-20261207T015801783Z-pico_h_uart.jsonl"
+        },
+        "identity": {
+          "device": "<redacted>",
+          "expected_serial_number": "<redacted>",
+          "expected_from": "com_ports.pico_h_uart.serial_number",
+          "expected_vid": 11914,
+          "expected_pid": 12,
+          "stable_device": "<redacted>",
+          "found_serial_number": "<redacted>",
+          "found_vid": 11914,
+          "found_pid": 12,
+          "status": "confirmed",
+          "summary": "The port behind this entry is the hardware it names."
+        },
+        "summary": "COM port session started.",
+        "side_effect_committed": true,
+        "side_effect_status": "committed",
+        "retry_safe": false,
+        "first_contact_at": "2026-12-07T01:58:01.845Z",
+        "first_contact_by": "serial_open",
+        "lease_id": "8ed904f44bfff066a7450987469928d4",
+        "resources": [
+          "com:serial:<probe-serial>"
+        ],
+        "lease_state": "active",
+        "safe_state_confirmed": false,
+        "processes_reaped": false,
+        "audit_ok": true,
+        "cleanup_required": false,
+        "quarantined": false,
+        "cleanup_reasons": [],
+        "quarantine_id": null,
+        "job_id": "job-03dd4e6fb3fe6141",
+        "submitted_by": "development-runner-4b3a66154a18",
+        "submitted_by_source": "client",
+        "config_in_force": {
+          "path": "<host>/shared-bench-86fd7daf25/config.yaml",
+          "digest_algorithm": "sha256",
+          "digest": "sha256:02990cfa0d606176112fbbe25264468d0634f26be24bdcb862c946b80dbeaa60",
+          "description_source": "startup",
+          "file_state": "unchanged",
+          "file_digest": "sha256:02990cfa0d606176112fbbe25264468d0634f26be24bdcb862c946b80dbeaa60",
+          "diverged_from_file": false,
+          "checked_at": "2026-12-07T01:58:01Z"
+        },
+        "report_path": ".agentic-hil/reports/last-report.json"
+      },
+      "elapsed_ms": 162
+    },
+    {
+      "index": 3,
+      "route": "pico_h",
+      "action": "reset",
+      "result": {
+        "ok": true,
+        "tool": "reset_target",
+        "backend": "pyocd",
+        "started_at": "2026-12-07T01:58:01.969Z",
+        "finished_at": "2026-12-07T01:58:02.702Z",
+        "elapsed_ms": 732,
+        "summary": "Target reset with mode 'run'.",
+        "log_path": ".agentic-hil/logs/pyocd-20261207T015801970Z-reset_target.log",
+        "mode": "run",
+        "side_effect_committed": true,
+        "side_effect_status": "committed",
+        "retry_safe": false,
+        "job_id": "job-03dd4e6fb3fe6141",
+        "submitted_by": "development-runner-4b3a66154a18",
+        "submitted_by_source": "client",
+        "audit_ok": true,
+        "config_in_force": {
+          "path": "<host>/shared-bench-86fd7daf25/config.yaml",
+          "digest_algorithm": "sha256",
+          "digest": "sha256:02990cfa0d606176112fbbe25264468d0634f26be24bdcb862c946b80dbeaa60",
+          "description_source": "startup",
+          "file_state": "unchanged",
+          "file_digest": "sha256:02990cfa0d606176112fbbe25264468d0634f26be24bdcb862c946b80dbeaa60",
+          "diverged_from_file": false,
+          "checked_at": "2026-12-07T01:58:02Z"
+        },
+        "report_path": ".agentic-hil/reports/last-report.json",
+        "lease_id": "dbe9314eebc8437b5a0ae14c1adbd6d5",
+        "resources": [
+          "debugger-discovery:all",
+          "probe:<probe-serial>"
+        ],
+        "lease_state": "released",
+        "safe_state_confirmed": true,
+        "processes_reaped": true,
+        "cleanup_required": false,
+        "quarantined": false,
+        "cleanup_reasons": [],
+        "quarantine_id": null
+      },
+      "elapsed_ms": 875
+    },
+    {
+      "index": 4,
+      "route": "pico_h_uart",
+      "action": "uart_read",
+      "result": {
+        "ok": true,
+        "tool": "test_reactor_run",
+        "summary": "Expected pattern matched the COM port output.",
+        "port_id": "pico_h_uart",
+        "comparator": {
+          "pattern": "(?s)HQ741 B variant=3 .*?HQ741 S variant=3 runs=10\\r?\\n"
+        },
+        "timeout_s": 20.0,
+        "bytes_received": 184,
+        "reads": 1,
+        "matched_text": {
+          "hex": "485137343120422076617269616e743d332063617573653d3078303030303030323820726561736f6e3d3078303030303030303120636869705f72657365743d30783030303030313030206374726c303d30783030356238643830206374726c313d307830303562386438300d0a485137343120532076617269616e743d332072756e733d31300d0a",
+          "text": "HQ741 B variant=3 cause=0x00000028 reason=0x00000001 chip_reset=0x00000100 ctrl0=0x005b8d80 ctrl1=0x005b8d80\r\nHQ741 S variant=3 runs=10\r\n",
+          "encoding": "utf-8"
+        },
+        "matched_text_truncated": false
+      },
+      "elapsed_ms": 24
+    },
+    {
+      "index": 5,
+      "route": "-",
+      "action": "repeat",
+      "iterations": [
+        {
+          "iteration": 1,
+          "steps": [
+            {
+              "index": 1,
+              "route": "pico_h_uart",
+              "action": "uart_read",
+              "result": {
+                "ok": true,
+                "tool": "test_reactor_run",
+                "summary": "Expected pattern matched the COM port output.",
+                "port_id": "pico_h_uart",
+                "comparator": {
+                  "pattern": "(?s)HQ741 A run=[0-9]\\r?\\n.*?HQ741 E run=[0-9] outcome=(?:watchdog_reset|other_reset|no_reset) word=0x[0-9a-f]{8}\\r?\\n"
+                },
+                "timeout_s": 30.0,
+                "bytes_received": 235,
+                "reads": 5,
+                "matched_text": {
+                  "hex": "485137343120412072756e3d300d0a002a2a2a20426f6f74696e67205a6570687972204f53206275696c6420356634643366363334616161202a2a2a0d0a485137343120422076617269616e743d332063617573653d3078303030303030323820726561736f6e3d3078303030303030303120636869705f72657365743d30783030303030313030206374726c303d30783030356238643830206374726c313d307830303562386438300d0a4851373431204f2072756e3d300d0a485137343120452072756e3d30206f7574636f6d653d6e6f5f726573657420776f72643d307830303030383032390d0a",
+                  "text": "HQ741 A run=0\r\n\u0000*** Booting Zephyr OS build 5f4d3f634aaa ***\r\nHQ741 B variant=3 cause=0x00000028 reason=0x00000001 chip_reset=0x00000100 ctrl0=0x005b8d80 ctrl1=0x005b8d80\r\nHQ741 O run=0\r\nHQ741 E run=0 outcome=no_reset word=0x00008029\r\n",
+                  "encoding": "utf-8"
+                },
+                "matched_text_truncated": false
+              },
+              "elapsed_ms": 10013
+            }
+          ]
+        },
+        {
+          "iteration": 2,
+          "steps": [
+            {
+              "index": 1,
+              "route": "pico_h_uart",
+              "action": "uart_read",
+              "result": {
+                "ok": true,
+                "tool": "test_reactor_run",
+                "summary": "Expected pattern matched the COM port output.",
+                "port_id": "pico_h_uart",
+                "comparator": {
+                  "pattern": "(?s)HQ741 A run=[0-9]\\r?\\n.*?HQ741 E run=[0-9] outcome=(?:watchdog_reset|other_reset|no_reset) word=0x[0-9a-f]{8}\\r?\\n"
+                },
+                "timeout_s": 30.0,
+                "bytes_received": 235,
+                "reads": 4,
+                "matched_text": {
+                  "hex": "485137343120412072756e3d310d0a002a2a2a20426f6f74696e67205a6570687972204f53206275696c6420356634643366363334616161202a2a2a0d0a485137343120422076617269616e743d332063617573653d3078303030303030323820726561736f6e3d3078303030303030303120636869705f72657365743d30783030303030313030206374726c303d30783030356238643830206374726c313d307830303562386438300d0a4851373431204f2072756e3d310d0a485137343120452072756e3d31206f7574636f6d653d6e6f5f726573657420776f72643d307830303030383032390d0a",
+                  "text": "HQ741 A run=1\r\n\u0000*** Booting Zephyr OS build 5f4d3f634aaa ***\r\nHQ741 B variant=3 cause=0x00000028 reason=0x00000001 chip_reset=0x00000100 ctrl0=0x005b8d80 ctrl1=0x005b8d80\r\nHQ741 O run=1\r\nHQ741 E run=1 outcome=no_reset word=0x00008029\r\n",
+                  "encoding": "utf-8"
+                },
+                "matched_text_truncated": false
+              },
+              "elapsed_ms": 10117
+            }
+          ]
+        },
+        {
+          "iteration": 3,
+          "steps": [
+            {
+              "index": 1,
+              "route": "pico_h_uart",
+              "action": "uart_read",
+              "result": {
+                "ok": true,
+                "tool": "test_reactor_run",
+                "summary": "Expected pattern matched the COM port output.",
+                "port_id": "pico_h_uart",
+                "comparator": {
+                  "pattern": "(?s)HQ741 A run=[0-9]\\r?\\n.*?HQ741 E run=[0-9] outcome=(?:watchdog_reset|other_reset|no_reset) word=0x[0-9a-f]{8}\\r?\\n"
+                },
+                "timeout_s": 30.0,
+                "bytes_received": 235,
+                "reads": 6,
+                "matched_text": {
+                  "hex": "485137343120412072756e3d320d0a002a2a2a20426f6f74696e67205a6570687972204f53206275696c6420356634643366363334616161202a2a2a0d0a485137343120422076617269616e743d332063617573653d3078303030303030323820726561736f6e3d3078303030303030303120636869705f72657365743d30783030303030313030206374726c303d30783030356238643830206374726c313d307830303562386438300d0a4851373431204f2072756e3d320d0a485137343120452072756e3d32206f7574636f6d653d6e6f5f726573657420776f72643d307830303030383032390d0a",
+                  "text": "HQ741 A run=2\r\n\u0000*** Booting Zephyr OS build 5f4d3f634aaa ***\r\nHQ741 B variant=3 cause=0x00000028 reason=0x00000001 chip_reset=0x00000100 ctrl0=0x005b8d80 ctrl1=0x005b8d80\r\nHQ741 O run=2\r\nHQ741 E run=2 outcome=no_reset word=0x00008029\r\n",
+                  "encoding": "utf-8"
+                },
+                "matched_text_truncated": false
+              },
+              "elapsed_ms": 10148
+            }
+          ]
+        },
+        {
+          "iteration": 4,
+          "steps": [
+            {
+              "index": 1,
+              "route": "pico_h_uart",
+              "action": "uart_read",
+              "result": {
+                "ok": true,
+                "tool": "test_reactor_run",
+                "summary": "Expected pattern matched the COM port output.",
+                "port_id": "pico_h_uart",
+                "comparator": {
+                  "pattern": "(?s)HQ741 A run=[0-9]\\r?\\n.*?HQ741 E run=[0-9] outcome=(?:watchdog_reset|other_reset|no_reset) word=0x[0-9a-f]{8}\\r?\\n"
+                },
+                "timeout_s": 30.0,
+                "bytes_received": 235,
+                "reads": 5,
+                "matched_text": {
+                  "hex": "485137343120412072756e3d330d0a002a2a2a20426f6f74696e67205a6570687972204f53206275696c6420356634643366363334616161202a2a2a0d0a485137343120422076617269616e743d332063617573653d3078303030303030323820726561736f6e3d3078303030303030303120636869705f72657365743d30783030303030313030206374726c303d30783030356238643830206374726c313d307830303562386438300d0a4851373431204f2072756e3d330d0a485137343120452072756e3d33206f7574636f6d653d6e6f5f726573657420776f72643d307830303030383032390d0a",
+                  "text": "HQ741 A run=3\r\n\u0000*** Booting Zephyr OS build 5f4d3f634aaa ***\r\nHQ741 B variant=3 cause=0x00000028 reason=0x00000001 chip_reset=0x00000100 ctrl0=0x005b8d80 ctrl1=0x005b8d80\r\nHQ741 O run=3\r\nHQ741 E run=3 outcome=no_reset word=0x00008029\r\n",
+                  "encoding": "utf-8"
+                },
+                "matched_text_truncated": false
+              },
+              "elapsed_ms": 10097
+            }
+          ]
+        },
+        {
+          "iteration": 5,
+          "steps": [
+            {
+              "index": 1,
+              "route": "pico_h_uart",
+              "action": "uart_read",
+              "result": {
+                "ok": true,
+                "tool": "test_reactor_run",
+                "summary": "Expected pattern matched the COM port output.",
+                "port_id": "pico_h_uart",
+                "comparator": {
+                  "pattern": "(?s)HQ741 A run=[0-9]\\r?\\n.*?HQ741 E run=[0-9] outcome=(?:watchdog_reset|other_reset|no_reset) word=0x[0-9a-f]{8}\\r?\\n"
+                },
+                "timeout_s": 30.0,
+                "bytes_received": 235,
+                "reads": 6,
+                "matched_text": {
+                  "hex": "485137343120412072756e3d340d0a002a2a2a20426f6f74696e67205a6570687972204f53206275696c6420356634643366363334616161202a2a2a0d0a485137343120422076617269616e743d332063617573653d3078303030303030323820726561736f6e3d3078303030303030303120636869705f72657365743d30783030303030313030206374726c303d30783030356238643830206374726c313d307830303562386438300d0a4851373431204f2072756e3d340d0a485137343120452072756e3d34206f7574636f6d653d6e6f5f726573657420776f72643d307830303030383032390d0a",
+                  "text": "HQ741 A run=4\r\n\u0000*** Booting Zephyr OS build 5f4d3f634aaa ***\r\nHQ741 B variant=3 cause=0x00000028 reason=0x00000001 chip_reset=0x00000100 ctrl0=0x005b8d80 ctrl1=0x005b8d80\r\nHQ741 O run=4\r\nHQ741 E run=4 outcome=no_reset word=0x00008029\r\n",
+                  "encoding": "utf-8"
+                },
+                "matched_text_truncated": false
+              },
+              "elapsed_ms": 10174
+            }
+          ]
+        },
+        {
+          "iteration": 6,
+          "steps": [
+            {
+              "index": 1,
+              "route": "pico_h_uart",
+              "action": "uart_read",
+              "result": {
+                "ok": true,
+                "tool": "test_reactor_run",
+                "summary": "Expected pattern matched the COM port output.",
+                "port_id": "pico_h_uart",
+                "comparator": {
+                  "pattern": "(?s)HQ741 A run=[0-9]\\r?\\n.*?HQ741 E run=[0-9] outcome=(?:watchdog_reset|other_reset|no_reset) word=0x[0-9a-f]{8}\\r?\\n"
+                },
+                "timeout_s": 30.0,
+                "bytes_received": 235,
+                "reads": 6,
+                "matched_text": {
+                  "hex": "485137343120412072756e3d350d0a002a2a2a20426f6f74696e67205a6570687972204f53206275696c6420356634643366363334616161202a2a2a0d0a485137343120422076617269616e743d332063617573653d3078303030303030323820726561736f6e3d3078303030303030303120636869705f72657365743d30783030303030313030206374726c303d30783030356238643830206374726c313d307830303562386438300d0a4851373431204f2072756e3d350d0a485137343120452072756e3d35206f7574636f6d653d6e6f5f726573657420776f72643d307830303030383032390d0a",
+                  "text": "HQ741 A run=5\r\n\u0000*** Booting Zephyr OS build 5f4d3f634aaa ***\r\nHQ741 B variant=3 cause=0x00000028 reason=0x00000001 chip_reset=0x00000100 ctrl0=0x005b8d80 ctrl1=0x005b8d80\r\nHQ741 O run=5\r\nHQ741 E run=5 outcome=no_reset word=0x00008029\r\n",
+                  "encoding": "utf-8"
+                },
+                "matched_text_truncated": false
+              },
+              "elapsed_ms": 10141
+            }
+          ]
+        },
+        {
+          "iteration": 7,
+          "steps": [
+            {
+              "index": 1,
+              "route": "pico_h_uart",
+              "action": "uart_read",
+              "result": {
+                "ok": true,
+                "tool": "test_reactor_run",
+                "summary": "Expected pattern matched the COM port output.",
+                "port_id": "pico_h_uart",
+                "comparator": {
+                  "pattern": "(?s)HQ741 A run=[0-9]\\r?\\n.*?HQ741 E run=[0-9] outcome=(?:watchdog_reset|other_reset|no_reset) word=0x[0-9a-f]{8}\\r?\\n"
+                },
+                "timeout_s": 30.0,
+                "bytes_received": 235,
+                "reads": 6,
+                "matched_text": {
+                  "hex": "485137343120412072756e3d360d0a002a2a2a20426f6f74696e67205a6570687972204f53206275696c6420356634643366363334616161202a2a2a0d0a485137343120422076617269616e743d332063617573653d3078303030303030323820726561736f6e3d3078303030303030303120636869705f72657365743d30783030303030313030206374726c303d30783030356238643830206374726c313d307830303562386438300d0a4851373431204f2072756e3d360d0a485137343120452072756e3d36206f7574636f6d653d6e6f5f726573657420776f72643d307830303030383032390d0a",
+                  "text": "HQ741 A run=6\r\n\u0000*** Booting Zephyr OS build 5f4d3f634aaa ***\r\nHQ741 B variant=3 cause=0x00000028 reason=0x00000001 chip_reset=0x00000100 ctrl0=0x005b8d80 ctrl1=0x005b8d80\r\nHQ741 O run=6\r\nHQ741 E run=6 outcome=no_reset word=0x00008029\r\n",
+                  "encoding": "utf-8"
+                },
+                "matched_text_truncated": false
+              },
+              "elapsed_ms": 10215
+            }
+          ]
+        },
+        {
+          "iteration": 8,
+          "steps": [
+            {
+              "index": 1,
+              "route": "pico_h_uart",
+              "action": "uart_read",
+              "result": {
+                "ok": true,
+                "tool": "test_reactor_run",
+                "summary": "Expected pattern matched the COM port output.",
+                "port_id": "pico_h_uart",
+                "comparator": {
+                  "pattern": "(?s)HQ741 A run=[0-9]\\r?\\n.*?HQ741 E run=[0-9] outcome=(?:watchdog_reset|other_reset|no_reset) word=0x[0-9a-f]{8}\\r?\\n"
+                },
+                "timeout_s": 30.0,
+                "bytes_received": 235,
+                "reads": 5,
+                "matched_text": {
+                  "hex": "485137343120412072756e3d370d0a002a2a2a20426f6f74696e67205a6570687972204f53206275696c6420356634643366363334616161202a2a2a0d0a485137343120422076617269616e743d332063617573653d3078303030303030323820726561736f6e3d3078303030303030303120636869705f72657365743d30783030303030313030206374726c303d30783030356238643830206374726c313d307830303562386438300d0a4851373431204f2072756e3d370d0a485137343120452072756e3d37206f7574636f6d653d6e6f5f726573657420776f72643d307830303030383032390d0a",
+                  "text": "HQ741 A run=7\r\n\u0000*** Booting Zephyr OS build 5f4d3f634aaa ***\r\nHQ741 B variant=3 cause=0x00000028 reason=0x00000001 chip_reset=0x00000100 ctrl0=0x005b8d80 ctrl1=0x005b8d80\r\nHQ741 O run=7\r\nHQ741 E run=7 outcome=no_reset word=0x00008029\r\n",
+                  "encoding": "utf-8"
+                },
+                "matched_text_truncated": false
+              },
+              "elapsed_ms": 10006
+            }
+          ]
+        },
+        {
+          "iteration": 9,
+          "steps": [
+            {
+              "index": 1,
+              "route": "pico_h_uart",
+              "action": "uart_read",
+              "result": {
+                "ok": true,
+                "tool": "test_reactor_run",
+                "summary": "Expected pattern matched the COM port output.",
+                "port_id": "pico_h_uart",
+                "comparator": {
+                  "pattern": "(?s)HQ741 A run=[0-9]\\r?\\n.*?HQ741 E run=[0-9] outcome=(?:watchdog_reset|other_reset|no_reset) word=0x[0-9a-f]{8}\\r?\\n"
+                },
+                "timeout_s": 30.0,
+                "bytes_received": 235,
+                "reads": 5,
+                "matched_text": {
+                  "hex": "485137343120412072756e3d380d0a002a2a2a20426f6f74696e67205a6570687972204f53206275696c6420356634643366363334616161202a2a2a0d0a485137343120422076617269616e743d332063617573653d3078303030303030323820726561736f6e3d3078303030303030303120636869705f72657365743d30783030303030313030206374726c303d30783030356238643830206374726c313d307830303562386438300d0a4851373431204f2072756e3d380d0a485137343120452072756e3d38206f7574636f6d653d6e6f5f726573657420776f72643d307830303030383032390d0a",
+                  "text": "HQ741 A run=8\r\n\u0000*** Booting Zephyr OS build 5f4d3f634aaa ***\r\nHQ741 B variant=3 cause=0x00000028 reason=0x00000001 chip_reset=0x00000100 ctrl0=0x005b8d80 ctrl1=0x005b8d80\r\nHQ741 O run=8\r\nHQ741 E run=8 outcome=no_reset word=0x00008029\r\n",
+                  "encoding": "utf-8"
+                },
+                "matched_text_truncated": false
+              },
+              "elapsed_ms": 10179
+            }
+          ]
+        },
+        {
+          "iteration": 10,
+          "steps": [
+            {
+              "index": 1,
+              "route": "pico_h_uart",
+              "action": "uart_read",
+              "result": {
+                "ok": true,
+                "tool": "test_reactor_run",
+                "summary": "Expected pattern matched the COM port output.",
+                "port_id": "pico_h_uart",
+                "comparator": {
+                  "pattern": "(?s)HQ741 A run=[0-9]\\r?\\n.*?HQ741 E run=[0-9] outcome=(?:watchdog_reset|other_reset|no_reset) word=0x[0-9a-f]{8}\\r?\\n"
+                },
+                "timeout_s": 30.0,
+                "bytes_received": 235,
+                "reads": 6,
+                "matched_text": {
+                  "hex": "485137343120412072756e3d390d0a002a2a2a20426f6f74696e67205a6570687972204f53206275696c6420356634643366363334616161202a2a2a0d0a485137343120422076617269616e743d332063617573653d3078303030303030323820726561736f6e3d3078303030303030303120636869705f72657365743d30783030303030313030206374726c303d30783030356238643830206374726c313d307830303562386438300d0a4851373431204f2072756e3d390d0a485137343120452072756e3d39206f7574636f6d653d6e6f5f726573657420776f72643d307830303030383032390d0a",
+                  "text": "HQ741 A run=9\r\n\u0000*** Booting Zephyr OS build 5f4d3f634aaa ***\r\nHQ741 B variant=3 cause=0x00000028 reason=0x00000001 chip_reset=0x00000100 ctrl0=0x005b8d80 ctrl1=0x005b8d80\r\nHQ741 O run=9\r\nHQ741 E run=9 outcome=no_reset word=0x00008029\r\n",
+                  "encoding": "utf-8"
+                },
+                "matched_text_truncated": false
+              },
+              "elapsed_ms": 10111
+            }
+          ]
+        }
+      ],
+      "result": {
+        "ok": true,
+        "tool": "test_reactor_run",
+        "action": "repeat",
+        "summary": "Repeat block ran 10 iteration(s) and ended on its count bound.",
+        "count": 10,
+        "iterations_run": 10,
+        "elapsed_s": 101.251,
+        "exit_reason": "count"
+      },
+      "elapsed_ms": 101251
+    },
+    {
+      "index": 6,
+      "route": "pico_h_uart",
+      "action": "uart_read",
+      "result": {
+        "ok": true,
+        "tool": "test_reactor_run",
+        "summary": "Expected pattern matched the COM port output.",
+        "port_id": "pico_h_uart",
+        "comparator": {
+          "pattern": "HQ741 Z done runs=10 ok=[01]\\r?\\n"
+        },
+        "timeout_s": 15.0,
+        "bytes_received": 27,
+        "reads": 1,
+        "matched_text": {
+          "hex": "4851373431205a20646f6e652072756e733d3130206f6b3d310d0a",
+          "text": "HQ741 Z done runs=10 ok=1\r\n",
+          "encoding": "utf-8"
+        },
+        "matched_text_truncated": false
+      },
+      "elapsed_ms": 1961
+    },
+    {
+      "index": 7,
+      "route": "pico_h_uart",
+      "action": "uart_close",
+      "result": {
+        "ok": true,
+        "tool": "com_session_stop",
+        "port_id": "pico_h_uart",
+        "was_active": true,
+        "session": {
+          "session_active": false,
+          "started_at": "2026-12-07T01:58:01.845Z",
+          "rx_buffer_bytes": 0,
+          "overflow_bytes": 0,
+          "log_path": ".agentic-hil/logs/com-20261207T015801783Z-pico_h_uart.jsonl"
+        },
+        "summary": "COM port session stopped.",
+        "first_contact_at": "2026-12-07T01:58:01.845Z",
+        "first_contact_by": "serial_open",
+        "lease_id": "8ed904f44bfff066a7450987469928d4",
+        "resources": [
+          "com:serial:<probe-serial>"
+        ],
+        "lease_state": "released",
+        "safe_state_confirmed": true,
+        "processes_reaped": true,
+        "audit_ok": true,
+        "cleanup_required": false,
+        "quarantined": false,
+        "cleanup_reasons": [],
+        "quarantine_id": null,
+        "job_id": "job-03dd4e6fb3fe6141",
+        "submitted_by": "development-runner-4b3a66154a18",
+        "submitted_by_source": "client",
+        "config_in_force": {
+          "path": "<host>/shared-bench-86fd7daf25/config.yaml",
+          "digest_algorithm": "sha256",
+          "digest": "sha256:02990cfa0d606176112fbbe25264468d0634f26be24bdcb862c946b80dbeaa60",
+          "description_source": "startup",
+          "file_state": "unchanged",
+          "file_digest": "sha256:02990cfa0d606176112fbbe25264468d0634f26be24bdcb862c946b80dbeaa60",
+          "diverged_from_file": false,
+          "checked_at": "2026-12-07T01:59:46Z"
+        },
+        "report_path": ".agentic-hil/reports/last-report.json"
+      },
+      "elapsed_ms": 92
+    },
+    {
+      "index": 8,
+      "route": "pico_h",
+      "action": "debug_start",
+      "result": {
+        "ok": true,
+        "tool": "debug_start_session",
+        "backend": "pyocd",
+        "started_at": "2026-12-07T01:59:46.184Z",
+        "finished_at": "2026-12-07T01:59:46.947Z",
+        "elapsed_ms": 762,
+        "session": {
+          "session_id": "debug-20261207T015946185Z",
+          "status": "halted",
+          "mode": "attach",
+          "started_at": "2026-12-07T01:59:46.185Z",
+          "artifact": {
+            "source": "path",
+            "path": "runner-firmware/zephyr.elf",
+            "sha256": "de02cf52cf7c454232da5788f6b29dd54b71b609506a8053982bbde3b38bae7b"
+          },
+          "breakpoints": [],
+          "stop_reason": {
+            "stop_reason": "unknown",
+            "backend_stop_reason": "unknown",
+            "frame": {
+              "function": "__ISB",
+              "address": "0x10003b0c",
+              "file": "<host>/Include/cmsis_gcc.h",
+              "line": 175
+            }
+          },
+          "gdb_port": 34161,
+          "load_phase": "target_connected",
+          "firmware_load_status": "not_started"
+        },
+        "artifact": {
+          "source": "path",
+          "path": "runner-firmware/zephyr.elf",
+          "sha256": "de02cf52cf7c454232da5788f6b29dd54b71b609506a8053982bbde3b38bae7b"
+        },
+        "mode": "attach",
+        "gdb_port": 34161,
+        "log_path": ".agentic-hil/logs/gdb-debug-20261207T015946185Z.json",
+        "summary": "Debug session started and target is halted.",
+        "target_ok": true,
+        "target_stop_reason": "unknown",
+        "stop": {
+          "stop_reason": "unknown",
+          "backend_stop_reason": "unknown",
+          "frame": {
+            "function": "__ISB",
+            "address": "0x10003b0c",
+            "file": "<host>/Include/cmsis_gcc.h",
+            "line": 175
+          }
+        },
+        "side_effect_committed": true,
+        "side_effect_status": "committed",
+        "retry_safe": false,
+        "job_id": "job-03dd4e6fb3fe6141",
+        "submitted_by": "development-runner-4b3a66154a18",
+        "submitted_by_source": "client",
+        "audit_ok": true,
+        "config_in_force": {
+          "path": "<host>/shared-bench-86fd7daf25/config.yaml",
+          "digest_algorithm": "sha256",
+          "digest": "sha256:02990cfa0d606176112fbbe25264468d0634f26be24bdcb862c946b80dbeaa60",
+          "description_source": "startup",
+          "file_state": "unchanged",
+          "file_digest": "sha256:02990cfa0d606176112fbbe25264468d0634f26be24bdcb862c946b80dbeaa60",
+          "diverged_from_file": false,
+          "checked_at": "2026-12-07T01:59:46Z"
+        },
+        "report_path": ".agentic-hil/reports/last-report.json",
+        "lease_id": "9e0946214161b86ba13c3591bcce6b4b",
+        "resources": [
+          "debugger-discovery:all",
+          "probe:<probe-serial>"
+        ],
+        "lease_state": "active",
+        "safe_state_confirmed": false,
+        "processes_reaped": false,
+        "cleanup_required": false,
+        "quarantined": false,
+        "cleanup_reasons": [],
+        "quarantine_id": null
+      },
+      "elapsed_ms": 871
+    },
+    {
+      "index": 9,
+      "route": "pico_h",
+      "action": "read_symbol",
+      "result": {
+        "ok": true,
+        "tool": "test_reactor_run",
+        "summary": "The symbol held the expected value.",
+        "debugger": "pico_h",
+        "symbol": "hq741_variant",
+        "address": "0x2000100c",
+        "size_bytes": 4,
+        "resolved_from": "debug_info",
+        "hex": "03000000",
+        "byte_order": "little",
+        "value_unsigned": 3,
+        "value_signed": 3,
+        "comparator": {
+          "equals": 3
+        },
+        "reading": "value_unsigned",
+        "captured_value": 3,
+        "audit_ok": true
+      },
+      "elapsed_ms": 91
+    },
+    {
+      "index": 10,
+      "route": "pico_h",
+      "action": "read_symbol",
+      "result": {
+        "ok": true,
+        "tool": "test_reactor_run",
+        "summary": "The symbol held the expected value.",
+        "debugger": "pico_h",
+        "symbol": "hq741_runs_done",
+        "address": "0x20001008",
+        "size_bytes": 4,
+        "resolved_from": "debug_info",
+        "hex": "0a000000",
+        "byte_order": "little",
+        "value_unsigned": 10,
+        "value_signed": 10,
+        "comparator": {
+          "equals": 10
+        },
+        "reading": "value_unsigned",
+        "captured_value": 10,
+        "audit_ok": true
+      },
+      "elapsed_ms": 110
+    },
+    {
+      "index": 11,
+      "route": "pico_h",
+      "action": "read_symbol",
+      "result": {
+        "ok": true,
+        "tool": "test_reactor_run",
+        "summary": "The symbol held the expected value.",
+        "debugger": "pico_h",
+        "symbol": "hq741_campaign_ok",
+        "address": "0x20001004",
+        "size_bytes": 4,
+        "resolved_from": "debug_info",
+        "hex": "01000000",
+        "byte_order": "little",
+        "value_unsigned": 1,
+        "value_signed": 1,
+        "comparator": {
+          "equals": 1
+        },
+        "reading": "value_unsigned",
+        "captured_value": 1,
+        "audit_ok": true
+      },
+      "elapsed_ms": 106
+    },
+    {
+      "index": 12,
+      "route": "pico_h",
+      "action": "read_symbol",
+      "result": {
+        "ok": true,
+        "tool": "debug_symbol_value",
+        "backend": "pyocd",
+        "symbol": "hq741_run0",
+        "address": "0x20001000",
+        "size_bytes": 4,
+        "resolved_from": "debug_info",
+        "hex": "29800000",
+        "byte_order": "little",
+        "byte_order_from": "elf_header",
+        "value_unsigned": 32809,
+        "value_signed": 32809,
+        "session": {
+          "session_id": "debug-20261207T015946185Z",
+          "status": "halted",
+          "mode": "attach",
+          "started_at": "2026-12-07T01:59:46.185Z",
+          "artifact": {
+            "source": "path",
+            "path": "runner-firmware/zephyr.elf",
+            "sha256": "de02cf52cf7c454232da5788f6b29dd54b71b609506a8053982bbde3b38bae7b"
+          },
+          "breakpoints": [],
+          "stop_reason": {
+            "stop_reason": "unknown",
+            "backend_stop_reason": "unknown",
+            "frame": {
+              "function": "__ISB",
+              "address": "0x10003b0c",
+              "file": "<host>/Include/cmsis_gcc.h",
+              "line": 175
+            }
+          },
+          "gdb_port": 34161,
+          "load_phase": "target_connected",
+          "firmware_load_status": "not_started"
+        },
+        "log_path": ".agentic-hil/logs/gdb-debug-20261207T015946185Z.json",
+        "summary": "Symbol value read from target memory.",
+        "job_id": "job-03dd4e6fb3fe6141",
+        "submitted_by": "development-runner-4b3a66154a18",
+        "submitted_by_source": "client",
+        "audit_ok": true,
+        "config_in_force": {
+          "path": "<host>/shared-bench-86fd7daf25/config.yaml",
+          "digest_algorithm": "sha256",
+          "digest": "sha256:02990cfa0d606176112fbbe25264468d0634f26be24bdcb862c946b80dbeaa60",
+          "description_source": "startup",
+          "file_state": "unchanged",
+          "file_digest": "sha256:02990cfa0d606176112fbbe25264468d0634f26be24bdcb862c946b80dbeaa60",
+          "diverged_from_file": false,
+          "checked_at": "2026-12-07T01:59:47Z"
+        },
+        "report_path": ".agentic-hil/reports/last-report.json",
+        "lease_id": "9e0946214161b86ba13c3591bcce6b4b",
+        "resources": [
+          "debugger-discovery:all",
+          "probe:<probe-serial>"
+        ],
+        "lease_state": "active",
+        "safe_state_confirmed": false,
+        "processes_reaped": false,
+        "cleanup_required": false,
+        "quarantined": false,
+        "cleanup_reasons": [],
+        "quarantine_id": null
+      },
+      "elapsed_ms": 119
+    },
+    {
+      "index": 13,
+      "route": "pico_h",
+      "action": "read_symbol",
+      "result": {
+        "ok": true,
+        "tool": "debug_symbol_value",
+        "backend": "pyocd",
+        "symbol": "hq741_run1",
+        "address": "0x20000ffc",
+        "size_bytes": 4,
+        "resolved_from": "debug_info",
+        "hex": "29800000",
+        "byte_order": "little",
+        "byte_order_from": "elf_header",
+        "value_unsigned": 32809,
+        "value_signed": 32809,
+        "session": {
+          "session_id": "debug-20261207T015946185Z",
+          "status": "halted",
+          "mode": "attach",
+          "started_at": "2026-12-07T01:59:46.185Z",
+          "artifact": {
+            "source": "path",
+            "path": "runner-firmware/zephyr.elf",
+            "sha256": "de02cf52cf7c454232da5788f6b29dd54b71b609506a8053982bbde3b38bae7b"
+          },
+          "breakpoints": [],
+          "stop_reason": {
+            "stop_reason": "unknown",
+            "backend_stop_reason": "unknown",
+            "frame": {
+              "function": "__ISB",
+              "address": "0x10003b0c",
+              "file": "<host>/Include/cmsis_gcc.h",
+              "line": 175
+            }
+          },
+          "gdb_port": 34161,
+          "load_phase": "target_connected",
+          "firmware_load_status": "not_started"
+        },
+        "log_path": ".agentic-hil/logs/gdb-debug-20261207T015946185Z.json",
+        "summary": "Symbol value read from target memory.",
+        "job_id": "job-03dd4e6fb3fe6141",
+        "submitted_by": "development-runner-4b3a66154a18",
+        "submitted_by_source": "client",
+        "audit_ok": true,
+        "config_in_force": {
+          "path": "<host>/shared-bench-86fd7daf25/config.yaml",
+          "digest_algorithm": "sha256",
+          "digest": "sha256:02990cfa0d606176112fbbe25264468d0634f26be24bdcb862c946b80dbeaa60",
+          "description_source": "startup",
+          "file_state": "unchanged",
+          "file_digest": "sha256:02990cfa0d606176112fbbe25264468d0634f26be24bdcb862c946b80dbeaa60",
+          "diverged_from_file": false,
+          "checked_at": "2026-12-07T01:59:47Z"
+        },
+        "report_path": ".agentic-hil/reports/last-report.json",
+        "lease_id": "9e0946214161b86ba13c3591bcce6b4b",
+        "resources": [
+          "debugger-discovery:all",
+          "probe:<probe-serial>"
+        ],
+        "lease_state": "active",
+        "safe_state_confirmed": false,
+        "processes_reaped": false,
+        "cleanup_required": false,
+        "quarantined": false,
+        "cleanup_reasons": [],
+        "quarantine_id": null
+      },
+      "elapsed_ms": 104
+    },
+    {
+      "index": 14,
+      "route": "pico_h",
+      "action": "read_symbol",
+      "result": {
+        "ok": true,
+        "tool": "debug_symbol_value",
+        "backend": "pyocd",
+        "symbol": "hq741_run2",
+        "address": "0x20000ff8",
+        "size_bytes": 4,
+        "resolved_from": "debug_info",
+        "hex": "29800000",
+        "byte_order": "little",
+        "byte_order_from": "elf_header",
+        "value_unsigned": 32809,
+        "value_signed": 32809,
+        "session": {
+          "session_id": "debug-20261207T015946185Z",
+          "status": "halted",
+          "mode": "attach",
+          "started_at": "2026-12-07T01:59:46.185Z",
+          "artifact": {
+            "source": "path",
+            "path": "runner-firmware/zephyr.elf",
+            "sha256": "de02cf52cf7c454232da5788f6b29dd54b71b609506a8053982bbde3b38bae7b"
+          },
+          "breakpoints": [],
+          "stop_reason": {
+            "stop_reason": "unknown",
+            "backend_stop_reason": "unknown",
+            "frame": {
+              "function": "__ISB",
+              "address": "0x10003b0c",
+              "file": "<host>/Include/cmsis_gcc.h",
+              "line": 175
+            }
+          },
+          "gdb_port": 34161,
+          "load_phase": "target_connected",
+          "firmware_load_status": "not_started"
+        },
+        "log_path": ".agentic-hil/logs/gdb-debug-20261207T015946185Z.json",
+        "summary": "Symbol value read from target memory.",
+        "job_id": "job-03dd4e6fb3fe6141",
+        "submitted_by": "development-runner-4b3a66154a18",
+        "submitted_by_source": "client",
+        "audit_ok": true,
+        "config_in_force": {
+          "path": "<host>/shared-bench-86fd7daf25/config.yaml",
+          "digest_algorithm": "sha256",
+          "digest": "sha256:02990cfa0d606176112fbbe25264468d0634f26be24bdcb862c946b80dbeaa60",
+          "description_source": "startup",
+          "file_state": "unchanged",
+          "file_digest": "sha256:02990cfa0d606176112fbbe25264468d0634f26be24bdcb862c946b80dbeaa60",
+          "diverged_from_file": false,
+          "checked_at": "2026-12-07T01:59:47Z"
+        },
+        "report_path": ".agentic-hil/reports/last-report.json",
+        "lease_id": "9e0946214161b86ba13c3591bcce6b4b",
+        "resources": [
+          "debugger-discovery:all",
+          "probe:<probe-serial>"
+        ],
+        "lease_state": "active",
+        "safe_state_confirmed": false,
+        "processes_reaped": false,
+        "cleanup_required": false,
+        "quarantined": false,
+        "cleanup_reasons": [],
+        "quarantine_id": null
+      },
+      "elapsed_ms": 95
+    },
+    {
+      "index": 15,
+      "route": "pico_h",
+      "action": "read_symbol",
+      "result": {
+        "ok": true,
+        "tool": "debug_symbol_value",
+        "backend": "pyocd",
+        "symbol": "hq741_run3",
+        "address": "0x20000ff4",
+        "size_bytes": 4,
+        "resolved_from": "debug_info",
+        "hex": "29800000",
+        "byte_order": "little",
+        "byte_order_from": "elf_header",
+        "value_unsigned": 32809,
+        "value_signed": 32809,
+        "session": {
+          "session_id": "debug-20261207T015946185Z",
+          "status": "halted",
+          "mode": "attach",
+          "started_at": "2026-12-07T01:59:46.185Z",
+          "artifact": {
+            "source": "path",
+            "path": "runner-firmware/zephyr.elf",
+            "sha256": "de02cf52cf7c454232da5788f6b29dd54b71b609506a8053982bbde3b38bae7b"
+          },
+          "breakpoints": [],
+          "stop_reason": {
+            "stop_reason": "unknown",
+            "backend_stop_reason": "unknown",
+            "frame": {
+              "function": "__ISB",
+              "address": "0x10003b0c",
+              "file": "<host>/Include/cmsis_gcc.h",
+              "line": 175
+            }
+          },
+          "gdb_port": 34161,
+          "load_phase": "target_connected",
+          "firmware_load_status": "not_started"
+        },
+        "log_path": ".agentic-hil/logs/gdb-debug-20261207T015946185Z.json",
+        "summary": "Symbol value read from target memory.",
+        "job_id": "job-03dd4e6fb3fe6141",
+        "submitted_by": "development-runner-4b3a66154a18",
+        "submitted_by_source": "client",
+        "audit_ok": true,
+        "config_in_force": {
+          "path": "<host>/shared-bench-86fd7daf25/config.yaml",
+          "digest_algorithm": "sha256",
+          "digest": "sha256:02990cfa0d606176112fbbe25264468d0634f26be24bdcb862c946b80dbeaa60",
+          "description_source": "startup",
+          "file_state": "unchanged",
+          "file_digest": "sha256:02990cfa0d606176112fbbe25264468d0634f26be24bdcb862c946b80dbeaa60",
+          "diverged_from_file": false,
+          "checked_at": "2026-12-07T01:59:47Z"
+        },
+        "report_path": ".agentic-hil/reports/last-report.json",
+        "lease_id": "9e0946214161b86ba13c3591bcce6b4b",
+        "resources": [
+          "debugger-discovery:all",
+          "probe:<probe-serial>"
+        ],
+        "lease_state": "active",
+        "safe_state_confirmed": false,
+        "processes_reaped": false,
+        "cleanup_required": false,
+        "quarantined": false,
+        "cleanup_reasons": [],
+        "quarantine_id": null
+      },
+      "elapsed_ms": 94
+    },
+    {
+      "index": 16,
+      "route": "pico_h",
+      "action": "read_symbol",
+      "result": {
+        "ok": true,
+        "tool": "debug_symbol_value",
+        "backend": "pyocd",
+        "symbol": "hq741_run4",
+        "address": "0x20000ff0",
+        "size_bytes": 4,
+        "resolved_from": "debug_info",
+        "hex": "29800000",
+        "byte_order": "little",
+        "byte_order_from": "elf_header",
+        "value_unsigned": 32809,
+        "value_signed": 32809,
+        "session": {
+          "session_id": "debug-20261207T015946185Z",
+          "status": "halted",
+          "mode": "attach",
+          "started_at": "2026-12-07T01:59:46.185Z",
+          "artifact": {
+            "source": "path",
+            "path": "runner-firmware/zephyr.elf",
+            "sha256": "de02cf52cf7c454232da5788f6b29dd54b71b609506a8053982bbde3b38bae7b"
+          },
+          "breakpoints": [],
+          "stop_reason": {
+            "stop_reason": "unknown",
+            "backend_stop_reason": "unknown",
+            "frame": {
+              "function": "__ISB",
+              "address": "0x10003b0c",
+              "file": "<host>/Include/cmsis_gcc.h",
+              "line": 175
+            }
+          },
+          "gdb_port": 34161,
+          "load_phase": "target_connected",
+          "firmware_load_status": "not_started"
+        },
+        "log_path": ".agentic-hil/logs/gdb-debug-20261207T015946185Z.json",
+        "summary": "Symbol value read from target memory.",
+        "job_id": "job-03dd4e6fb3fe6141",
+        "submitted_by": "development-runner-4b3a66154a18",
+        "submitted_by_source": "client",
+        "audit_ok": true,
+        "config_in_force": {
+          "path": "<host>/shared-bench-86fd7daf25/config.yaml",
+          "digest_algorithm": "sha256",
+          "digest": "sha256:02990cfa0d606176112fbbe25264468d0634f26be24bdcb862c946b80dbeaa60",
+          "description_source": "startup",
+          "file_state": "unchanged",
+          "file_digest": "sha256:02990cfa0d606176112fbbe25264468d0634f26be24bdcb862c946b80dbeaa60",
+          "diverged_from_file": false,
+          "checked_at": "2026-12-07T01:59:47Z"
+        },
+        "report_path": ".agentic-hil/reports/last-report.json",
+        "lease_id": "9e0946214161b86ba13c3591bcce6b4b",
+        "resources": [
+          "debugger-discovery:all",
+          "probe:<probe-serial>"
+        ],
+        "lease_state": "active",
+        "safe_state_confirmed": false,
+        "processes_reaped": false,
+        "cleanup_required": false,
+        "quarantined": false,
+        "cleanup_reasons": [],
+        "quarantine_id": null
+      },
+      "elapsed_ms": 118
+    },
+    {
+      "index": 17,
+      "route": "pico_h",
+      "action": "read_symbol",
+      "result": {
+        "ok": true,
+        "tool": "debug_symbol_value",
+        "backend": "pyocd",
+        "symbol": "hq741_run5",
+        "address": "0x20000fec",
+        "size_bytes": 4,
+        "resolved_from": "debug_info",
+        "hex": "29800000",
+        "byte_order": "little",
+        "byte_order_from": "elf_header",
+        "value_unsigned": 32809,
+        "value_signed": 32809,
+        "session": {
+          "session_id": "debug-20261207T015946185Z",
+          "status": "halted",
+          "mode": "attach",
+          "started_at": "2026-12-07T01:59:46.185Z",
+          "artifact": {
+            "source": "path",
+            "path": "runner-firmware/zephyr.elf",
+            "sha256": "de02cf52cf7c454232da5788f6b29dd54b71b609506a8053982bbde3b38bae7b"
+          },
+          "breakpoints": [],
+          "stop_reason": {
+            "stop_reason": "unknown",
+            "backend_stop_reason": "unknown",
+            "frame": {
+              "function": "__ISB",
+              "address": "0x10003b0c",
+              "file": "<host>/Include/cmsis_gcc.h",
+              "line": 175
+            }
+          },
+          "gdb_port": 34161,
+          "load_phase": "target_connected",
+          "firmware_load_status": "not_started"
+        },
+        "log_path": ".agentic-hil/logs/gdb-debug-20261207T015946185Z.json",
+        "summary": "Symbol value read from target memory.",
+        "job_id": "job-03dd4e6fb3fe6141",
+        "submitted_by": "development-runner-4b3a66154a18",
+        "submitted_by_source": "client",
+        "audit_ok": true,
+        "config_in_force": {
+          "path": "<host>/shared-bench-86fd7daf25/config.yaml",
+          "digest_algorithm": "sha256",
+          "digest": "sha256:02990cfa0d606176112fbbe25264468d0634f26be24bdcb862c946b80dbeaa60",
+          "description_source": "startup",
+          "file_state": "unchanged",
+          "file_digest": "sha256:02990cfa0d606176112fbbe25264468d0634f26be24bdcb862c946b80dbeaa60",
+          "diverged_from_file": false,
+          "checked_at": "2026-12-07T01:59:47Z"
+        },
+        "report_path": ".agentic-hil/reports/last-report.json",
+        "lease_id": "9e0946214161b86ba13c3591bcce6b4b",
+        "resources": [
+          "debugger-discovery:all",
+          "probe:<probe-serial>"
+        ],
+        "lease_state": "active",
+        "safe_state_confirmed": false,
+        "processes_reaped": false,
+        "cleanup_required": false,
+        "quarantined": false,
+        "cleanup_reasons": [],
+        "quarantine_id": null
+      },
+      "elapsed_ms": 112
+    },
+    {
+      "index": 18,
+      "route": "pico_h",
+      "action": "read_symbol",
+      "result": {
+        "ok": true,
+        "tool": "debug_symbol_value",
+        "backend": "pyocd",
+        "symbol": "hq741_run6",
+        "address": "0x20000fe8",
+        "size_bytes": 4,
+        "resolved_from": "debug_info",
+        "hex": "29800000",
+        "byte_order": "little",
+        "byte_order_from": "elf_header",
+        "value_unsigned": 32809,
+        "value_signed": 32809,
+        "session": {
+          "session_id": "debug-20261207T015946185Z",
+          "status": "halted",
+          "mode": "attach",
+          "started_at": "2026-12-07T01:59:46.185Z",
+          "artifact": {
+            "source": "path",
+            "path": "runner-firmware/zephyr.elf",
+            "sha256": "de02cf52cf7c454232da5788f6b29dd54b71b609506a8053982bbde3b38bae7b"
+          },
+          "breakpoints": [],
+          "stop_reason": {
+            "stop_reason": "unknown",
+            "backend_stop_reason": "unknown",
+            "frame": {
+              "function": "__ISB",
+              "address": "0x10003b0c",
+              "file": "<host>/Include/cmsis_gcc.h",
+              "line": 175
+            }
+          },
+          "gdb_port": 34161,
+          "load_phase": "target_connected",
+          "firmware_load_status": "not_started"
+        },
+        "log_path": ".agentic-hil/logs/gdb-debug-20261207T015946185Z.json",
+        "summary": "Symbol value read from target memory.",
+        "job_id": "job-03dd4e6fb3fe6141",
+        "submitted_by": "development-runner-4b3a66154a18",
+        "submitted_by_source": "client",
+        "audit_ok": true,
+        "config_in_force": {
+          "path": "<host>/shared-bench-86fd7daf25/config.yaml",
+          "digest_algorithm": "sha256",
+          "digest": "sha256:02990cfa0d606176112fbbe25264468d0634f26be24bdcb862c946b80dbeaa60",
+          "description_source": "startup",
+          "file_state": "unchanged",
+          "file_digest": "sha256:02990cfa0d606176112fbbe25264468d0634f26be24bdcb862c946b80dbeaa60",
+          "diverged_from_file": false,
+          "checked_at": "2026-12-07T01:59:48Z"
+        },
+        "report_path": ".agentic-hil/reports/last-report.json",
+        "lease_id": "9e0946214161b86ba13c3591bcce6b4b",
+        "resources": [
+          "debugger-discovery:all",
+          "probe:<probe-serial>"
+        ],
+        "lease_state": "active",
+        "safe_state_confirmed": false,
+        "processes_reaped": false,
+        "cleanup_required": false,
+        "quarantined": false,
+        "cleanup_reasons": [],
+        "quarantine_id": null
+      },
+      "elapsed_ms": 107
+    },
+    {
+      "index": 19,
+      "route": "pico_h",
+      "action": "read_symbol",
+      "result": {
+        "ok": true,
+        "tool": "debug_symbol_value",
+        "backend": "pyocd",
+        "symbol": "hq741_run7",
+        "address": "0x20000fe4",
+        "size_bytes": 4,
+        "resolved_from": "debug_info",
+        "hex": "29800000",
+        "byte_order": "little",
+        "byte_order_from": "elf_header",
+        "value_unsigned": 32809,
+        "value_signed": 32809,
+        "session": {
+          "session_id": "debug-20261207T015946185Z",
+          "status": "halted",
+          "mode": "attach",
+          "started_at": "2026-12-07T01:59:46.185Z",
+          "artifact": {
+            "source": "path",
+            "path": "runner-firmware/zephyr.elf",
+            "sha256": "de02cf52cf7c454232da5788f6b29dd54b71b609506a8053982bbde3b38bae7b"
+          },
+          "breakpoints": [],
+          "stop_reason": {
+            "stop_reason": "unknown",
+            "backend_stop_reason": "unknown",
+            "frame": {
+              "function": "__ISB",
+              "address": "0x10003b0c",
+              "file": "<host>/Include/cmsis_gcc.h",
+              "line": 175
+            }
+          },
+          "gdb_port": 34161,
+          "load_phase": "target_connected",
+          "firmware_load_status": "not_started"
+        },
+        "log_path": ".agentic-hil/logs/gdb-debug-20261207T015946185Z.json",
+        "summary": "Symbol value read from target memory.",
+        "job_id": "job-03dd4e6fb3fe6141",
+        "submitted_by": "development-runner-4b3a66154a18",
+        "submitted_by_source": "client",
+        "audit_ok": true,
+        "config_in_force": {
+          "path": "<host>/shared-bench-86fd7daf25/config.yaml",
+          "digest_algorithm": "sha256",
+          "digest": "sha256:02990cfa0d606176112fbbe25264468d0634f26be24bdcb862c946b80dbeaa60",
+          "description_source": "startup",
+          "file_state": "unchanged",
+          "file_digest": "sha256:02990cfa0d606176112fbbe25264468d0634f26be24bdcb862c946b80dbeaa60",
+          "diverged_from_file": false,
+          "checked_at": "2026-12-07T01:59:48Z"
+        },
+        "report_path": ".agentic-hil/reports/last-report.json",
+        "lease_id": "9e0946214161b86ba13c3591bcce6b4b",
+        "resources": [
+          "debugger-discovery:all",
+          "probe:<probe-serial>"
+        ],
+        "lease_state": "active",
+        "safe_state_confirmed": false,
+        "processes_reaped": false,
+        "cleanup_required": false,
+        "quarantined": false,
+        "cleanup_reasons": [],
+        "quarantine_id": null
+      },
+      "elapsed_ms": 100
+    },
+    {
+      "index": 20,
+      "route": "pico_h",
+      "action": "read_symbol",
+      "result": {
+        "ok": true,
+        "tool": "debug_symbol_value",
+        "backend": "pyocd",
+        "symbol": "hq741_run8",
+        "address": "0x20000fe0",
+        "size_bytes": 4,
+        "resolved_from": "debug_info",
+        "hex": "29800000",
+        "byte_order": "little",
+        "byte_order_from": "elf_header",
+        "value_unsigned": 32809,
+        "value_signed": 32809,
+        "session": {
+          "session_id": "debug-20261207T015946185Z",
+          "status": "halted",
+          "mode": "attach",
+          "started_at": "2026-12-07T01:59:46.185Z",
+          "artifact": {
+            "source": "path",
+            "path": "runner-firmware/zephyr.elf",
+            "sha256": "de02cf52cf7c454232da5788f6b29dd54b71b609506a8053982bbde3b38bae7b"
+          },
+          "breakpoints": [],
+          "stop_reason": {
+            "stop_reason": "unknown",
+            "backend_stop_reason": "unknown",
+            "frame": {
+              "function": "__ISB",
+              "address": "0x10003b0c",
+              "file": "<host>/Include/cmsis_gcc.h",
+              "line": 175
+            }
+          },
+          "gdb_port": 34161,
+          "load_phase": "target_connected",
+          "firmware_load_status": "not_started"
+        },
+        "log_path": ".agentic-hil/logs/gdb-debug-20261207T015946185Z.json",
+        "summary": "Symbol value read from target memory.",
+        "job_id": "job-03dd4e6fb3fe6141",
+        "submitted_by": "development-runner-4b3a66154a18",
+        "submitted_by_source": "client",
+        "audit_ok": true,
+        "config_in_force": {
+          "path": "<host>/shared-bench-86fd7daf25/config.yaml",
+          "digest_algorithm": "sha256",
+          "digest": "sha256:02990cfa0d606176112fbbe25264468d0634f26be24bdcb862c946b80dbeaa60",
+          "description_source": "startup",
+          "file_state": "unchanged",
+          "file_digest": "sha256:02990cfa0d606176112fbbe25264468d0634f26be24bdcb862c946b80dbeaa60",
+          "diverged_from_file": false,
+          "checked_at": "2026-12-07T01:59:48Z"
+        },
+        "report_path": ".agentic-hil/reports/last-report.json",
+        "lease_id": "9e0946214161b86ba13c3591bcce6b4b",
+        "resources": [
+          "debugger-discovery:all",
+          "probe:<probe-serial>"
+        ],
+        "lease_state": "active",
+        "safe_state_confirmed": false,
+        "processes_reaped": false,
+        "cleanup_required": false,
+        "quarantined": false,
+        "cleanup_reasons": [],
+        "quarantine_id": null
+      },
+      "elapsed_ms": 187
+    },
+    {
+      "index": 21,
+      "route": "pico_h",
+      "action": "read_symbol",
+      "result": {
+        "ok": true,
+        "tool": "debug_symbol_value",
+        "backend": "pyocd",
+        "symbol": "hq741_run9",
+        "address": "0x20000fdc",
+        "size_bytes": 4,
+        "resolved_from": "debug_info",
+        "hex": "29800000",
+        "byte_order": "little",
+        "byte_order_from": "elf_header",
+        "value_unsigned": 32809,
+        "value_signed": 32809,
+        "session": {
+          "session_id": "debug-20261207T015946185Z",
+          "status": "halted",
+          "mode": "attach",
+          "started_at": "2026-12-07T01:59:46.185Z",
+          "artifact": {
+            "source": "path",
+            "path": "runner-firmware/zephyr.elf",
+            "sha256": "de02cf52cf7c454232da5788f6b29dd54b71b609506a8053982bbde3b38bae7b"
+          },
+          "breakpoints": [],
+          "stop_reason": {
+            "stop_reason": "unknown",
+            "backend_stop_reason": "unknown",
+            "frame": {
+              "function": "__ISB",
+              "address": "0x10003b0c",
+              "file": "<host>/Include/cmsis_gcc.h",
+              "line": 175
+            }
+          },
+          "gdb_port": 34161,
+          "load_phase": "target_connected",
+          "firmware_load_status": "not_started"
+        },
+        "log_path": ".agentic-hil/logs/gdb-debug-20261207T015946185Z.json",
+        "summary": "Symbol value read from target memory.",
+        "job_id": "job-03dd4e6fb3fe6141",
+        "submitted_by": "development-runner-4b3a66154a18",
+        "submitted_by_source": "client",
+        "audit_ok": true,
+        "config_in_force": {
+          "path": "<host>/shared-bench-86fd7daf25/config.yaml",
+          "digest_algorithm": "sha256",
+          "digest": "sha256:02990cfa0d606176112fbbe25264468d0634f26be24bdcb862c946b80dbeaa60",
+          "description_source": "startup",
+          "file_state": "unchanged",
+          "file_digest": "sha256:02990cfa0d606176112fbbe25264468d0634f26be24bdcb862c946b80dbeaa60",
+          "diverged_from_file": false,
+          "checked_at": "2026-12-07T01:59:48Z"
+        },
+        "report_path": ".agentic-hil/reports/last-report.json",
+        "lease_id": "9e0946214161b86ba13c3591bcce6b4b",
+        "resources": [
+          "debugger-discovery:all",
+          "probe:<probe-serial>"
+        ],
+        "lease_state": "active",
+        "safe_state_confirmed": false,
+        "processes_reaped": false,
+        "cleanup_required": false,
+        "quarantined": false,
+        "cleanup_reasons": [],
+        "quarantine_id": null
+      },
+      "elapsed_ms": 216
+    },
+    {
+      "index": 22,
+      "route": "pico_h",
+      "action": "read_symbol",
+      "result": {
+        "ok": true,
+        "tool": "debug_symbol_value",
+        "backend": "pyocd",
+        "symbol": "hq741_time_delta_min",
+        "address": "0x20000fd8",
+        "size_bytes": 4,
+        "resolved_from": "debug_info",
+        "hex": "64000000",
+        "byte_order": "little",
+        "byte_order_from": "elf_header",
+        "value_unsigned": 100,
+        "value_signed": 100,
+        "session": {
+          "session_id": "debug-20261207T015946185Z",
+          "status": "halted",
+          "mode": "attach",
+          "started_at": "2026-12-07T01:59:46.185Z",
+          "artifact": {
+            "source": "path",
+            "path": "runner-firmware/zephyr.elf",
+            "sha256": "de02cf52cf7c454232da5788f6b29dd54b71b609506a8053982bbde3b38bae7b"
+          },
+          "breakpoints": [],
+          "stop_reason": {
+            "stop_reason": "unknown",
+            "backend_stop_reason": "unknown",
+            "frame": {
+              "function": "__ISB",
+              "address": "0x10003b0c",
+              "file": "<host>/Include/cmsis_gcc.h",
+              "line": 175
+            }
+          },
+          "gdb_port": 34161,
+          "load_phase": "target_connected",
+          "firmware_load_status": "not_started"
+        },
+        "log_path": ".agentic-hil/logs/gdb-debug-20261207T015946185Z.json",
+        "summary": "Symbol value read from target memory.",
+        "job_id": "job-03dd4e6fb3fe6141",
+        "submitted_by": "development-runner-4b3a66154a18",
+        "submitted_by_source": "client",
+        "audit_ok": true,
+        "config_in_force": {
+          "path": "<host>/shared-bench-86fd7daf25/config.yaml",
+          "digest_algorithm": "sha256",
+          "digest": "sha256:02990cfa0d606176112fbbe25264468d0634f26be24bdcb862c946b80dbeaa60",
+          "description_source": "startup",
+          "file_state": "unchanged",
+          "file_digest": "sha256:02990cfa0d606176112fbbe25264468d0634f26be24bdcb862c946b80dbeaa60",
+          "diverged_from_file": false,
+          "checked_at": "2026-12-07T01:59:48Z"
+        },
+        "report_path": ".agentic-hil/reports/last-report.json",
+        "lease_id": "9e0946214161b86ba13c3591bcce6b4b",
+        "resources": [
+          "debugger-discovery:all",
+          "probe:<probe-serial>"
+        ],
+        "lease_state": "active",
+        "safe_state_confirmed": false,
+        "processes_reaped": false,
+        "cleanup_required": false,
+        "quarantined": false,
+        "cleanup_reasons": [],
+        "quarantine_id": null
+      },
+      "elapsed_ms": 167
+    },
+    {
+      "index": 23,
+      "route": "pico_h",
+      "action": "read_symbol",
+      "result": {
+        "ok": true,
+        "tool": "debug_symbol_value",
+        "backend": "pyocd",
+        "symbol": "hq741_time_delta_max",
+        "address": "0x20000fd4",
+        "size_bytes": 4,
+        "resolved_from": "debug_info",
+        "hex": "64000000",
+        "byte_order": "little",
+        "byte_order_from": "elf_header",
+        "value_unsigned": 100,
+        "value_signed": 100,
+        "session": {
+          "session_id": "debug-20261207T015946185Z",
+          "status": "halted",
+          "mode": "attach",
+          "started_at": "2026-12-07T01:59:46.185Z",
+          "artifact": {
+            "source": "path",
+            "path": "runner-firmware/zephyr.elf",
+            "sha256": "de02cf52cf7c454232da5788f6b29dd54b71b609506a8053982bbde3b38bae7b"
+          },
+          "breakpoints": [],
+          "stop_reason": {
+            "stop_reason": "unknown",
+            "backend_stop_reason": "unknown",
+            "frame": {
+              "function": "__ISB",
+              "address": "0x10003b0c",
+              "file": "<host>/Include/cmsis_gcc.h",
+              "line": 175
+            }
+          },
+          "gdb_port": 34161,
+          "load_phase": "target_connected",
+          "firmware_load_status": "not_started"
+        },
+        "log_path": ".agentic-hil/logs/gdb-debug-20261207T015946185Z.json",
+        "summary": "Symbol value read from target memory.",
+        "job_id": "job-03dd4e6fb3fe6141",
+        "submitted_by": "development-runner-4b3a66154a18",
+        "submitted_by_source": "client",
+        "audit_ok": true,
+        "config_in_force": {
+          "path": "<host>/shared-bench-86fd7daf25/config.yaml",
+          "digest_algorithm": "sha256",
+          "digest": "sha256:02990cfa0d606176112fbbe25264468d0634f26be24bdcb862c946b80dbeaa60",
+          "description_source": "startup",
+          "file_state": "unchanged",
+          "file_digest": "sha256:02990cfa0d606176112fbbe25264468d0634f26be24bdcb862c946b80dbeaa60",
+          "diverged_from_file": false,
+          "checked_at": "2026-12-07T01:59:48Z"
+        },
+        "report_path": ".agentic-hil/reports/last-report.json",
+        "lease_id": "9e0946214161b86ba13c3591bcce6b4b",
+        "resources": [
+          "debugger-discovery:all",
+          "probe:<probe-serial>"
+        ],
+        "lease_state": "active",
+        "safe_state_confirmed": false,
+        "processes_reaped": false,
+        "cleanup_required": false,
+        "quarantined": false,
+        "cleanup_reasons": [],
+        "quarantine_id": null
+      },
+      "elapsed_ms": 211
+    },
+    {
+      "index": 24,
+      "route": "pico_h",
+      "action": "read_symbol",
+      "result": {
+        "ok": true,
+        "tool": "debug_symbol_value",
+        "backend": "pyocd",
+        "symbol": "hq741_end_ctrl",
+        "address": "0x20000fd0",
+        "size_bytes": 4,
+        "resolved_from": "debug_info",
+        "hex": "808d5b00",
+        "byte_order": "little",
+        "byte_order_from": "elf_header",
+        "value_unsigned": 6000000,
+        "value_signed": 6000000,
+        "session": {
+          "session_id": "debug-20261207T015946185Z",
+          "status": "halted",
+          "mode": "attach",
+          "started_at": "2026-12-07T01:59:46.185Z",
+          "artifact": {
+            "source": "path",
+            "path": "runner-firmware/zephyr.elf",
+            "sha256": "de02cf52cf7c454232da5788f6b29dd54b71b609506a8053982bbde3b38bae7b"
+          },
+          "breakpoints": [],
+          "stop_reason": {
+            "stop_reason": "unknown",
+            "backend_stop_reason": "unknown",
+            "frame": {
+              "function": "__ISB",
+              "address": "0x10003b0c",
+              "file": "<host>/Include/cmsis_gcc.h",
+              "line": 175
+            }
+          },
+          "gdb_port": 34161,
+          "load_phase": "target_connected",
+          "firmware_load_status": "not_started"
+        },
+        "log_path": ".agentic-hil/logs/gdb-debug-20261207T015946185Z.json",
+        "summary": "Symbol value read from target memory.",
+        "job_id": "job-03dd4e6fb3fe6141",
+        "submitted_by": "development-runner-4b3a66154a18",
+        "submitted_by_source": "client",
+        "audit_ok": true,
+        "config_in_force": {
+          "path": "<host>/shared-bench-86fd7daf25/config.yaml",
+          "digest_algorithm": "sha256",
+          "digest": "sha256:02990cfa0d606176112fbbe25264468d0634f26be24bdcb862c946b80dbeaa60",
+          "description_source": "startup",
+          "file_state": "unchanged",
+          "file_digest": "sha256:02990cfa0d606176112fbbe25264468d0634f26be24bdcb862c946b80dbeaa60",
+          "diverged_from_file": false,
+          "checked_at": "2026-12-07T01:59:49Z"
+        },
+        "report_path": ".agentic-hil/reports/last-report.json",
+        "lease_id": "9e0946214161b86ba13c3591bcce6b4b",
+        "resources": [
+          "debugger-discovery:all",
+          "probe:<probe-serial>"
+        ],
+        "lease_state": "active",
+        "safe_state_confirmed": false,
+        "processes_reaped": false,
+        "cleanup_required": false,
+        "quarantined": false,
+        "cleanup_reasons": [],
+        "quarantine_id": null
+      },
+      "elapsed_ms": 236
+    },
+    {
+      "index": 25,
+      "route": "pico_h",
+      "action": "debug_stop",
+      "result": {
+        "ok": true,
+        "tool": "debug_stop_session",
+        "backend": "pyocd",
+        "active": false,
+        "status": "stopped",
+        "safe_state_confirmed": true,
+        "halt_not_confirmed": false,
+        "breakpoints_removed_confirmed": true,
+        "detach_resume_guard_confirmed": true,
+        "session": {
+          "session_id": "debug-20261207T015946185Z",
+          "status": "stopped",
+          "mode": "attach",
+          "started_at": "2026-12-07T01:59:46.185Z",
+          "artifact": {
+            "source": "path",
+            "path": "runner-firmware/zephyr.elf",
+            "sha256": "de02cf52cf7c454232da5788f6b29dd54b71b609506a8053982bbde3b38bae7b"
+          },
+          "breakpoints": [],
+          "stop_reason": {
+            "stop_reason": "unknown",
+            "backend_stop_reason": "unknown",
+            "frame": {
+              "function": "__ISB",
+              "address": "0x10003b0c",
+              "file": "<host>/Include/cmsis_gcc.h",
+              "line": 175
+            }
+          },
+          "gdb_port": 34161,
+          "load_phase": "target_connected",
+          "firmware_load_status": "not_started"
+        },
+        "log_path": ".agentic-hil/logs/gdb-debug-20261207T015946185Z.json",
+        "summary": "Debug session stopped with the target confirmed halted.",
+        "job_id": "job-03dd4e6fb3fe6141",
+        "submitted_by": "development-runner-4b3a66154a18",
+        "submitted_by_source": "client",
+        "audit_ok": true,
+        "config_in_force": {
+          "path": "<host>/shared-bench-86fd7daf25/config.yaml",
+          "digest_algorithm": "sha256",
+          "digest": "sha256:02990cfa0d606176112fbbe25264468d0634f26be24bdcb862c946b80dbeaa60",
+          "description_source": "startup",
+          "file_state": "unchanged",
+          "file_digest": "sha256:02990cfa0d606176112fbbe25264468d0634f26be24bdcb862c946b80dbeaa60",
+          "diverged_from_file": false,
+          "checked_at": "2026-12-07T01:59:49Z"
+        },
+        "report_path": ".agentic-hil/reports/last-report.json",
+        "lease_id": "9e0946214161b86ba13c3591bcce6b4b",
+        "resources": [
+          "debugger-discovery:all",
+          "probe:<probe-serial>"
+        ],
+        "lease_state": "released",
+        "processes_reaped": true,
+        "cleanup_required": false,
+        "quarantined": false,
+        "cleanup_reasons": [],
+        "quarantine_id": null
+      },
+      "elapsed_ms": 293
+    }
+  ],
+  "cleanup": [],
+  "cleanup_ok": true,
+  "cleanup_errors": [],
+  "summary": "Test reactor sequence completed. This run's own report is kept at <host>/runs/run-2b6168cfdaf10d33.json; later runs do not overwrite it.",
+  "run": "run-2b6168cfdaf10d33",
+  "job_id": "job-03dd4e6fb3fe6141",
+  "submitted_by": "development-runner-4b3a66154a18",
+  "submitted_by_source": "client",
+  "audit_ok": true,
+  "config_in_force": {
+    "path": "<host>/shared-bench-86fd7daf25/config.yaml",
+    "digest_algorithm": "sha256",
+    "digest": "sha256:02990cfa0d606176112fbbe25264468d0634f26be24bdcb862c946b80dbeaa60",
+    "description_source": "startup",
+    "file_state": "unchanged",
+    "file_digest": "sha256:02990cfa0d606176112fbbe25264468d0634f26be24bdcb862c946b80dbeaa60",
+    "diverged_from_file": false,
+    "checked_at": "2026-12-07T01:59:49Z"
+  },
+  "report_path": ".agentic-hil/reports/last-report.json",
+  "canonical_report_path": "<host>/runs/run-2b6168cfdaf10d33.json"
+}

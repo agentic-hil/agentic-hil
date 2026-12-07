@@ -1,0 +1,6 @@
+# HQ #741 application options. The variants set them with -D arguments.
+config HQ741_DISABLE_IN_NEW_BOOT
+	bool "Call wdt_disable() in the boot after sys_reboot"
+	default n
+
+source "Kconfig.zephyr"

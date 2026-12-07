@@ -1,0 +1,71 @@
+version: 7
+name: HQ741 rpi_pico watchdog after sys_reboot (pr-y)
+steps:
+  # 1
+  - action: flash
+    debugger: pico_h
+    image_path: validation/hq-741/build/pr-y/zephyr/zephyr.elf
+    reset_after_flash: false
+  # 2
+  - {action: uart_open, port_id: pico_h_uart, clear_buffer: true}
+  # 3
+  - {action: reset, debugger: pico_h, mode: run}
+  # 4 the start boot's banner and the campaign start
+  - action: uart_read
+    port_id: pico_h_uart
+    comparator: {pattern: '(?s)HQ741 B variant=3 .*?HQ741 S variant=3 runs=10\r?\n'}
+    timeout_s: 20
+  # 5 runs 0 to 9, each from its arming record to its end record
+  - action: repeat
+    count: 10
+    steps:
+      - action: uart_read
+        port_id: pico_h_uart
+        comparator: {pattern: '(?s)HQ741 A run=[0-9]\r?\n.*?HQ741 E run=[0-9] outcome=(?:watchdog_reset|other_reset|no_reset) word=0x[0-9a-f]{8}\r?\n'}
+        timeout_s: 30
+  # 6
+  - action: uart_read
+    port_id: pico_h_uart
+    comparator: {pattern: 'HQ741 Z done runs=10 ok=[01]\r?\n'}
+    timeout_s: 15
+  # 7
+  - {action: uart_close, port_id: pico_h_uart}
+  # 8 attach: neither resets nor loads the target (measurement M2)
+  - action: debug_start
+    debugger: pico_h
+    image_path: validation/hq-741/build/pr-y/zephyr/zephyr.elf
+    mode: attach
+  # 9
+  - {action: read_symbol, debugger: pico_h, symbol: hq741_variant, size_bytes: 4, comparator: {equals: 3}}
+  # 10
+  - {action: read_symbol, debugger: pico_h, symbol: hq741_runs_done, size_bytes: 4, comparator: {equals: 10}}
+  # 11
+  - {action: read_symbol, debugger: pico_h, symbol: hq741_campaign_ok, size_bytes: 4, comparator: {equals: 1}}
+  # 12
+  - {action: read_symbol, debugger: pico_h, symbol: hq741_run0, size_bytes: 4}
+  # 13
+  - {action: read_symbol, debugger: pico_h, symbol: hq741_run1, size_bytes: 4}
+  # 14
+  - {action: read_symbol, debugger: pico_h, symbol: hq741_run2, size_bytes: 4}
+  # 15
+  - {action: read_symbol, debugger: pico_h, symbol: hq741_run3, size_bytes: 4}
+  # 16
+  - {action: read_symbol, debugger: pico_h, symbol: hq741_run4, size_bytes: 4}
+  # 17
+  - {action: read_symbol, debugger: pico_h, symbol: hq741_run5, size_bytes: 4}
+  # 18
+  - {action: read_symbol, debugger: pico_h, symbol: hq741_run6, size_bytes: 4}
+  # 19
+  - {action: read_symbol, debugger: pico_h, symbol: hq741_run7, size_bytes: 4}
+  # 20
+  - {action: read_symbol, debugger: pico_h, symbol: hq741_run8, size_bytes: 4}
+  # 21
+  - {action: read_symbol, debugger: pico_h, symbol: hq741_run9, size_bytes: 4}
+  # 22
+  - {action: read_symbol, debugger: pico_h, symbol: hq741_time_delta_min, size_bytes: 4}
+  # 23
+  - {action: read_symbol, debugger: pico_h, symbol: hq741_time_delta_max, size_bytes: 4}
+  # 24
+  - {action: read_symbol, debugger: pico_h, symbol: hq741_end_ctrl, size_bytes: 4}
+  # 25
+  - {action: debug_stop, debugger: pico_h}

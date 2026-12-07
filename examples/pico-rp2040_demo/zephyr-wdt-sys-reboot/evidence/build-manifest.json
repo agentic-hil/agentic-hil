@@ -1,0 +1,150 @@
+{
+  "board": "rpi_pico",
+  "observed_on": "2026-12-07",
+  "observations": [
+    {
+      "item": "PR #128135: head, base, title, commit count, changed files",
+      "endpoints": [
+        "GET https://api.github.com/repos/zephyrproject-rtos/zephyr/pulls/128135",
+        "GET https://api.github.com/repos/zephyrproject-rtos/zephyr/pulls/128135/commits",
+        "GET https://api.github.com/repos/zephyrproject-rtos/zephyr/pulls/128135/files"
+      ],
+      "result": "head 73c44492893b7e70280f2d21e13f658b8e030487 (one commit, parent df7ac29b3886d29eacd0975e16e9c84187534c20); title 'drivers: watchdog: rpi_pico: handle a watchdog left running at boot'; state open; 2 files: drivers/watchdog/Kconfig.rpi_pico (+1/-0) and drivers/watchdog/wdt_rpi_pico.c (+19/-2)"
+    },
+    {
+      "item": "zephyr 5f4d3f634aaa90ad54f2f53be2f8789acfed3b00 (build base)",
+      "endpoints": [
+        "GET https://api.github.com/repos/zephyrproject-rtos/zephyr/commits/5f4d3f634aaa90ad54f2f53be2f8789acfed3b00",
+        "GET https://api.github.com/repos/zephyrproject-rtos/zephyr/compare/5f4d3f634aaa90ad54f2f53be2f8789acfed3b00...fd3e8135dc0a70df86397f514b91455da911a3c2"
+      ],
+      "result": "the commit exists (committed 2026-12-04T17:17:01Z); it is an ancestor of the main head observed on 2026-12-07, fd3e8135dc0a70df86397f514b91455da911a3c2 (ahead by 98, behind by 0)"
+    },
+    {
+      "item": "guidelines commit 10ad2f5634d0a50756dc7c75bdcdd56b093bf433 (pinned by the issue)",
+      "endpoints": [
+        "GET https://api.github.com/repos/zephyrproject-rtos/zephyr/commits/10ad2f5634d0a50756dc7c75bdcdd56b093bf433",
+        "GET https://github.com/zephyrproject-rtos/zephyr/blob/10ad2f5634d0a50756dc7c75bdcdd56b093bf433/doc/contribute/guidelines.rst"
+      ],
+      "result": "the full SHA is 10ad2f5634d0a50756dc7c75bdcdd56b093bf433 (committed 2026-11-27T16:02:15Z, 'doc: project: define issue types in one place'); the 'AI Coding Assistants' section says AI agents must not add Signed-off-by, and that Assisted-by takes the form 'Assisted-by: [Agent Name]:[Model Version] [Tool1] [Tool2]'"
+    },
+    {
+      "item": "RP2040 reboot path at 5f4d3f634aaa90ad54f2f53be2f8789acfed3b00",
+      "endpoints": [
+        "GET https://github.com/zephyrproject-rtos/zephyr/blob/5f4d3f634aaa90ad54f2f53be2f8789acfed3b00/arch/arm/core/cortex_m/scb.c",
+        "GET https://github.com/zephyrproject-rtos/zephyr/blob/5f4d3f634aaa90ad54f2f53be2f8789acfed3b00/soc/raspberrypi/rpi_pico/common/soc.c",
+        "GET https://api.github.com/repos/zephyrproject-rtos/zephyr/contents/soc/raspberrypi/rpi_pico/rp2040?ref=5f4d3f634aaa90ad54f2f53be2f8789acfed3b00",
+        "GET https://api.github.com/repos/zephyrproject-rtos/zephyr/contents/soc/raspberrypi/rpi_pico/common?ref=5f4d3f634aaa90ad54f2f53be2f8789acfed3b00"
+      ],
+      "result": "arch/arm/core/cortex_m/scb.c defines the weak sys_arch_reboot(int type), which calls NVIC_SystemReset(). soc/raspberrypi/rpi_pico/common/soc.c defines no reboot function (only panic()). soc/raspberrypi/rpi_pico/rp2040 has no soc.c and no reboot- or watchdog-named file. Not searched: the whole tree and modules/hal_rpi_pico, so the absence of any other strong definition is not established."
+    },
+    {
+      "item": "frozen gate execution 3d229b784dd74cc5b64139add746fe97 (evidence copy, sha256 fe88341f529b628fa62cb27f1ad1ef0a6f3c1697dd021f33a4eb976d6d835021)",
+      "result": "gate checks 4 to 9 (builds of the six variants) passed; checks 10 to 15 (the six plans on pico_h) passed with exit code 0; check 16 (tests) failed because the readings and results it reads did not exist yet"
+    }
+  ],
+  "trees": {
+    "main": {
+      "zephyr": "5f4d3f634aaa90ad54f2f53be2f8789acfed3b00",
+      "dirty_files": 0,
+      "main_head_observed_2026_12_07": "fd3e8135dc0a70df86397f514b91455da911a3c2"
+    },
+    "pr128135": {
+      "base": "5f4d3f634aaa90ad54f2f53be2f8789acfed3b00",
+      "dirty_files": 2,
+      "pr_head": "73c44492893b7e70280f2d21e13f658b8e030487",
+      "pr_parent": "df7ac29b3886d29eacd0975e16e9c84187534c20",
+      "pr_title": "drivers: watchdog: rpi_pico: handle a watchdog left running at boot",
+      "pr_commits": 1
+    }
+  },
+  "guidelines": {
+    "commit": "10ad2f5634d0a50756dc7c75bdcdd56b093bf433",
+    "read_on": "2026-12-07",
+    "assisted_by_format": "Assisted-by: [Agent Name]:[Model Version] [Tool1] [Tool2]"
+  },
+  "toolchain": {
+    "zephyr_sdk": "1.0.1",
+    "gcc": "14.3.0",
+    "zephyr_version": "4.5.99",
+    "source": "gate evidence copy: 'Found toolchain: zephyr 1.0.1', 'The C compiler identification is GNU 14.3.0', 'Zephyr version: 4.5.99 ... build: 5f4d3f634aaa'"
+  },
+  "modules": [
+    {
+      "name": "hal_rpi_pico",
+      "revision": "2e9dbf14fa",
+      "source": "gate evidence copy, module banner: 'modules hal_rpi_pico 2e9dbf14fa, cmsis_6 1c1840af7a'"
+    },
+    {
+      "name": "cmsis_6",
+      "revision": "1c1840af7a",
+      "source": "gate evidence copy, module banner: 'modules hal_rpi_pico 2e9dbf14fa, cmsis_6 1c1840af7a'"
+    }
+  ],
+  "variants": {
+    "main": {
+      "tree": "main",
+      "args": [],
+      "elf_sha256": "8fcf7b21bc1ea751b009507c582a367a0add009806bbb29e18253e2473065204",
+      "elf_sha256_source": "flash step artifact sha256 reported by frozen gate execution 3d229b784dd74cc5b64139add746fe97, plan check 10 (runner-firmware/zephyr.elf, mapped from validation/hq-741/build/main/zephyr/zephyr.elf)",
+      "worktree_flash_job": "job-e9bc9af5f1e7da85",
+      "worktree_flash_artifact_sha256": "8fcf7b21bc1ea751b009507c582a367a0add009806bbb29e18253e2473065204",
+      "elf_sha256_verified_in_worktree": true,
+      "elf_sha256_verified_note": "bench flash receipt of a development job (flash only, reset_after_flash false) hashes the file uploaded from validation/hq-741/build/main/zephyr/zephyr.elf; equal to elf_sha256"
+    },
+    "main-disable": {
+      "tree": "main",
+      "args": ["-DCONFIG_HQ741_DISABLE_IN_NEW_BOOT=y"],
+      "elf_sha256": "7c4643a214c1785675cc70d4c2d7376c701d46a49d6f75bd13346cbb0abbbb0d",
+      "elf_sha256_source": "flash step artifact sha256 reported by frozen gate execution 3d229b784dd74cc5b64139add746fe97, plan check 11 (runner-firmware/zephyr.elf, mapped from validation/hq-741/build/main-disable/zephyr/zephyr.elf)",
+      "worktree_flash_job": "job-4735f4f4ce5161a5",
+      "worktree_flash_artifact_sha256": "7c4643a214c1785675cc70d4c2d7376c701d46a49d6f75bd13346cbb0abbbb0d",
+      "elf_sha256_verified_in_worktree": true,
+      "elf_sha256_verified_note": "bench flash receipt of a development job (flash only, reset_after_flash false) hashes the file uploaded from validation/hq-741/build/main-disable/zephyr/zephyr.elf; equal to elf_sha256"
+    },
+    "pr-n": {
+      "tree": "pr128135",
+      "args": ["-DCONFIG_WDT_DISABLE_AT_BOOT=n"],
+      "elf_sha256": "e27c80533e045081cafc0b567270b7871b6d37f96f49d798a2f61d4e700cc76e",
+      "elf_sha256_source": "flash step artifact sha256 reported by frozen gate execution 3d229b784dd74cc5b64139add746fe97, plan check 12 (runner-firmware/zephyr.elf, mapped from validation/hq-741/build/pr-n/zephyr/zephyr.elf)",
+      "worktree_flash_job": "job-004596e53de75516",
+      "worktree_flash_artifact_sha256": "e27c80533e045081cafc0b567270b7871b6d37f96f49d798a2f61d4e700cc76e",
+      "elf_sha256_verified_in_worktree": true,
+      "elf_sha256_verified_note": "bench flash receipt of a development job (flash only, reset_after_flash false) hashes the file uploaded from validation/hq-741/build/pr-n/zephyr/zephyr.elf; equal to elf_sha256"
+    },
+    "pr-n-disable": {
+      "tree": "pr128135",
+      "args": ["-DCONFIG_WDT_DISABLE_AT_BOOT=n", "-DCONFIG_HQ741_DISABLE_IN_NEW_BOOT=y"],
+      "elf_sha256": "2688d0e0f4f8fdc63acb72c9c4aab04ca857486e897c722bbd44d0338a693c0c",
+      "elf_sha256_source": "flash step artifact sha256 reported by frozen gate execution 3d229b784dd74cc5b64139add746fe97, plan check 13 (runner-firmware/zephyr.elf, mapped from validation/hq-741/build/pr-n-disable/zephyr/zephyr.elf)",
+      "worktree_flash_job": "job-50b5e816804d692b",
+      "worktree_flash_artifact_sha256": "2688d0e0f4f8fdc63acb72c9c4aab04ca857486e897c722bbd44d0338a693c0c",
+      "elf_sha256_verified_in_worktree": true,
+      "elf_sha256_verified_note": "bench flash receipt of a development job (flash only, reset_after_flash false) hashes the file uploaded from validation/hq-741/build/pr-n-disable/zephyr/zephyr.elf; equal to elf_sha256"
+    },
+    "pr-y": {
+      "tree": "pr128135",
+      "args": ["-DCONFIG_WDT_DISABLE_AT_BOOT=y"],
+      "elf_sha256": "de02cf52cf7c454232da5788f6b29dd54b71b609506a8053982bbde3b38bae7b",
+      "elf_sha256_source": "flash step artifact sha256 reported by frozen gate execution 3d229b784dd74cc5b64139add746fe97, plan check 14 (runner-firmware/zephyr.elf, mapped from validation/hq-741/build/pr-y/zephyr/zephyr.elf)",
+      "worktree_flash_job": "job-d17ae6d70556481b",
+      "worktree_flash_artifact_sha256": "de02cf52cf7c454232da5788f6b29dd54b71b609506a8053982bbde3b38bae7b",
+      "elf_sha256_verified_in_worktree": true,
+      "elf_sha256_verified_note": "bench flash receipt of a development job (flash only, reset_after_flash false) hashes the file uploaded from validation/hq-741/build/pr-y/zephyr/zephyr.elf; equal to elf_sha256"
+    },
+    "pr-y-disable": {
+      "tree": "pr128135",
+      "args": ["-DCONFIG_WDT_DISABLE_AT_BOOT=y", "-DCONFIG_HQ741_DISABLE_IN_NEW_BOOT=y"],
+      "elf_sha256": "6d1a3d68f617a275fd7d3df31b014921f6bd2a837377692bbdf08868a59de7fe",
+      "elf_sha256_source": "flash step artifact sha256 reported by frozen gate execution 3d229b784dd74cc5b64139add746fe97, plan check 15 (runner-firmware/zephyr.elf, mapped from validation/hq-741/build/pr-y-disable/zephyr/zephyr.elf)",
+      "worktree_flash_job": "job-cdcc9ca83f94930d",
+      "worktree_flash_artifact_sha256": "6d1a3d68f617a275fd7d3df31b014921f6bd2a837377692bbdf08868a59de7fe",
+      "elf_sha256_verified_in_worktree": true,
+      "elf_sha256_verified_note": "bench flash receipt of a development job (flash only, reset_after_flash false) hashes the file uploaded from validation/hq-741/build/pr-y-disable/zephyr/zephyr.elf; equal to elf_sha256"
+    }
+  },
+  "authoring_image": {
+    "note": "development image of the firmware on the main tree; not one of the six variants and not evidence",
+    "path": "validation/hq-741/build/authoring/zephyr/zephyr.elf",
+    "sha256": "f3ad416a58d54f79be78ceb4fbf9d663acbb37ede000bb2985a28b5c7302548f"
+  }
+}
