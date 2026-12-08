@@ -16,6 +16,9 @@ from pathlib import Path
 from textwrap import dedent
 
 import pytest
+from packaging.markers import Marker
+from packaging.requirements import Requirement
+from packaging.version import Version
 
 from tools import check_sbom_lock as checker
 
@@ -194,3 +197,63 @@ def test_sbom_checker_test_is_excluded_from_the_source_distribution() -> None:
         raise AssertionError("The source distribution includes the repository-only SBOM checker test")
     image_exclusion = manifest.index("exclude tests/test_check_image_pip_locks.py")
     assert abs(manifest.index(exclusion) - image_exclusion) == 1
+
+
+SBOM_INPUT = ROOT / "requirements" / "sbom.in"
+SBOM_LOCK = ROOT / "requirements" / "sbom.txt"
+# The Python versions the rpds-py requirement is judged on. 3.10 keeps the older
+# line; 3.11 and the release Python 3.15 take the 2026 line.
+OLDER_PYTHON = {"python_version": "3.10", "python_full_version": "3.10.0"}
+NEWER_PYTHONS = (
+    {"python_version": "3.11", "python_full_version": "3.11.0"},
+    {"python_version": "3.15", "python_full_version": "3.15.0"},
+)
+
+
+def _without_continuation(text: str) -> str:
+    return text.strip().removesuffix("\\").strip()
+
+
+def _input_requires_2026_from_3_11() -> bool:
+    lines = [line.strip() for line in SBOM_INPUT.read_text(encoding="utf-8").splitlines()]
+    requirements = [Requirement(line) for line in lines if line and not line.startswith("#")]
+    floors = [requirement for requirement in requirements if requirement.name.lower() == "rpds-py"]
+    if len(floors) != 1 or floors[0].marker is None:
+        return False
+    floor = floors[0]
+    marker = floor.marker
+    return (
+        not marker.evaluate(OLDER_PYTHON)
+        and all(marker.evaluate(environment) for environment in NEWER_PYTHONS)
+        and floor.specifier.contains("2026.9.1")
+        and not floor.specifier.contains("2026.9.0")
+        and not floor.specifier.contains("0.30.0")
+    )
+
+
+def _lock_pins_2026_from_3_11() -> bool:
+    pins = []
+    for line in SBOM_LOCK.read_text(encoding="utf-8").splitlines():
+        if line.startswith("rpds-py=="):
+            head, _, marker_text = line.partition(";")
+            pinned = Version(_without_continuation(head).removeprefix("rpds-py=="))
+            condition = _without_continuation(marker_text)
+            pins.append((pinned, Marker(condition) if condition else None))
+    for environment in NEWER_PYTHONS:
+        applicable = [pinned for pinned, marker in pins if marker is None or marker.evaluate(environment)]
+        if len(applicable) != 1 or applicable[0] < Version("2026"):
+            return False
+    return True
+
+
+def test_sbom_input_requires_rpds_py_2026_from_python_3_11_and_the_lock_pins_it() -> None:
+    """The split is an input, so no resolver can fold the lock back to rpds-py 0.30.0.
+
+    rpds-py 0.30.0 publishes no wheel for the release Python (3.15). The input must
+    require the 2026 line from Python 3.11 on and leave Python 3.10 out of it, and the
+    lock must pin a 2026 or newer rpds-py for every Python from 3.11 on.
+    """
+    if not _input_requires_2026_from_3_11():
+        raise AssertionError("requirements/sbom.in does not require rpds-py>=2026.9.1 for Python 3.11 and later")
+    if not _lock_pins_2026_from_3_11():
+        raise AssertionError("requirements/sbom.txt does not pin rpds-py 2026 or later for python_full_version >= '3.11'")
