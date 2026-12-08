@@ -15,9 +15,11 @@ stream-json output.
   one, and the plugin's server stands down.
 
 Run with no arguments as the container entry point. It prints one line,
-PLUGIN_GATE=<json>, and exits 0 only when both cases pass. The `build` subcommand
-stamps a copy of the source with the release the plugin's launch pins and writes the
-wheelhouse; the image build runs it once.
+PLUGIN_GATE=<json>, and exits 0 only when both cases pass. No uv or other registry
+launcher is in the image: the plugin's server is the copy bundled in its own folder,
+and its dependencies are the hash-checked wheels that the plugin's server/requirements.txt
+names. The `build` subcommand writes the wheelhouse from the checkout as it stands, and
+those wheels; the image build runs it once.
 """
 
 from __future__ import annotations
@@ -49,7 +51,6 @@ MARKETPLACE = Path("/opt/plugin-marketplace")
 WHEELHOUSE = Path("/opt/plugin-wheels")
 CASE_ROOT = Path("/home/eval/plugin-cases")
 EXPECTED_TOOLS = Path(__file__).with_name("tools.list.expected")
-REQUIREMENTS = Path(__file__).resolve().parent / "container" / "requirements.txt"
 PROMPT = f"Call {TOOL} once, then reply with the word done."
 MODEL = "plugin-gate-scripted"
 COMMAND_TIMEOUT_S = 600
@@ -86,44 +87,43 @@ def launch_server(marketplace: Path = MARKETPLACE) -> dict:
     return document["mcpServers"][SERVER]
 
 
-def pinned_release(server: dict) -> str:
-    """The release the launch command pins. It is read from the command, so no version is written into the gate."""
-    prefix = f"{PLUGIN}=="
-    args = server.get("args") or []
-    pins = [argument.removeprefix(prefix) for argument in args if isinstance(argument, str) and argument.startswith(prefix)]
-    require(len(pins) == 1, f"the launch command does not pin one {PLUGIN} release: {args}")
-    return pins[0]
+def plugin_requirements(marketplace: Path) -> Path:
+    """The hash-locked dependency list the plugin's first start installs, from the copy the image installs the plugin from."""
+    return marketplace / "plugins" / PLUGIN / "server" / "requirements.txt"
 
 
-def the_wheel(release: str) -> Path:
+def the_wheel() -> Path:
+    """The Agentic HIL wheel of the checkout, as the build made it. The user-level install takes it."""
     wheels = sorted(WHEELHOUSE.glob("agentic_hil-*.whl"))
     require(len(wheels) == 1, f"expected one agentic_hil wheel in the wheelhouse, found {len(wheels)}")
-    require(wheels[0].name.startswith(f"agentic_hil-{release}-"), f"the wheelhouse holds {wheels[0].name}, not release {release}")
     return wheels[0]
 
 
-def stamp(path: Path, pattern: str, replacement: str) -> None:
-    text, count = re.subn(pattern, lambda _match: replacement, path.read_text(encoding="utf-8"), count=1, flags=re.MULTILINE)
-    require(count == 1, f"{path.name} has no version line to stamp")
-    path.write_text(text, encoding="utf-8")
-
-
 def build_wheelhouse(source: Path, marketplace: Path, wheelhouse: Path) -> None:
-    """Build the Agentic HIL wheel the plugin pins, and the locked dependency wheels beside it."""
-    release = pinned_release(launch_server(marketplace))
+    """Build the checkout's Agentic HIL wheel as it stands, and the hash-locked dependency wheels the plugin's server needs."""
     wheelhouse.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="plugin-stamp-") as scratch:
+    with tempfile.TemporaryDirectory(prefix="plugin-build-") as scratch:
         tree = Path(scratch) / "agentic-hil"
         shutil.copytree(source, tree, ignore=shutil.ignore_patterns("__pycache__", "*.egg-info", "build"))
-        stamp(tree / "pyproject.toml", r'^version = "[^"]+"', f'version = "{release}"')
-        stamp(tree / "src" / "agentic_hil" / "__init__.py", r'^__version__ = "[^"]+"', f'__version__ = "{release}"')
         subprocess.run(
             [sys.executable, "-m", "pip", "wheel", "--no-deps", "--wheel-dir", str(wheelhouse), str(tree)],
             check=True,
             timeout=BUILD_TIMEOUT_S,
         )
     subprocess.run(
-        [sys.executable, "-m", "pip", "download", "--require-hashes", "-r", str(REQUIREMENTS), "--dest", str(wheelhouse)],
+        [
+            sys.executable,
+            "-m",
+            "pip",
+            "download",
+            "--require-hashes",
+            "--only-binary",
+            ":all:",
+            "-r",
+            str(plugin_requirements(marketplace)),
+            "--dest",
+            str(wheelhouse),
+        ],
         check=True,
         timeout=BUILD_TIMEOUT_S,
     )
@@ -245,10 +245,9 @@ def case_environment(home: Path, endpoint: str) -> dict[str, str]:
         "PIP_CONFIG_FILE": "/dev/null",
         "PIP_NO_INDEX": "1",
         "PIP_FIND_LINKS": str(WHEELHOUSE),
-        "UV_OFFLINE": "1",
-        "UV_FIND_LINKS": str(WHEELHOUSE),
-        "UV_PYTHON_DOWNLOADS": "never",
         "MCP_TIMEOUT": "120000",
+        "MCP_CONNECTION_NONBLOCKING": "0",
+        "MCP_CONNECT_TIMEOUT_MS": "120000",
         "DISABLE_AUTOUPDATER": "1",
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
         "NO_COLOR": "1",
@@ -328,6 +327,8 @@ class Case:
 
     def assert_clean_start(self, env: dict[str, str]) -> None:
         require(shutil.which(PLUGIN, path=env["PATH"]) is None, f"{PLUGIN} is already on PATH")
+        for launcher in ("uv", "uvx"):
+            require(shutil.which(launcher, path=env["PATH"]) is None, f"{launcher} is on PATH: the plugin must start without a registry launcher")
         require(not (self.home / ".local/bin" / PLUGIN).exists(), "a user-local launcher already exists")
         require(not (self.home / ".claude.json").exists(), "a Claude Code user configuration already exists")
         registered = subprocess.run(
@@ -339,8 +340,8 @@ class Case:
         checked([CLAUDE, "plugin", "marketplace", "add", str(MARKETPLACE)], cwd=self.home, env=env)
         checked([CLAUDE, "plugin", "install", f"{PLUGIN}@{PLUGIN}"], cwd=self.home, env=env)
 
-    def install_user_level(self, env: dict[str, str], release: str) -> None:
-        checked(["pipx", "install", f"--pip-args=--no-index --find-links={WHEELHOUSE}", str(the_wheel(release))], cwd=self.home, env=env)
+    def install_user_level(self, env: dict[str, str]) -> None:
+        checked(["pipx", "install", f"--pip-args=--no-index --find-links={WHEELHOUSE}", str(the_wheel())], cwd=self.home, env=env)
         launcher = self.home / ".local/bin" / PLUGIN
         require(launcher.is_file(), "pipx did not place the launcher in the user's bin directory")
         document = json.loads(checked([str(launcher), "agent-install", "--agent", "claude-code", "--json"], cwd=self.project, env=env))
@@ -383,11 +384,10 @@ def first_install() -> dict:
 def over_user_install() -> dict:
     case = Case("plugin-over-user-install")
     tool = USER_TOOL_PREFIX + TOOL
-    release = pinned_release(launch_server())
     with Endpoint(tool) as endpoint:
         env = case_environment(case.home, endpoint)
         case.assert_clean_start(env)
-        case.install_user_level(env, release)
+        case.install_user_level(env)
         case.install_plugin(env)
         events = case.ask(tool, env)
     init = init_event(events)
@@ -421,16 +421,14 @@ def validate_report(report: dict) -> None:
     require(isinstance(rows, list) and [row.get("name") for row in rows] == [name for name, _ in CASES], "the plugin gate did not report both cases, in order")
     require(report.get("ok") is True and all(row.get("status") == "passed" for row in rows), "the plugin gate reported a failed or unfinished case")
     prerequisites = report.get("prerequisites") or {}
-    require(all(prerequisites.get(key) for key in ("claude", "uv", "python3")), "a prerequisite version is missing from the report")
+    require(all(prerequisites.get(key) for key in ("claude", "python3")), "a prerequisite version is missing from the report")
 
 
 def gate() -> int:
     require(os.getuid() != 0, "the plugin gate requires its non-root container user")
     prerequisites = {
         "claude": claude_version(),
-        "uv": version_of(["uv", "--version"]),
         "python3": version_of(["/usr/bin/python3", "--version"]),
-        "uv_offline": os.environ.get("UV_OFFLINE", "unset"),
     }
     rows = run_cases()
     report = {
@@ -446,7 +444,7 @@ def gate() -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command")
-    build = commands.add_parser("build", help="stamp the source with the plugin's pinned release and write the wheelhouse")
+    build = commands.add_parser("build", help="write the wheelhouse: the checkout's wheel and the plugin's locked dependency wheels")
     build.add_argument("--source", type=Path, required=True)
     build.add_argument("--marketplace", type=Path, required=True)
     build.add_argument("--wheelhouse", type=Path, required=True)

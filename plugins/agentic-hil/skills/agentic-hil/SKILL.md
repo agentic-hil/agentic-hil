@@ -438,15 +438,18 @@ use `agentic-hil`; Python imports, the pytest plugin, and fixtures use
 ## This plugin starts the server
 
 The plugin starts the Agentic HIL MCP server itself. Claude Code starts it with the
-session, from the command in the plugin's `.mcp.json`, which pins this plugin's release:
+session, from the command in the plugin's `.mcp.json`:
 
 ```bash
-uvx --from "agentic-hil==0.29.0" agentic-hil mcp-stdio
+python3 -I "${CLAUDE_PLUGIN_ROOT}/server/launch.py" mcp-stdio --claude-code-plugin
 ```
 
-The first start needs `uv` on the machine, which provides `uvx`, and access to the
-package index, because `uvx` downloads the release into uv's cache. Without `uvx` the
-server does not start: point the user to the [installation guide](https://github.com/agentic-hil/agentic-hil/blob/master/docs/installation.md)
+The server is the copy bundled in the plugin's `server/agentic_hil` folder, which is this
+release's code, with the dependencies named in `server/requirements.txt`. The first start
+needs Python 3.10 or newer as `python3`, and access to pypi.org and files.pythonhosted.org,
+because the launcher installs those dependencies into a private environment, checked against their
+SHA-256 hashes. Later starts reuse that environment. Without a usable `python3` the server
+does not start: point the user to the [installation guide](https://github.com/agentic-hil/agentic-hil/blob/master/docs/installation.md)
 and ask for a restart once it is in place.
 
 Claude Code lists the server as `plugin:agentic-hil:agentic-hil`. The registration check
@@ -480,8 +483,8 @@ certificate: UnknownIssuer` is not `uv` being unavailable: it is a
 TLS-intercepting proxy, and the same command with `--system-certs` reads the
 operating system's trust store instead of uv's bundled roots.
 
-**Why `==` here, and what it costs.** The plugin's launch pins the same way, because this file *is* the plugin's copy of the
-guidance for this release: a package a release ahead of the plugin answers
+**Why `==` here, and what it costs.** The plugin runs this release's bundled server, and this file *is* the plugin's copy of the
+guidance for it: a package a release ahead of the plugin answers
 differently from what you are reading. The cost is that `uv` records that exact
 pin, and `uv tool upgrade` (what `agentic-hil upgrade` runs underneath) cannot
 move an installation off one. It exits successfully and prints the reason

@@ -1,16 +1,13 @@
 {
   "mcpServers": {
     "agentic-hil": {
-      "command": "uvx",
+      "command": "python3",
       "args": [
-        "--from",
-        "agentic-hil==0.29.0",
-        "agentic-hil",
-        "mcp-stdio"
-      ],
-      "env": {
-        "AGENTIC_HIL_LAUNCHER": "claude-code-plugin"
-      }
+        "-I",
+        "${CLAUDE_PLUGIN_ROOT}/server/launch.py",
+        "mcp-stdio",
+        "--claude-code-plugin"
+      ]
     }
   }
 }

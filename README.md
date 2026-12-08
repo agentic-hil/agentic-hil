@@ -43,7 +43,7 @@ For a guided first run, try [the STM32 starter](https://github.com/agentic-hil/s
 
 Claude Code can also install the skill and the MCP server from the plugin marketplace:
 `/plugin marketplace add agentic-hil/agentic-hil`, then `/plugin install agentic-hil@agentic-hil`.
-The plugin starts the MCP server itself with `uvx`, pinned to its release, so it needs `uv` on your machine and PyPI access on the first start. For a persistent install, which unattended benches should use, also run the installer line for your system:
+The plugin starts the MCP server itself from a copy bundled in the plugin, so it needs Python 3.10 or newer as `python3` on your machine and access to files.pythonhosted.org (PyPI) on the first start, when it installs the hash-checked dependencies. The [plugin README](plugins/agentic-hil/README.md) lists the exact command and the files it fetches. For a persistent install, which unattended benches should use, also run the installer line for your system:
 
 ```bash
 curl -LsSf https://agentic-hil.github.io/install.sh | sh

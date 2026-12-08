@@ -84,8 +84,9 @@ python tools/test_plugin_install.py --engine docker --output evals/install/artif
 
 `--engine` takes a path or a name on PATH. Only a Docker engine is asked for its OS. The
 `plugin-gate` target of `evals/install/container/Dockerfile` builds the current tree into
-one Agentic HIL wheel, stamped with the release that the plugin's `.mcp.json` pins, and
-installs the locked uv from `evals/install/container/plugin-gate-requirements.txt`. The
+one Agentic HIL wheel for the user-level case, and `evals/install/plugin_gate.py build`
+writes the wheelhouse of the hash-locked dependencies named in the marketplace copy's
+`server/requirements.txt`. No uv or other registry launcher is in the image. The
 build has network access. The run is offline (`--network none`), as an ordinary user with
 a fresh home, with no credentials, host mounts or hardware. The locked Claude Code CLI
 from the same npm lock as the registration gate runs the marketplace commands.
@@ -96,11 +97,12 @@ from the same npm lock as the registration gate runs the marketplace commands.
 | Over a user installation | With a user-level installation registered by `agent-install` first, the plugin is installed. Only the user-level `agentic-hil` server is connected, no plugin tool is listed, and that server answers `project_config_describe` with `config_file_not_found` and the project as `workspace_root` |
 
 A missing engine, a failed build or run, a timeout and a report without both cases all exit
-nonzero. The report records the versions of the Claude Code CLI, uv and python3, and the
-launch entry read from the installed plugin's `.mcp.json`.
+nonzero. The report records the versions of the Claude Code CLI and python3, and the launch
+entry the marketplace copy's `.mcp.json` states.
 
-The gate resolves the pinned release from its own wheelhouse, offline. It therefore does
-not prove that the release resolves from PyPI, and it does not prove the Claude Directory
-validation of the plugin source. That validation is a maintainer step, recorded on the pull
-request. The gate also does not prove that a running desktop session reloads its
-configuration, that a model chooses a tool, or the behaviour on Windows and macOS.
+The gate installs the plugin's locked dependencies from its own wheelhouse, offline. It
+therefore does not prove that they download from files.pythonhosted.org, and it does not
+prove the Claude Directory validation of the plugin source. That validation is a maintainer
+step, recorded on the pull request. The gate also does not prove that a running desktop
+session reloads its configuration, that a model chooses a tool, or the behaviour on Windows
+and macOS.

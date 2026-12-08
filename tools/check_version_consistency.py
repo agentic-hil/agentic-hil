@@ -354,14 +354,14 @@ def next_development_version(release: str) -> str:
     return f"{major}.{minor}.{patch + 1}.dev0"
 
 
-def _init_version(root: Path) -> str:
-    tree = ast.parse(_read(root, "src/agentic_hil/__init__.py"))
+def _init_version(root: Path, relative: str = "src/agentic_hil/__init__.py") -> str:
+    tree = ast.parse(_read(root, relative))
     for node in tree.body:
         if isinstance(node, ast.Assign) and any(
             isinstance(target, ast.Name) and target.id == "__version__" for target in node.targets
         ):
             return str(ast.literal_eval(node.value))
-    raise SystemExit("src/agentic_hil/__init__.py declares no __version__")
+    raise SystemExit(f"{relative} declares no __version__")
 
 
 def _skill_metadata_version(root: Path, relative: str) -> str:
@@ -486,8 +486,29 @@ def _json_document(root: Path, relative: str) -> dict:
 PLUGIN_MCP = "plugins/agentic-hil/.mcp.json"
 PLUGIN_README = "plugins/agentic-hil/README.md"
 PLUGIN_SKILL = "plugins/agentic-hil/skills/agentic-hil/SKILL.md"
-PLUGIN_LAUNCHER_VARIABLE = "AGENTIC_HIL_LAUNCHER"
-PLUGIN_LAUNCHER = "claude-code-plugin"
+# The copy of the package the plugin runs. tools/sync_plugin_server.py writes it from src/agentic_hil.
+PLUGIN_BUNDLED_INIT = "plugins/agentic-hil/server/agentic_hil/__init__.py"
+PLUGIN_LAUNCH_ARGUMENTS = ("-I", "${CLAUDE_PLUGIN_ROOT}/server/launch.py", "mcp-stdio", "--claude-code-plugin")
+PLUGIN_LAUNCH_LINE = 'python3 -I "${CLAUDE_PLUGIN_ROOT}/server/launch.py" mcp-stdio --claude-code-plugin'
+
+
+def _bundled_package_locations(root: Path) -> list[Location]:
+    """The plugin's bundled copy of the package, which is the same artifact as src/agentic_hil.
+
+    It reports the same development version, so it is a distribution position. It is
+    listed only while the copy exists: a tree without the copy fails the plugin server
+    check, which names the copy, and the version checks keep working on the rest.
+    """
+    if not (root / PLUGIN_BUNDLED_INIT).exists():
+        return []
+    return [
+        Location(
+            PLUGIN_BUNDLED_INIT,
+            "__version__ of the plugin's bundled copy of the package: the artifact the plugin runs",
+            (_init_version(root, PLUGIN_BUNDLED_INIT),),
+            tracks=DISTRIBUTION,
+        )
+    ]
 
 
 def locations(root: Path) -> list[Location]:
@@ -516,6 +537,7 @@ def locations(root: Path) -> list[Location]:
             (_init_version(root),),
             tracks=DISTRIBUTION,
         ),
+        *_bundled_package_locations(root),
         Location(
             "server.json",
             "version and packages[0].version: the MCP Registry entry",
@@ -542,21 +564,11 @@ def locations(root: Path) -> list[Location]:
         ),
         Location(
             "plugins/agentic-hil/skills/agentic-hil/SKILL.md",
-            "agentic_hil_version metadata, the pinned launch line, and every version stated in the body",
+            "agentic_hil_version metadata, the persistent install pin, and every version stated in the body",
             (
                 _skill_metadata_version(root, "plugins/agentic-hil/skills/agentic-hil/SKILL.md"),
                 *_skill_body_versions(root, "plugins/agentic-hil/skills/agentic-hil/SKILL.md"),
             ),
-        ),
-        Location(
-            PLUGIN_MCP,
-            "the plugin's MCP server launch: the release its uvx command pins",
-            _requirement_pins(root, PLUGIN_MCP) if (root / PLUGIN_MCP).exists() else (),
-        ),
-        Location(
-            PLUGIN_README,
-            "the plugin README's launch line: the release its uvx command pins",
-            _requirement_pins(root, PLUGIN_README),
         ),
         Location(
             "TROUBLESHOOTING.md",
@@ -787,20 +799,21 @@ def unclaimed_pins(root: Path) -> list[str]:
     return found
 
 
-def _plugin_launch_line(version: str) -> str:
+def _plugin_launch_line() -> str:
     """The command the plugin's own server starts with, as the skill and the README state it."""
-    return f'uvx --from "agentic-hil=={version}" agentic-hil mcp-stdio'
+    return PLUGIN_LAUNCH_LINE
 
 
-def _plugin_server_problems(root: Path, version: str) -> list[str]:
-    """The plugin's own MCP server is one launch of this release, marked as the plugin's.
+def _plugin_server_problems(root: Path) -> list[str]:
+    """The plugin's own MCP server is the bundled launch of this commit's code, and nothing else.
 
-    A missing file, a launch that names no release and a launch without the marker
-    are three ways for the plugin to ship a server the release cannot vouch for.
-    The marker is what lets the server stand down beside a user-level registration.
+    A missing file, a launcher that runs a registry package and an environment block
+    are three ways for the plugin to ship a server a reviewer cannot tie to the code a
+    user runs. The launch names only files in the plugin folder, and the argument it
+    passes is the marker that lets the server stand down beside a user-level registration.
     """
     if not (root / PLUGIN_MCP).exists():
-        return [f"{PLUGIN_MCP} is missing: the plugin must ship its own MCP server, pinned to the release"]
+        return [f"{PLUGIN_MCP} is missing: the plugin must ship its own MCP server, launching the copy bundled in the plugin"]
     try:
         document = _json_document(root, PLUGIN_MCP)
     except ValueError:
@@ -808,17 +821,13 @@ def _plugin_server_problems(root: Path, version: str) -> list[str]:
     expected = {
         "mcpServers": {
             "agentic-hil": {
-                "command": "uvx",
-                "args": ["--from", f"agentic-hil=={version}", "agentic-hil", "mcp-stdio"],
-                "env": {PLUGIN_LAUNCHER_VARIABLE: PLUGIN_LAUNCHER},
+                "command": "python3",
+                "args": list(PLUGIN_LAUNCH_ARGUMENTS),
             }
         }
     }
     if document != expected:
-        return [
-            f"{PLUGIN_MCP} must launch agentic-hil=={version} through uvx, marked with "
-            f"{PLUGIN_LAUNCHER_VARIABLE}={PLUGIN_LAUNCHER}"
-        ]
+        return [f"{PLUGIN_MCP} must launch the server bundled in the plugin: {PLUGIN_LAUNCH_LINE}"]
     return []
 
 
@@ -842,13 +851,13 @@ def contract_problems(root: Path) -> list[str]:
     version = release_version(root)
     found = []
 
-    found.extend(_plugin_server_problems(root, version))
+    found.extend(_plugin_server_problems(root))
 
     project = _project_table(root)
     if project.get("name") != "agentic-hil":
         found.append("Python package name must be agentic-hil")
 
-    launch = _plugin_launch_line(version)
+    launch = _plugin_launch_line()
     for label, relative in (("plugin skill", PLUGIN_SKILL), ("plugin README", PLUGIN_README)):
         if launch not in _read(root, relative):
             found.append(f"the {label} ({relative}) does not state the plugin launch line: {launch}")

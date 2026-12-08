@@ -660,6 +660,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     mcp_stdio_parser = subparsers.add_parser("mcp-stdio", help="run MCP over stdio")
     mcp_stdio_parser.add_argument("--config", default=None, help=argparse.SUPPRESS)
+    mcp_stdio_parser.add_argument("--claude-code-plugin", action="store_true", help=argparse.SUPPRESS)
 
     com_stdio_parser = subparsers.add_parser("com-stdio", help="bind stdin/stdout to a configured COM port")
     com_stdio_parser.add_argument("--config", default=None, help=argparse.SUPPRESS)
@@ -822,7 +823,7 @@ def dispatch(args: argparse.Namespace) -> JsonObject | int | remote.WaitResult |
     if args.command == "com-ports":
         return list_available_com_ports()
     if args.command == "mcp-stdio":
-        return run_mcp_stdio(args.config)
+        return run_mcp_stdio(args.config, claude_code_plugin=args.claude_code_plugin)
     if args.command == "com-stdio":
         config = load_cli_authoritative_config(args.config)
         return run_com_stdio(config, args.port, max_read_bytes=args.max_read_bytes, read_wait_timeout_s=args.read_wait_timeout_s, eof_idle_timeout_s=args.eof_idle_timeout_s)
@@ -6016,18 +6017,18 @@ def load_cli_authoritative_config(config_path: str | None = None) -> AgenticHILC
     return load_authoritative_config(workspace)
 
 
-PLUGIN_LAUNCHER_VARIABLE = "AGENTIC_HIL_LAUNCHER"
 PLUGIN_LAUNCHER = "claude-code-plugin"
 
 
-def _user_registration_beside_the_plugin() -> Path | None:
+def _user_registration_beside_the_plugin(claude_code_plugin: bool) -> Path | None:
     """Claude Code's user-level entry for this server, when the plugin started this process.
 
-    Only the plugin's launch carries the marker, so a server started any other way
-    never stands down. A user configuration that cannot be read counts as no
-    registration, and the server answers as it would without one.
+    Only the plugin's launch argument marks a launch as the plugin's, so a server started
+    any other way never stands down, whatever the environment holds. A user configuration
+    that cannot be read counts as no registration, and the server answers as it would
+    without one.
     """
-    if os.environ.get(PLUGIN_LAUNCHER_VARIABLE) != PLUGIN_LAUNCHER:
+    if not claude_code_plugin:
         return None
     try:
         path = _agent_mcp_config_path("claude-code")
@@ -6053,7 +6054,7 @@ def _stand_down(registration: Path) -> int:
     return 0
 
 
-def run_mcp_stdio(config_path: str | None = None) -> int:
+def run_mcp_stdio(config_path: str | None = None, *, claude_code_plugin: bool = False) -> int:
     """Serve MCP for the current workspace, configured or not.
 
     A missing configuration used to end the server before it started, which left
@@ -6069,7 +6070,7 @@ def run_mcp_stdio(config_path: str | None = None) -> int:
     A server the Claude Code plugin started stands down when a user-level
     registration exists: it writes one line to stderr and exits without answering
     the handshake, so one Agentic HIL server answers the session."""
-    registration = _user_registration_beside_the_plugin()
+    registration = _user_registration_beside_the_plugin(claude_code_plugin)
     if registration is not None:
         return _stand_down(registration)
     try:
