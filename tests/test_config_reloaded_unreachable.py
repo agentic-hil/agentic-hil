@@ -723,13 +723,16 @@ def test_a_session_whose_release_did_not_confirm_goes_on_refusing_the_reload(tmp
 # ---------------------------------------------------------------------------
 # 4. Nobody is told to expect it.
 
-# Where the reason is allowed to appear, and why. The two source files are the
-# only places it is written, and this file is the one that has to name what it
-# forbids. The changelog and suite inventory have narrower allowances below.
+# Where the reason is allowed to appear, and why. The two source files and their
+# bundled copies in the Claude Code plugin are the only places it is written, and
+# this file is the one that has to name what it forbids. The changelog and suite
+# inventory have narrower allowances below.
 GUARD_MODULE = "tests/test_config_reloaded_unreachable.py"
 ALLOWED_TO_NAME_IT: dict[str, str] = {
     "src/agentic_hil/comports.py": "the loop that would write it, and the comment above it saying it is unreachable",
     "src/agentic_hil/can.py": "the same loop for a CAN session",
+    "plugins/agentic-hil/server/agentic_hil/comports.py": "the byte copy of src/agentic_hil/comports.py that the Claude Code plugin runs, written by tools/sync_plugin_server.py",
+    "plugins/agentic-hil/server/agentic_hil/can.py": "the byte copy of src/agentic_hil/can.py that the Claude Code plugin runs, written by tools/sync_plugin_server.py",
     GUARD_MODULE: "this file, which cannot check for a string without spelling it",
 }
 

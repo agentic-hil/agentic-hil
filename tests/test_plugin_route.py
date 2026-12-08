@@ -1,7 +1,6 @@
 """Acceptance checks for issue #970: a user who installs the plugin without Agentic HIL yet.
 
-The plugin ships the skill and registers no MCP server, so a user who does not have
-the package needs installation guidance before any tool exists. These checks cover
+The plugin ships its skill and its bundled local MCP server. These checks cover
 the two skill copies, the plugin README, and the repository README.
 """
 
