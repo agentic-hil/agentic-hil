@@ -2400,7 +2400,7 @@ def untrusted_launcher_directory(info: os.stat_result, *, final: bool, trusted_u
     return None
 
 
-def trusted_persistent_executable(
+def vetted_persistent_executable(
     executable: str | Path,
     *,
     workspace: str | Path | None,

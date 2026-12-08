@@ -75,8 +75,8 @@ from agentic_hil.config import (
     secure_user_file_lock,
     tighten_launcher_write_access,
     tool_owned_user_roots,
-    trusted_persistent_executable,
     user_file_lock_path,
+    vetted_persistent_executable,
     writable_stable_directory,
 )
 from agentic_hil.configreload import NOT_RELOADED_SECTIONS, PROJECT_CONFIG_RELOAD, RELOADED_SECTIONS, reload_description
@@ -1370,7 +1370,7 @@ def _smooth_user_permissions() -> list[str]:
     """Smooth the one mode a fail-closed validator still reads: that of the
     launcher the MCP command will be registered as.
 
-    ``trusted_persistent_executable`` is the last check that refuses a path for
+    ``vetted_persistent_executable`` is the last check that refuses a path for
     its POSIX mode, and since #143 that mode is the launcher file's own: its
     ancestors are no longer refused for who else may write them, so a umask-002
     home no longer has to be tightened for a registration to be possible, and
@@ -3902,12 +3902,12 @@ def _mcp_cache_roots() -> list[Path]:
     return [Path(tempfile.gettempdir()), *cache_roots()]
 
 
-def _trusted_mcp_command(command: str) -> str:
+def _vetted_mcp_command(command: str) -> str:
     # The same boundary the user-level files are checked against: from home or
     # above it the launcher a package manager just installed under `~/.local/bin`
     # would otherwise be refused for coming "from the workspace", which is the
     # one thing agent-install is there to register.
-    return trusted_persistent_executable(command, workspace=_workspace_boundary(), disallowed_roots=_mcp_cache_roots())
+    return vetted_persistent_executable(command, workspace=_workspace_boundary(), disallowed_roots=_mcp_cache_roots())
 
 
 def _mcp_command_candidates() -> list[str]:
@@ -3926,7 +3926,7 @@ def mcp_server_command() -> str:
     rejected: list[JsonObject] = []
     for candidate in _mcp_command_candidates():
         try:
-            return _trusted_mcp_command(candidate)
+            return _vetted_mcp_command(candidate)
         except (ConfigError, OSError) as error:
             # Whatever the refusal knew about this candidate travels with it: the
             # component that stopped the walk, its mode and its owner. A caller
@@ -4819,7 +4819,7 @@ def register_agent_mcp(agent: str | None = None, force: bool = False, *, command
     agent_id = resolved.id if resolved else normalize_agent(requested)
     if agent_id not in MCP_CONFIG_WRITERS:
         return {"ok": False, "error_type": "unsupported_agent", "summary": "Agentic HIL does not know this agent's MCP config format.", "agent": agent_id, "allowed_agents": supported_skill_agents(), **remediation_fields("unsupported_agent")}
-    command = mcp_server_command() if command is None else _trusted_mcp_command(command)
+    command = mcp_server_command() if command is None else _vetted_mcp_command(command)
     if not _locked:
         with secure_user_file_lock(_agent_mcp_config_path(agent_id)):
             return register_agent_mcp(agent, force, command=command, _locked=True)
@@ -4935,7 +4935,7 @@ def _replaceable_agentic_hil_command(configured: object) -> bool:
         if workspace is not None and is_path_within_frozen(path, workspace):
             return True
     try:
-        _trusted_mcp_command(str(path))
+        _vetted_mcp_command(str(path))
     except (ConfigError, OSError, ValueError):
         return False
     return True

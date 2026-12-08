@@ -91,11 +91,11 @@ from agentic_hil.config import (
     project_config_directory,
     project_config_path,
     tighten_launcher_write_access,
-    trusted_persistent_executable,
     untrusted_launcher_directory,
     untrusted_launcher_file,
     user_file_lock_path,
     user_state_root,
+    vetted_persistent_executable,
 )
 from agentic_hil.gdbmi import intel_hex_record
 from agentic_hil.mcp import (
@@ -6676,7 +6676,7 @@ def test_the_mcp_command_refusal_says_what_each_candidate_was_rejected_for(monke
         raise refusals[candidate]
 
     monkeypatch.setattr("agentic_hil.cli._mcp_command_candidates", lambda: list(refusals))
-    monkeypatch.setattr("agentic_hil.cli._trusted_mcp_command", refuse)
+    monkeypatch.setattr("agentic_hil.cli._vetted_mcp_command", refuse)
 
     with pytest.raises(ConfigError) as refused:
         mcp_server_command()
@@ -6717,7 +6717,7 @@ def test_doctor_carries_the_rejected_candidates_and_not_only_the_summary(
         raise refusal
 
     monkeypatch.setattr("agentic_hil.cli._mcp_command_candidates", lambda: ["/home/dev/.local/bin/agentic-hil"])
-    monkeypatch.setattr("agentic_hil.cli._trusted_mcp_command", refuse)
+    monkeypatch.setattr("agentic_hil.cli._vetted_mcp_command", refuse)
 
     report = doctor()["mcp"]
 
@@ -9452,7 +9452,7 @@ def test_register_agent_mcp_rejects_hardlinked_user_config_without_changes(
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX launcher symlink contract")
-def test_trusted_persistent_executable_accepts_safe_pipx_style_symlink(tmp_path: Path) -> None:
+def test_vetted_persistent_executable_accepts_safe_pipx_style_symlink(tmp_path: Path) -> None:
     workspace = tmp_path / "workspace"
     launcher_dir = tmp_path / "home" / ".local" / "bin"
     target_dir = tmp_path / "home" / ".local" / "share" / "pipx" / "venvs" / "agentic-hil" / "bin"
@@ -9465,12 +9465,12 @@ def test_trusted_persistent_executable_accepts_safe_pipx_style_symlink(tmp_path:
     launcher = launcher_dir / "agentic-hil"
     launcher.symlink_to(target)
 
-    assert trusted_persistent_executable(launcher, workspace=workspace) == str(launcher)
+    assert vetted_persistent_executable(launcher, workspace=workspace) == str(launcher)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX launcher symlink contract")
 @pytest.mark.parametrize("forbidden_kind", ["workspace", "cache"])
-def test_trusted_persistent_executable_rejects_symlink_target_in_forbidden_root(
+def test_vetted_persistent_executable_rejects_symlink_target_in_forbidden_root(
     forbidden_kind: str,
     tmp_path: Path,
 ) -> None:
@@ -9488,7 +9488,7 @@ def test_trusted_persistent_executable_rejects_symlink_target_in_forbidden_root(
     launcher.symlink_to(target)
 
     with pytest.raises(ConfigError) as excinfo:
-        trusted_persistent_executable(launcher, workspace=workspace, disallowed_roots=[cache])
+        vetted_persistent_executable(launcher, workspace=workspace, disallowed_roots=[cache])
 
     assert excinfo.value.error_type == "mcp_command_untrusted"
 
@@ -9628,7 +9628,7 @@ def test_a_umask_002_home_registers_its_launcher(tmp_path: Path) -> None:
     launcher.write_text("#!/bin/sh\n", encoding="utf-8")
     launcher.chmod(0o755)
 
-    assert trusted_persistent_executable(launcher, workspace=workspace) == str(launcher)
+    assert vetted_persistent_executable(launcher, workspace=workspace) == str(launcher)
     # Untouched: this validates, it does not repair. Smoothing is a separate
     # call an operator's `setup` makes, and it is the only thing that chmods.
     assert stat.S_IMODE((tmp_path / "home").stat().st_mode) == 0o775
@@ -9662,7 +9662,7 @@ def test_the_launcher_file_itself_may_still_not_be_writable_by_others(tmp_path: 
     launcher.chmod(0o777)
 
     with pytest.raises(ConfigError) as refused:
-        trusted_persistent_executable(launcher, workspace=workspace)
+        vetted_persistent_executable(launcher, workspace=workspace)
 
     assert refused.value.error_type == "mcp_command_untrusted"
     assert refused.value.details["mode"] == "0777"
@@ -9904,7 +9904,7 @@ def test_a_uv_tool_layout_under_a_private_group_registers_end_to_end(tmp_path: P
         groups={owned.st_gid: ("alice", owned.st_gid, [])},
     )
 
-    assert trusted_persistent_executable(launcher, workspace=workspace) == str(launcher)
+    assert vetted_persistent_executable(launcher, workspace=workspace) == str(launcher)
     # This validates, it does not repair: the layout the installer wrote is the
     # layout that stays on disk.
     assert stat.S_IMODE(target.stat().st_mode) == 0o775
@@ -9945,7 +9945,7 @@ def test_smoothing_leaves_a_private_group_layout_as_it_stands(tmp_path: Path, mo
 def test_smoothing_tightens_the_launcher_the_check_refuses_and_nothing_else(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """One mode is still read, so one file is smoothed.
 
-    `trusted_persistent_executable` refuses a launcher that a group other than
+    `vetted_persistent_executable` refuses a launcher that a group other than
     the owner's private group may write, and it is the last check that reads a
     POSIX mode at all. That file loses group and other write so it can still be
     registered; the directories above it and a sibling of the chain keep theirs,
