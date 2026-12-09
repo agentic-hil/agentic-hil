@@ -35,13 +35,13 @@ MARKER = "[redacted]"
 # index URL was configured with. The hint prints the URL verbatim, which is the
 # reported exposure: this text is a literal here because a paraphrase would stop
 # testing the shape a real bench produced.
-INDEX_SECRET = "s3cr3t-index-token"
+INDEX_TOKEN = "s3cr3t-index-token"
 UV_PRIVATE_INDEX_FAILURE = (
     "  x No solution found when resolving tool dependencies:\n"
     "  `-> Because agentic-hil was not found in the package registry, we can conclude that\n"
     "      your requirements are unsatisfiable.\n"
     "\n"
-    f"      hint: An index URL (https://buildbot:{INDEX_SECRET}@packages.example.internal/simple/)\n"
+    f"      hint: An index URL (https://buildbot:{INDEX_TOKEN}@packages.example.internal/simple/)\n"
     "      could not be queried due to a lack of valid authentication credentials (401\n"
     "      Unauthorized).\n"
 )
@@ -95,9 +95,9 @@ def test_a_credentialed_index_url_in_a_stream_keeps_the_account_and_masks_the_pa
     redacted = redact_sensitive({"install": {"returncode": 2, "stderr": UV_PRIVATE_INDEX_FAILURE}})
 
     stream = redacted["install"]["stderr"]
-    assert INDEX_SECRET not in stream
+    assert INDEX_TOKEN not in stream
     assert "https://buildbot:[redacted]@packages.example.internal/simple/" in stream
-    assert stream == UV_PRIVATE_INDEX_FAILURE.replace(INDEX_SECRET, MARKER)
+    assert stream == UV_PRIVATE_INDEX_FAILURE.replace(INDEX_TOKEN, MARKER)
 
 
 def test_a_credentialed_url_after_leading_punctuation_still_masks_the_password() -> None:
@@ -111,12 +111,12 @@ def test_a_credentialed_url_after_leading_punctuation_still_masks_the_password()
     The account survives and only the secret goes, as for a URL that leads its
     line."""
     for lead in (".", "-", "+"):
-        line = f"hint: {lead}https://buildbot:{INDEX_SECRET}@packages.example.internal/simple/\n"
+        line = f"hint: {lead}https://buildbot:{INDEX_TOKEN}@packages.example.internal/simple/\n"
 
         out = redact_sensitive({"stderr": line})["stderr"]
 
-        assert INDEX_SECRET not in out, f"password leaked after a leading {lead!r}"
-        assert out == line.replace(INDEX_SECRET, MARKER)
+        assert INDEX_TOKEN not in out, f"password leaked after a leading {lead!r}"
+        assert out == line.replace(INDEX_TOKEN, MARKER)
 
 
 def test_a_bearer_authorization_line_in_a_stream_masks_the_token_and_keeps_the_scheme() -> None:
@@ -487,8 +487,8 @@ def test_the_content_pass_stops_at_the_prose_fields() -> None:
         "error_type": "upgrade_failed",
         "summary": "The package manager reported token=expired for the configured index.",
         "likely_causes": ["The index credential in PIP_INDEX_PASSWORD=... has been rotated."],
-        "api_token": INDEX_SECRET,
-        "install": {"stderr": f"https://buildbot:{INDEX_SECRET}@packages.example.internal/simple/"},
+        "api_token": INDEX_TOKEN,
+        "install": {"stderr": f"https://buildbot:{INDEX_TOKEN}@packages.example.internal/simple/"},
     }
 
     redacted = redact_sensitive(document)
@@ -501,7 +501,7 @@ def test_the_content_pass_stops_at_the_prose_fields() -> None:
 
 def test_a_stream_that_arrives_as_a_list_of_lines_is_masked_line_by_line() -> None:
     """A stream key is a stream whether the capture kept it whole or split it."""
-    redacted = redact_sensitive({"stdout": [f"index https://buildbot:{INDEX_SECRET}@h/simple/", "done"]})
+    redacted = redact_sensitive({"stdout": [f"index https://buildbot:{INDEX_TOKEN}@h/simple/", "done"]})
 
     assert redacted["stdout"] == [f"index https://buildbot:{MARKER}@h/simple/", "done"]
 
@@ -514,11 +514,11 @@ def test_carried_backend_warnings_take_the_same_pass_as_the_stream_they_came_fro
     verbatim out of the capture, so a credentialed URL a toolchain echoed is
     masked under `stderr` and would otherwise be published in clear one key over.
     """
-    line = f"Error: index https://buildbot:{INDEX_SECRET}@packages.example.internal/simple/ refused the artifact"
+    line = f"Error: index https://buildbot:{INDEX_TOKEN}@packages.example.internal/simple/ refused the artifact"
 
     redacted = redact_sensitive({"ok": True, "backend_warnings": [line, "Error: Error setting register pc"]})
 
-    assert redacted["backend_warnings"] == [line.replace(INDEX_SECRET, MARKER), "Error: Error setting register pc"]
+    assert redacted["backend_warnings"] == [line.replace(INDEX_TOKEN, MARKER), "Error: Error setting register pc"]
 
 
 def test_both_operator_facing_sinks_publish_the_masked_stream(capsys: pytest.CaptureFixture[str]) -> None:
@@ -537,8 +537,8 @@ def test_both_operator_facing_sinks_publish_the_masked_stream(capsys: pytest.Cap
     emit_result(document, "upgrade", human=True)
     rendered = capsys.readouterr().out
 
-    assert INDEX_SECRET not in machine
-    assert INDEX_SECRET not in rendered
+    assert INDEX_TOKEN not in machine
+    assert INDEX_TOKEN not in rendered
     assert masked_url in machine
     assert masked_url in rendered
 

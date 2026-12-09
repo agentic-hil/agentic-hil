@@ -17,7 +17,7 @@ The format is based on Keep a Changelog, and this project follows Semantic Versi
 - Record NUCLEO-H533RE first flashes with a running watchdog: hot plug failed in all six jobs, and under reset programmed and verified in all five comparable jobs. Document the NRST evidence for that board. (#752)
 - Plan format v8 adds `wait_present_s` to `uart_open` so plans can wait for a USB serial port to reappear, open, and clear its input buffer after deep sleep or reset. (#977, #994)
 - `com_session_stop` on POSIX now lets the reader consume pyserial's cancel wakeup before the port is closed, so closing a USB serial port that is about to disappear no longer leaves the reader running (`com_port_close_failed`). (#994)
-- Ship the Agentic HIL MCP server with the Claude Code plugin. The plugin starts the server with `uvx`, pinned to its release, and stands down while a user-level registration already serves the tools. An offline plugin install gate runs the real Claude Code CLI in a fresh container, for a first install and for an install beside a user-level registration. (#1000)
+- Ship the Agentic HIL MCP server with the Claude Code plugin. The plugin starts a copy of the server bundled in the plugin, with its dependencies installed from hash-locked wheels on the first start, and stands down while a user-level registration already serves the tools. An offline plugin install gate runs the real Claude Code CLI in a fresh container, for a first install and for an install beside a user-level registration. (#1000, #1014)
 
 ### Fixed
 

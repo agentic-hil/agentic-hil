@@ -404,7 +404,7 @@ FORWARDED_CONFIG_WITHOUT_AN_ENTRY: dict[str, str] = {
 }
 NOT_REACHED_BY_A_CAN_TOOL: dict[str, str] = {
     "mcp_command_untrusted": (
-        "raised only inside `trusted_persistent_executable`, which `agentic_hil.config` never calls and no CAN module"
+        "raised only inside `vetted_persistent_executable`, which `agentic_hil.config` never calls and no CAN module"
         " names; the command line checks an MCP host entry with it"
     ),
 }
@@ -570,12 +570,12 @@ def test_the_untrusted_command_refusal_is_on_no_can_path() -> None:
     raise it; this is that claim, read off the code."""
     tree = ast.parse(module_source(config_module_under_test))
     found, _ = spelled_error_types(config_module_under_test)
-    definitions = [node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "trusted_persistent_executable"]
+    definitions = [node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "vetted_persistent_executable"]
     calls = [
         node
         for node in ast.walk(tree)
         if isinstance(node, ast.Call)
-        and ((isinstance(node.func, ast.Name) and node.func.id == "trusted_persistent_executable") or (isinstance(node.func, ast.Attribute) and node.func.attr == "trusted_persistent_executable"))
+        and ((isinstance(node.func, ast.Name) and node.func.id == "vetted_persistent_executable") or (isinstance(node.func, ast.Attribute) and node.func.attr == "vetted_persistent_executable"))
     ]
 
     assert len(definitions) == 1, definitions
@@ -583,7 +583,7 @@ def test_the_untrusted_command_refusal_is_on_no_can_path() -> None:
     assert found["mcp_command_untrusted"] and all(function.lineno <= line <= (function.end_lineno or function.lineno) for line in found["mcp_command_untrusted"]), found["mcp_command_untrusted"]
     assert not calls, [node.lineno for node in calls]
     for module, _ in scanned_modules():
-        assert "trusted_persistent_executable" not in module_source(module), file_name(module)
+        assert "vetted_persistent_executable" not in module_source(module), file_name(module)
 
 
 def test_the_coordination_refusal_a_can_start_forwards_is_written_by_the_coordinator() -> None:

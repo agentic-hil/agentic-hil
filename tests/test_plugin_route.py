@@ -1,7 +1,6 @@
 """Acceptance checks for issue #970: a user who installs the plugin without Agentic HIL yet.
 
-The plugin ships the skill and registers no MCP server, so a user who does not have
-the package needs installation guidance before any tool exists. These checks cover
+The plugin ships its skill and its bundled local MCP server. These checks cover
 the two skill copies, the plugin README, and the repository README.
 """
 
@@ -62,9 +61,12 @@ FETCH_AND_EXECUTE_SPELLINGS = (
 INSTALLER_LINE = "installer line"
 
 
-def _section(text: str) -> str:
-    """The shared skill section, from its heading to the next level-two heading; empty if absent."""
-    start = text.find(REACH_HEADING)
+def _section(text: str, heading: str = REACH_HEADING) -> str:
+    """The section under `heading`, from it to the next level-two heading; empty if absent.
+
+    The shared skill section by default. The plugin README's first-start section is the other one checked.
+    """
+    start = text.find(heading)
     if start == -1:
         return ""
     end = text.find("\n## ", start + 1)
@@ -237,19 +239,40 @@ INITIALIZE = (
 )
 
 
+PLUGIN_ARGV = ["mcp-stdio", "--claude-code-plugin"]
+BARE_ARGV = ["mcp-stdio"]
+PLUGIN_MCP = PLUGIN_ROOT / "agentic-hil" / ".mcp.json"
+BUNDLED_PACKAGE = PLUGIN_ROOT / "agentic-hil" / "server" / "agentic_hil"
+BUNDLED_LOCK = PLUGIN_ROOT / "agentic-hil" / "server" / "requirements.txt"
+SOURCE_PACKAGE = REPOSITORY_ROOT / "src" / "agentic_hil"
+RUNTIME_LOCK = REPOSITORY_ROOT / "requirements" / "runtime.txt"
+LAUNCH_ARGUMENT = "${CLAUDE_PLUGIN_ROOT}/server/launch.py"
+BUNDLED_DOCUMENT = {
+    "mcpServers": {
+        "agentic-hil": {"command": "python3", "args": ["-I", LAUNCH_ARGUMENT, "mcp-stdio", "--claude-code-plugin"]},
+    }
+}
+PLUGIN_SERVER_MISMATCH = "the plugin does not launch the server source and dependency lock of this commit"
+FIRST_START_HEADING = "## What the plugin runs and fetches"
+FIRST_START_WORDS = ("server/agentic_hil", "server/requirements.txt", "SHA-256", "Python 3.10", "python3", "files.pythonhosted.org")
+
+
 def _serve_one_handshake(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     *,
+    argv: list[str],
     launcher: str | None,
     registration: dict | None,
 ) -> tuple[int, str, str]:
-    """Run the stdio server in this process on one initialize request; return its status and both streams.
+    """Run the server through its command line in this process on one initialize request; return its status and both streams.
 
-    The home is the isolated one from tests/conftest.py, so the user configuration
+    `argv` is the command line the plugin's `.mcp.json` names, or the bare one. `launcher`
+    sets the environment variable the plugin used to send, which must not mark a launch
+    any more. The home is the isolated one from tests/conftest.py, so the user configuration
     written here belongs to this test alone.
     """
-    from agentic_hil.cli import run_mcp_stdio
+    from agentic_hil.cli import entrypoint
 
     if registration is not None:
         (Path.home() / ".claude.json").write_text(json.dumps({"mcpServers": {"agentic-hil": registration}}), encoding="utf-8")
@@ -264,7 +287,7 @@ def _serve_one_handshake(
     monkeypatch.setattr(sys, "stdin", io.StringIO(INITIALIZE))
     monkeypatch.setattr(sys, "stdout", stdout)
     monkeypatch.setattr(sys, "stderr", stderr)
-    status = run_mcp_stdio()
+    status = entrypoint(argv)
     return status, stdout.getvalue(), stderr.getvalue()
 
 
@@ -292,11 +315,11 @@ def test_the_plugin_launched_server_stands_down_for_a_user_registration(tmp_path
     """The plugin's server starts beside a user-level registration and must not answer as a second server.
 
     Claude Code would otherwise connect the user-level server and the plugin's server,
-    and the user would have two working Agentic HIL servers. The plugin launch marker
-    makes the plugin's server defer: it writes one JSON line that names the user
-    configuration to stderr, exits 0 and never answers initialize.
+    and the user would have two working Agentic HIL servers. The plugin's launch passes
+    `--claude-code-plugin`, which makes its server defer: it writes one JSON line that
+    names the user configuration to stderr, exits 0 and never answers initialize.
     """
-    status, stdout, stderr = _serve_one_handshake(tmp_path, monkeypatch, launcher=PLUGIN_LAUNCHER, registration=USER_REGISTRATION)
+    status, stdout, stderr = _serve_one_handshake(tmp_path, monkeypatch, argv=PLUGIN_ARGV, launcher=None, registration=USER_REGISTRATION)
 
     if stdout:
         raise AssertionError("the plugin-launched server answered the MCP handshake beside a user-level registration")
@@ -307,14 +330,93 @@ def test_the_plugin_launched_server_stands_down_for_a_user_registration(tmp_path
 
 
 def test_without_the_plugin_marker_the_server_answers_beside_a_user_registration(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A server that is not the plugin's keeps answering, whatever user registration exists."""
-    _, stdout, _ = _serve_one_handshake(tmp_path, monkeypatch, launcher=None, registration=USER_REGISTRATION)
+    """A server started without the plugin's argument keeps answering, whatever user registration exists.
 
-    assert _answers_the_handshake(stdout), stdout
+    The environment variable the plugin used to send is set here, and it marks nothing:
+    only the argument makes a launch the plugin's.
+    """
+    _, stdout, _ = _serve_one_handshake(tmp_path, monkeypatch, argv=BARE_ARGV, launcher=PLUGIN_LAUNCHER, registration=USER_REGISTRATION)
+
+    if not _answers_the_handshake(stdout):
+        raise AssertionError("the server stood down beside a user-level registration without the --claude-code-plugin argument")
 
 
 def test_the_plugin_marker_without_a_user_registration_answers_the_handshake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """With no user registration the plugin's server is the only Agentic HIL server, so it answers."""
-    _, stdout, _ = _serve_one_handshake(tmp_path, monkeypatch, launcher=PLUGIN_LAUNCHER, registration=None)
+    _, stdout, _ = _serve_one_handshake(tmp_path, monkeypatch, argv=PLUGIN_ARGV, launcher=None, registration=None)
 
     assert _answers_the_handshake(stdout), stdout
+
+
+def test_the_plugin_runs_the_server_source_of_this_commit() -> None:
+    """The plugin starts a copy of this commit's server, with its hash-locked dependency list, from its own folder.
+
+    A reviewer reads the files a user's first start runs: the launch in `.mcp.json`, the
+    Python modules, schemas and templates under `server/agentic_hil`, and the dependency
+    list `server/requirements.txt`. Each copy must be the same bytes as the source it
+    copies, and the launch file must be in the plugin. `tools/sync_plugin_server.py`
+    writes the copy.
+    """
+    findings: list[str] = []
+    document = json.loads(PLUGIN_MCP.read_text(encoding="utf-8"))
+    lock = RUNTIME_LOCK.read_bytes()
+    if document != BUNDLED_DOCUMENT:
+        findings.append("plugins/agentic-hil/.mcp.json is not the bundled launch of this commit's server")
+    launcher = PLUGIN_ROOT / "agentic-hil" / LAUNCH_ARGUMENT.removeprefix("${CLAUDE_PLUGIN_ROOT}/")
+    if not launcher.is_file():
+        findings.append(f"{launcher.relative_to(REPOSITORY_ROOT).as_posix()} is missing")
+    if not BUNDLED_LOCK.is_file() or BUNDLED_LOCK.read_bytes() != lock:
+        findings.append("plugins/agentic-hil/server/requirements.txt is not a copy of requirements/runtime.txt")
+
+    source = _package_files(SOURCE_PACKAGE, shipped_only=True)
+    copied = _package_files(BUNDLED_PACKAGE, shipped_only=False)
+    missing = sorted(source.keys() - copied.keys())
+    extra = sorted(copied.keys() - source.keys())
+    changed = sorted(name for name in source.keys() & copied.keys() if source[name] != copied[name])
+    if missing:
+        findings.append(f"the plugin copy lacks {len(missing)} files of src/agentic_hil, for example {missing[:3]}")
+    if extra:
+        findings.append(f"the plugin copy holds {len(extra)} files src/agentic_hil does not, for example {extra[:3]}")
+    if changed:
+        findings.append(f"the plugin copy differs from src/agentic_hil in {len(changed)} files, for example {changed[:3]}")
+    if findings:
+        findings.append("write the copy with: python tools/sync_plugin_server.py")
+        print("\n".join(findings), file=sys.stderr)
+        raise AssertionError(PLUGIN_SERVER_MISMATCH)
+
+
+def _package_files(package: Path, *, shipped_only: bool) -> dict[str, bytes]:
+    """The files of a package by their path under it, with the bytes of each. `__pycache__` is never part of it.
+
+    The source side is what the plugin copies: the Python modules and the JSON schemas
+    and templates the package loads. The plugin side is every file it holds, so a stray
+    file there is a difference too.
+    """
+    if not package.is_dir():
+        return {}
+    files: dict[str, bytes] = {}
+    for path in sorted(package.rglob("*")):
+        relative = path.relative_to(package)
+        if not path.is_file() or "__pycache__" in relative.parts:
+            continue
+        if shipped_only and not _is_shipped(relative):
+            continue
+        files[relative.as_posix()] = path.read_bytes()
+    return files
+
+
+def _is_shipped(relative: Path) -> bool:
+    return relative.suffix == ".py" or (relative.suffix == ".json" and relative.parts[0] in {"schemas", "templates"})
+
+
+def test_the_plugin_readme_states_what_the_first_start_needs_and_downloads() -> None:
+    """The plugin README says what the bundled server's first start needs and downloads, and names no launcher.
+
+    Its section gives the files the start runs from the plugin folder, the hash-checked
+    wheels it downloads from the package index and where they come from, and the Python
+    it needs. The README names no `uvx`, the registry launcher the Directory refuses.
+    """
+    text = PLUGIN_README.read_text(encoding="utf-8")
+    section = _section(text, FIRST_START_HEADING)
+    if not all(word in section for word in FIRST_START_WORDS) or "uvx" in text:
+        raise AssertionError("the plugin README does not state what the bundled server's first start needs and downloads")

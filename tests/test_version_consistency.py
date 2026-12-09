@@ -37,6 +37,22 @@ from check_version_consistency import (  # noqa: E402
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 CHECK = "tools/check_version_consistency.py"
+PLUGIN_MCP = "plugins/agentic-hil/.mcp.json"
+PLUGIN_SKILL = "plugins/agentic-hil/skills/agentic-hil/SKILL.md"
+PLUGIN_README = "plugins/agentic-hil/README.md"
+PLUGIN_LAUNCHER = "claude-code-plugin"
+# The plugin starts the copy of the server bundled in its own folder: no registry launcher and no environment block.
+PLUGIN_LAUNCH_LINE = 'python3 -I "${CLAUDE_PLUGIN_ROOT}/server/launch.py" mcp-stdio --claude-code-plugin'
+BUNDLED_DOCUMENT = {
+    "mcpServers": {
+        "agentic-hil": {
+            "command": "python3",
+            "args": ["-I", "${CLAUDE_PLUGIN_ROOT}/server/launch.py", "mcp-stdio", "--claude-code-plugin"],
+        }
+    }
+}
+# The plugin's copy of the package is the same artifact as the package it copies, so it reports the same development version.
+BUNDLED_INIT = "plugins/agentic-hil/server/agentic_hil/__init__.py"
 
 # The shipped CI examples and the page that prints their pin. A reader copies
 # one of them and installs exactly the version it names, on whatever day that is.
@@ -130,10 +146,12 @@ def test_only_the_two_positions_that_identify_the_artifact_track_the_tree() -> N
 
     Everything else states a floor, an install pin or a published manifest: what
     a reader gets when they install, which is the release and never this tree.
+    The plugin's bundled copy of the package is the same artifact, so it is a third
+    such position once the tree carries it.
     """
     tracked = {location.path for location in locations(REPOSITORY_ROOT) if location.tracks == DISTRIBUTION}
 
-    assert tracked == {"pyproject.toml", "src/agentic_hil/__init__.py"}
+    assert tracked in ({"pyproject.toml", "src/agentic_hil/__init__.py"}, {"pyproject.toml", "src/agentic_hil/__init__.py", BUNDLED_INIT})
 
 
 def test_the_troubleshooting_pins_are_all_of_them() -> None:
@@ -182,10 +200,14 @@ def test_the_pull_request_job_runs_the_check_without_a_paths_filter() -> None:
 
 @pytest.fixture
 def tree(tmp_path: Path) -> Path:
-    """A copy of the tree the check reads, cheap enough to break on purpose."""
+    """A copy of the tree the check reads, cheap enough to break on purpose.
+
+    The plugin's launch file and README are copied by name as well: the tests that break
+    them need them whether or not the check counts them as positions.
+    """
     root = tmp_path / "repository"
     root.mkdir()
-    for relative in {location.path for location in locations(REPOSITORY_ROOT)}:
+    for relative in {location.path for location in locations(REPOSITORY_ROOT)} | {PLUGIN_MCP, PLUGIN_README}:
         destination = root / relative
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(REPOSITORY_ROOT / relative, destination)
@@ -195,10 +217,10 @@ def tree(tmp_path: Path) -> Path:
 def _set_distribution_version(root: Path, version: str) -> None:
     """Move the built artifact's version, and nothing else.
 
-    The two positions that identify the artifact are pyproject.toml and
-    __init__.py, and they are all a development bump moves. Every other position
-    states a release, the CI examples included (#525), and only a release stamp
-    moves a release.
+    The positions that identify the artifact are pyproject.toml and __init__.py,
+    and the plugin's bundled copy of the package when the tree carries one: they are
+    all a development bump moves. Every other position states a release, the CI
+    examples included (#525), and only a release stamp moves a release.
     """
     pyproject = root / "pyproject.toml"
     pyproject.write_text(
@@ -211,17 +233,18 @@ def _set_distribution_version(root: Path, version: str) -> None:
         ),
         encoding="utf-8",
     )
-    init = root / "src" / "agentic_hil" / "__init__.py"
-    init.write_text(
-        re.sub(
-            r'^__version__ = "[^"]+"',
-            f'__version__ = "{version}"',
-            init.read_text(encoding="utf-8"),
-            count=1,
-            flags=re.MULTILINE,
-        ),
-        encoding="utf-8",
-    )
+    for init in (root / "src" / "agentic_hil" / "__init__.py", root / BUNDLED_INIT):
+        if init.exists():
+            init.write_text(
+                re.sub(
+                    r'^__version__ = "[^"]+"',
+                    f'__version__ = "{version}"',
+                    init.read_text(encoding="utf-8"),
+                    count=1,
+                    flags=re.MULTILINE,
+                ),
+                encoding="utf-8",
+            )
 
 
 def _pin_examples(root: Path, version: str) -> None:
@@ -897,55 +920,52 @@ def test_the_package_must_keep_its_name(tree: Path) -> None:
     assert any("package name" in problem for problem in contract_problems(tree))
 
 
-PLUGIN_MCP = "plugins/agentic-hil/.mcp.json"
-PLUGIN_SKILL = "plugins/agentic-hil/skills/agentic-hil/SKILL.md"
-PLUGIN_README = "plugins/agentic-hil/README.md"
-PLUGIN_LAUNCHER = "claude-code-plugin"
-
-
-@pytest.mark.parametrize("case", ["missing", "unpinned", "unmarked"])
+@pytest.mark.parametrize("case", ["bundled", "missing", "uvx", "env"])
 def test_the_plugin_ships_its_mcp_server_under_the_release_contract(tree: Path, case: str) -> None:
-    """The plugin's own server is a pinned launch of the release, marked as the plugin's.
+    """The plugin's own server is the bundled launch of this commit's code, with no launcher and no environment block.
 
-    Three shapes the shipped file must not take: no file at all, a launch that names
-    no release, and a pinned launch without the marker that tells the server it runs
-    from the plugin. The contract names the file for each of them.
+    Four shapes of the shipped file. `bundled` is the one the release accepts: the server
+    starts from the plugin folder, with no registry package and no environment block.
+    `missing` is no file at all. `uvx` is the earlier launch of a pinned PyPI release,
+    which a reviewer cannot tie to the code a user runs. `env` is the bundled launch with
+    the environment marker the plugin host refuses. The contract names the file for every
+    shape but the bundled one.
     """
     path = tree / PLUGIN_MCP
     if case == "missing":
         path.unlink(missing_ok=True)
+    elif case == "uvx":
+        pinned = {
+            "command": "uvx",
+            "args": ["--from", f"agentic-hil=={release_version(tree)}", "agentic-hil", "mcp-stdio"],
+            "env": {"AGENTIC_HIL_LAUNCHER": PLUGIN_LAUNCHER},
+        }
+        path.write_text(json.dumps({"mcpServers": {"agentic-hil": pinned}}), encoding="utf-8")
+    elif case == "env":
+        marked = {**BUNDLED_DOCUMENT["mcpServers"]["agentic-hil"], "env": {"AGENTIC_HIL_LAUNCHER": PLUGIN_LAUNCHER}}
+        path.write_text(json.dumps({"mcpServers": {"agentic-hil": marked}}), encoding="utf-8")
     else:
-        server = {"command": "uvx", "args": ["--from", f"agentic-hil=={release_version(tree)}", "agentic-hil", "mcp-stdio"]}
-        if case == "unpinned":
-            server = {
-                "command": "uvx",
-                "args": ["--from", "agentic-hil", "agentic-hil", "mcp-stdio"],
-                "env": {"AGENTIC_HIL_LAUNCHER": PLUGIN_LAUNCHER},
-            }
-        path.write_text(json.dumps({"mcpServers": {"agentic-hil": server}}), encoding="utf-8")
+        path.write_text(json.dumps(BUNDLED_DOCUMENT), encoding="utf-8")
 
-    if not any(PLUGIN_MCP in problem for problem in contract_problems(tree)):
+    named = any(PLUGIN_MCP in problem for problem in contract_problems(tree))
+    if case == "bundled" and named:
+        raise AssertionError(f"the release contract refuses the bundled launch in {PLUGIN_MCP}")
+    if case != "bundled" and not named:
         raise AssertionError(f"the release contract does not name {PLUGIN_MCP} when it is {case}")
 
 
 @pytest.mark.parametrize("case", ["skill", "readme"])
 def test_the_plugin_documents_must_state_the_launch_line(tree: Path, case: str) -> None:
-    """The plugin skill and README state the launch line the shipped server runs, with its pin.
+    """The plugin skill and README state the line the bundled server starts with.
 
-    The README is not among the copied positions, so it is copied in first. The
-    launch line is removed from the document under test, and the contract has to name
-    that document and the line it must carry.
+    The lines that name the plugin's launch file are removed from the document under
+    test, and the contract has to name that document and the line it must carry.
     """
-    readme = tree / PLUGIN_README
-    if not readme.exists():
-        readme.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(REPOSITORY_ROOT / PLUGIN_README, readme)
-    document, label = (tree / PLUGIN_SKILL, "plugin skill") if case == "skill" else (readme, "plugin README")
+    document, label = (tree / PLUGIN_SKILL, "plugin skill") if case == "skill" else (tree / PLUGIN_README, "plugin README")
     lines = document.read_text(encoding="utf-8").splitlines(keepends=True)
-    document.write_text("".join(line for line in lines if "uvx --from" not in line), encoding="utf-8")
+    document.write_text("".join(line for line in lines if "server/launch.py" not in line), encoding="utf-8")
 
-    launch_line = f'uvx --from "agentic-hil=={release_version(tree)}" agentic-hil mcp-stdio'
-    if not any(label in problem and launch_line in problem for problem in contract_problems(tree)):
+    if not any(label in problem and PLUGIN_LAUNCH_LINE in problem for problem in contract_problems(tree)):
         raise AssertionError(f"the release contract does not require the {label} to state the plugin launch line")
 
 

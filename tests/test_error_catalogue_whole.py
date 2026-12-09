@@ -1695,7 +1695,7 @@ PATH_ONLY = frozenset({"path"})
 # Each refusal of `mcp_command_untrusted`, told apart by a part of the
 # sentence the package raises it with: (that part, what sets it off as the
 # entry says it, the fields it carries beside its type). The candidate walk in
-# `cli.mcp_server_command` raises the first; `trusted_persistent_executable`
+# `cli.mcp_server_command` raises the first; `vetted_persistent_executable`
 # in `config` raises the rest.
 MCP_REFUSALS: tuple[tuple[str, str, frozenset[str]], ...] = (
     ("No stable trusted Agentic HIL executable was found", r"\btried\b", frozenset({"rejected_candidates"})),

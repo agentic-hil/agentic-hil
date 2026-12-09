@@ -162,21 +162,17 @@ WORKDIR /home/eval
 ENTRYPOINT ["/usr/bin/python3", "-m", "evals.install.registration_gate"]
 
 # Plugin install gate: the marketplace route with the locked real Claude Code CLI.
-# Agentic HIL is not installed here. The plugin is installed from a copy of the
-# marketplace, and the only Agentic HIL wheel is built from this checkout stamped
-# with the release the plugin's launch pins. uv is the version and hashes that
-# requirements/container.txt pins, installed into its own tool environment.
+# Agentic HIL is not installed here, and no registry launcher such as uv is either:
+# the plugin starts the server copy bundled in its own folder. The plugin is installed
+# from a copy of the marketplace. The only Agentic HIL wheel is built from this
+# checkout as it stands, for the user-level case, and the hash-locked wheels the
+# plugin's first start installs are downloaded from the marketplace copy's
+# server/requirements.txt.
 FROM agent-clis AS plugin-gate
 RUN apt-get update \
     && apt-get install -y --no-install-recommends pipx \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home --user-group --shell /bin/bash eval
-COPY evals/install/container/plugin-gate-requirements.txt /tmp/plugin-gate-requirements.txt
-RUN python3 -m venv /opt/plugin-gate-tools \
-    && /opt/plugin-gate-tools/bin/pip install --no-cache-dir --require-hashes -r /tmp/plugin-gate-requirements.txt \
-    && ln -s /opt/plugin-gate-tools/bin/uv /usr/local/bin/uv \
-    && ln -s /opt/plugin-gate-tools/bin/uvx /usr/local/bin/uvx \
-    && rm /tmp/plugin-gate-requirements.txt
 COPY evals /opt/evals
 COPY pyproject.toml README.md LICENSE /opt/plugin-source/
 COPY src /opt/plugin-source/src
@@ -189,9 +185,6 @@ ENV HOME=/home/eval \
     USERPROFILE=/home/eval \
     PYTHONPATH=/opt \
     DISABLE_AUTOUPDATER=1 \
-    UV_OFFLINE=1 \
-    UV_FIND_LINKS=/opt/plugin-wheels \
-    UV_PYTHON_DOWNLOADS=never \
     PATH=/opt/agent-clis/node_modules/.bin:/usr/local/bin:/usr/bin:/bin
 USER eval
 WORKDIR /home/eval
