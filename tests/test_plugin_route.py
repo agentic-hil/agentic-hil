@@ -229,6 +229,39 @@ def test_the_skill_sends_an_unregistered_server_to_agent_install() -> None:
         raise AssertionError("the skill does not send an unregistered server to agent-install")
 
 
+def test_the_installation_guide_does_not_call_the_plugin_launch_a_uvx_launch() -> None:
+    """The guide's paragraph on a persisted launch does not call the plugin's bundled launch a uvx launch.
+
+    The plugin starts the server with `python3` on the launcher bundled in its folder, which
+    is not a `uvx` launch. The paragraph keeps the reason a persisted `uvx` launch is refused.
+    """
+    text = (REPOSITORY_ROOT / "docs" / "installation.md").read_text(encoding="utf-8")
+    section = " ".join(_section(text, "## When `pip` is not the way").split())
+
+    if "other `uvx` launch" in section:
+        raise AssertionError("the installation guide still calls the plugin's bundled launch a uvx launch")
+    assert "`uvx` launch resolves anew" in section
+
+
+def test_the_plugin_skill_gives_no_uv_cache_reason_for_a_persistent_install() -> None:
+    """The plugin skill gives no uv's cache reason for a persistent install.
+
+    The plugin's server is this release's code in the plugin folder, with its dependencies in a
+    private environment that the first start creates. The unattended-bench sentence still sends
+    the reader to a persistent copy pinned to this release.
+    """
+    text = PLUGIN_SKILL.read_text(encoding="utf-8")
+    section = " ".join(_section(text, "## This plugin starts the server").split())
+
+    if "uv's cache" in section:
+        raise AssertionError("the plugin skill still gives uv's cache as the reason for a persistent install")
+    start = section.find("unattended bench")
+    assert start != -1, "the plugin skill no longer names an unattended bench"
+    end = section.find(". ", start)
+    sentence = section[start : end if end != -1 else len(section)]
+    assert "persistent copy" in sentence and "pinned to this release" in sentence, sentence
+
+
 PLUGIN_LAUNCHER_VARIABLE = "AGENTIC_HIL_LAUNCHER"
 PLUGIN_LAUNCHER = "claude-code-plugin"
 USER_REGISTRATION = {"type": "stdio", "command": "/opt/agentic-hil/bin/agentic-hil", "args": ["mcp-stdio"]}
