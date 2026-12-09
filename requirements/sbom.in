@@ -5,3 +5,6 @@
 #   uv pip compile --generate-hashes --universal requirements/sbom.in -o requirements/sbom.txt
 build
 cyclonedx-bom
+# rpds-py 0.30.0 publishes no wheel for the release Python (3.15). From 3.11 on,
+# require the newer line so that no resolver can fold the two pins into 0.30.0.
+rpds-py>=2026.9.1 ; python_version >= "3.11"
