@@ -2,7 +2,7 @@
 # (.github/workflows/workflow.yml).
 #
 # Regenerate the hash-pinned lock file after editing:
-#   uv pip compile --generate-hashes --universal requirements/sbom.in -o requirements/sbom.txt
+#   uv pip compile --generate-hashes --universal --python-version 3.10 requirements/sbom.in -o requirements/sbom.txt
 build
 cyclonedx-bom
 # rpds-py 0.30.0 publishes no wheel for the release Python (3.15). From 3.11 on,

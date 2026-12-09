@@ -257,3 +257,42 @@ def test_sbom_input_requires_rpds_py_2026_from_python_3_11_and_the_lock_pins_it(
         raise AssertionError("requirements/sbom.in does not require rpds-py>=2026.9.1 for Python 3.11 and later")
     if not _lock_pins_2026_from_3_11():
         raise AssertionError("requirements/sbom.txt does not pin rpds-py 2026 or later for python_full_version >= '3.11'")
+
+
+def _lock_header(text: str) -> list[str]:
+    """Return the comment lines before the first pin, where uv records how it was run."""
+    header: list[str] = []
+    for line in text.splitlines():
+        if not line.strip().startswith("#"):
+            break
+        header.append(line)
+    return header
+
+
+def _quoted_regeneration_commands(lines: list[str]) -> list[list[str]]:
+    """Return the words of each `uv pip compile` command written on a comment line."""
+    commands: list[list[str]] = []
+    for line in lines:
+        text = line.strip()
+        if not text.startswith("#"):
+            continue
+        words = text.lstrip("#").replace("`", " ").split()
+        if words[:3] == ["uv", "pip", "compile"]:
+            commands.append(words)
+    return commands
+
+
+def test_the_sbom_input_quotes_the_regeneration_command_the_lock_records() -> None:
+    """The regeneration comment in the input must quote the command the lock records.
+
+    uv writes the command it ran into the lock's leading comments, and the input's
+    comment is the command an editor copies. The two must match word for word. Without
+    `--python-version 3.10`, uv takes the interpreter running the command as the lowest
+    supported Python, so a lock regenerated on Python 3.11 or later loses the 3.10 pins.
+    """
+    recorded = _quoted_regeneration_commands(_lock_header(SBOM_LOCK.read_text(encoding="utf-8")))
+    if len(recorded) != 1:
+        raise AssertionError("requirements/sbom.txt does not record exactly one regeneration command in its header")
+    quoted = _quoted_regeneration_commands(SBOM_INPUT.read_text(encoding="utf-8").splitlines())
+    if quoted != recorded:
+        raise AssertionError("requirements/sbom.in does not quote the regeneration command recorded in requirements/sbom.txt")
