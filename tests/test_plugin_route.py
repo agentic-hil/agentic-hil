@@ -348,6 +348,21 @@ def test_the_plugin_marker_without_a_user_registration_answers_the_handshake(tmp
     assert _answers_the_handshake(stdout), stdout
 
 
+def test_the_plugin_marker_beside_an_unreadable_user_configuration_answers_the_handshake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A user configuration that cannot be read is no registration, so the plugin's server answers.
+
+    Standing down on a corrupt ~/.claude.json would leave a user who has only the plugin
+    with no working Agentic HIL server. The file holds a registration cut off before its
+    closing braces, so it is not valid JSON, yet it names the server as a registration would.
+    """
+    truncated = '{"mcpServers": {"agentic-hil": {"type": "stdio", "command": "/opt/agentic-hil/bin/agentic-hil", "args": ["mcp-stdio"]'
+    (Path.home() / ".claude.json").write_text(truncated, encoding="utf-8")
+    _, stdout, _ = _serve_one_handshake(tmp_path, monkeypatch, argv=PLUGIN_ARGV, launcher=PLUGIN_LAUNCHER, registration=None)
+
+    if not _answers_the_handshake(stdout):
+        raise AssertionError("the plugin-launched server stood down beside a user configuration that is not valid JSON")
+
+
 def test_the_plugin_runs_the_server_source_of_this_commit() -> None:
     """The plugin starts a copy of this commit's server, with its hash-locked dependency list, from its own folder.
 
