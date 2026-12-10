@@ -247,6 +247,38 @@ def test_the_installation_guide_does_not_call_the_plugin_launch_a_uvx_launch() -
     assert "`uvx` launch resolves anew" in section
 
 
+REFUSED_LAUNCHER_REASONS = (
+    pytest.param(
+        ("workspace virtual environment", "agent can edit"),
+        "the installation guide gives no reason a workspace virtual environment is refused as the MCP launcher",
+        id="workspace-virtual-environment",
+    ),
+    pytest.param(
+        ("bare `PATH` name", "afresh", "`PATH`"),
+        "the installation guide gives no reason a bare `PATH` name is refused as the MCP launcher",
+        id="bare-path-name",
+    ),
+)
+
+
+@pytest.mark.parametrize(("phrases", "message"), REFUSED_LAUNCHER_REASONS)
+def test_the_installation_guide_gives_the_reason_each_launcher_is_refused(phrases: tuple[str, ...], message: str) -> None:
+    """The plugin-exception paragraph of the guide gives the reason each refused launcher is refused.
+
+    The paragraph that makes the plugin's own launch the one exception also has to say why a
+    workspace virtual environment and a bare `PATH` name are refused, not only why `uvx` is.
+    The sentence that forbids them, the one that starts "Never persist", does not count: it
+    names them without a reason.
+    """
+    text = (REPOSITORY_ROOT / "docs" / "installation.md").read_text(encoding="utf-8")
+    section = _section(text, "## When `pip` is not the way")
+    paragraphs = [" ".join(block.split()) for block in re.split(r"\n\s*\n", section)]
+    exception = next((paragraph for paragraph in paragraphs if "except the Claude Code plugin's own launch" in paragraph), "")
+    sentences = [sentence for sentence in exception.split(". ") if "Never persist" not in sentence]
+    if not any(all(phrase in sentence for phrase in phrases) for sentence in sentences):
+        raise AssertionError(message)
+
+
 def test_the_plugin_skill_gives_no_uv_cache_reason_for_a_persistent_install() -> None:
     """The plugin skill gives no uv's cache reason for a persistent install.
 

@@ -194,7 +194,11 @@ on the launcher bundled in the plugin's folder, which starts the server copy bun
 beside it, and that server stands down while a user-level registration serves the
 tools. [The MCP host guide](mcp-hosts.md) describes it. A persisted `uvx` launch resolves
 anew later, so the program behind the hardware gate could change without anyone
-editing anything.
+editing anything. A workspace virtual environment sits inside the project the
+agent can edit, so the agent could replace the program behind the hardware gate.
+A bare `PATH` name is looked up afresh on `PATH` each time the host starts the
+server, so whichever `agentic-hil` comes first there runs, not the reviewed
+absolute path.
 
 To check a version without installing anything, `uvx --from agentic-hil
 agentic-hil --version` is a diagnostic only.
