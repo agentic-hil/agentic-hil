@@ -3467,11 +3467,16 @@ def replace_installation(*, tool: str) -> JsonObject:
 # ---------------------------------------------------------------------------
 # The MCP tool.
 #
-# Three gates before the shared implementation above, in this order and for this
-# reason. The permission is first because it is the operator's standing policy
+# Four gates before the shared implementation above, in this order and for this
+# reason. The plugin's launch is first, because its answer is fixed by how the
+# process was started: a server the Claude Code plugin started runs the copy
+# bundled in the plugin, which no package install changes, and two of the three
+# gates below point a caller at `agentic-hil upgrade`, which upgrades the
+# command-line installation and not the copy this server runs. The permission is
+# second because it is the operator's standing policy
 # and the answer does not depend on anything else: a bench whose
 # `allow_upgrade` is false gets the same refusal whatever the platform or the
-# hardware is doing. The platform is second because on Windows the answer is
+# hardware is doing. The platform is third because on Windows the answer is
 # fixed too: no arrangement of runs or leases makes the call possible, so
 # reporting a transient reason there would send a caller to close a run and come
 # back for a refusal that was waiting all along. The bench hold is last because
@@ -3488,6 +3493,34 @@ def replace_installation(*, tool: str) -> JsonObject:
 # refusal did rather than of the number of them: the refusal raised inside
 # `replace_installation` for a missing manager reads the table first and
 # therefore owes what the read found.
+
+
+def _upgrade_through_plugin_update() -> JsonObject:
+    """The plugin's own server, which no package install can change.
+
+    The Claude Code plugin runs the copy of the server bundled in its own folder,
+    and that copy imports from there, not from an installation. A package upgrade
+    would download the release into the plugin's private environment, which that
+    copy never imports from, and a restart would load the same bundled code again.
+    So nothing is attempted: the answer names what does change this server, which
+    is the plugin being updated, and it says nothing about the disk or a restart
+    (#498), since none of that was read or done.
+    """
+    return {
+        "ok": False,
+        "tool": SERVER_UPGRADE,
+        "error_type": "upgrade_through_plugin_update",
+        "summary": (
+            "This server runs the copy of Agentic HIL that the Claude Code plugin bundles in its own folder, and a "
+            "package install would land in the plugin's private environment, which that copy never imports from. "
+            "Nothing was installed or downloaded. The plugin's server changes only when the plugin itself is updated, "
+            "and this server still runs the version it started with."
+        ),
+        "running_version": __version__,
+        **remediation_fields("upgrade_through_plugin_update"),
+        **NOT_STARTED,
+        "retry_safe": False,
+    }
 
 
 def _upgrade_permission_denied(config: AgenticHILConfig) -> JsonObject:
@@ -3614,13 +3647,19 @@ _RESTART_STEPS = (
 )
 
 
-def server_upgrade(config: AgenticHILConfig, bench: JsonObject) -> JsonObject:
+def server_upgrade(config: AgenticHILConfig, bench: JsonObject, *, claude_code_plugin: bool = False) -> JsonObject:
     """Lift this installation to the newest release, over MCP, or say why not.
 
     `bench` is `HardwareCoordinator.status()`. Taken as an argument rather than
     read here, because the coordinator that can answer it is the service's own:
     the one whose leases and declared run are part of the answer.
+
+    `claude_code_plugin` is true when the Claude Code plugin started this server
+    with its `--claude-code-plugin` launch argument. That is answered before any
+    other gate, and nothing is read or installed for it.
     """
+    if claude_code_plugin:
+        return _upgrade_through_plugin_update()
     if not config.permissions.allow_upgrade:
         return _upgrade_permission_denied(config)
     if _host_locks_running_files():

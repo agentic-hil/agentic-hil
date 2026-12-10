@@ -192,7 +192,7 @@ invocation, a workspace virtual environment, or a bare `PATH` name as the MCP
 launcher, except the Claude Code plugin's own launch: its `.mcp.json` runs `python3`
 on the launcher bundled in the plugin's folder, which starts the server copy bundled
 beside it, and that server stands down while a user-level registration serves the
-tools. [The MCP host guide](mcp-hosts.md) describes it. Any other `uvx` launch resolves
+tools. [The MCP host guide](mcp-hosts.md) describes it. A persisted `uvx` launch resolves
 anew later, so the program behind the hardware gate could change without anyone
 editing anything.
 

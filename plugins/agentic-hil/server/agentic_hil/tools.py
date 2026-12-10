@@ -280,8 +280,12 @@ class AgenticHILToolService:
         frontend: str = "python",
         *,
         plan_defmt: PlanDefmtProvenance | None = None,
+        claude_code_plugin: bool = False,
     ):
         self.config = config
+        # Whether the Claude Code plugin started this server. `server_upgrade` answers that the
+        # plugin's bundled copy changes only with a plugin update, and installs nothing.
+        self._claude_code_plugin = claude_code_plugin
         self.coordinator = coordinator or HardwareCoordinator(config, frontend)
         # An injected coordinator (e.g. a per-device multi-board service sharing
         # the base coordinator) is NOT owned here: this service must not close it
@@ -1282,7 +1286,9 @@ class AgenticHILToolService:
             # `bench_held` is the only reading that calls a held bench held,
             # and the refusal is the open-run rule applied to the release
             # instead of to the permissions.
-            SERVER_UPGRADE: lambda: server_upgrade(self.config, self.coordinator.status()),
+            SERVER_UPGRADE: lambda: server_upgrade(
+                self.config, self.coordinator.status(), claude_code_plugin=self._claude_code_plugin
+            ),
         }
         if name in dispatch:
             if name in debugger_tools() and self.config.debugger is None:
@@ -4767,9 +4773,12 @@ class UnprovisionedToolService:
     read the bench.
     """
 
-    def __init__(self, workspace: Path, frontend: str = "mcp"):
+    def __init__(self, workspace: Path, frontend: str = "mcp", *, claude_code_plugin: bool = False):
         self.workspace = Path(workspace).resolve()
         self._frontend = frontend
+        # Carried to the service this object binds once a configuration exists, so a
+        # plugin server that started before its project was configured keeps the answer.
+        self._claude_code_plugin = claude_code_plugin
         self._service: AgenticHILToolService | None = None
         self._lock = threading.RLock()
         # Whether the host declared at initialize that it answers `roots/list`.
@@ -4814,7 +4823,9 @@ class UnprovisionedToolService:
                     config = load_authoritative_config(self.workspace)
                 except ConfigError:
                     return None
-                self._service = AgenticHILToolService(config, frontend=self._frontend)
+                self._service = AgenticHILToolService(
+                    config, frontend=self._frontend, claude_code_plugin=self._claude_code_plugin
+                )
             return self._service
 
     def call(self, name: str, arguments: JsonObject | None = None) -> JsonObject:

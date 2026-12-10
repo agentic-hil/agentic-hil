@@ -16,6 +16,7 @@ error, and a failed step ends with one JSON line on standard error that names th
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -54,7 +55,9 @@ def install(environment: Path) -> int | None:
 
     Both steps build in a directory of their own name, which becomes the environment only
     after pip succeeds. A start that is interrupted, or one that loses a race with another
-    start, never leaves an environment that a later start would reuse.
+    start, never leaves an environment that a later start would reuse. A directory already
+    at the environment's name without a usable interpreter is set aside under this start's
+    own name and removed once the new environment is in its place.
     """
     partial = environment.with_name(f"{environment.name}.partial-{os.getpid()}")
     environment.parent.mkdir(parents=True, exist_ok=True)
@@ -95,6 +98,16 @@ def install(environment: Path) -> int | None:
     try:
         os.rename(partial, environment)
     except OSError:
+        if not interpreter(environment).is_file():
+            # The directory standing at the environment's name is unusable, so the rename
+            # failed on it. Set it aside under this start's own name, then retry the rename.
+            stale = environment.with_name(f"{environment.name}.stale-{os.getpid()}")
+            shutil.rmtree(stale, ignore_errors=True)
+            with contextlib.suppress(OSError):
+                os.rename(environment, stale)
+            with contextlib.suppress(OSError):
+                os.rename(partial, environment)
+            shutil.rmtree(stale, ignore_errors=True)
         shutil.rmtree(partial, ignore_errors=True)
         if not interpreter(environment).is_file():
             return fail("install", f"could not move the server environment into {environment}")

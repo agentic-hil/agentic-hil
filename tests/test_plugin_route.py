@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import importlib.util
 import io
 import json
 import os
@@ -239,6 +240,39 @@ def test_the_skill_sends_an_unregistered_server_to_agent_install() -> None:
     copies = (PLUGIN_SKILL.read_text(encoding="utf-8"), PACKAGED_SKILL.read_text(encoding="utf-8"))
     if not all(_sends_an_unregistered_server_to_agent_install(text) for text in copies):
         raise AssertionError("the skill does not send an unregistered server to agent-install")
+
+
+def test_the_installation_guide_does_not_call_the_plugin_launch_a_uvx_launch() -> None:
+    """The guide's paragraph on a persisted launch does not call the plugin's bundled launch a uvx launch.
+
+    The plugin starts the server with `python3` on the launcher bundled in its folder, which
+    is not a `uvx` launch. The paragraph keeps the reason a persisted `uvx` launch is refused.
+    """
+    text = (REPOSITORY_ROOT / "docs" / "installation.md").read_text(encoding="utf-8")
+    section = " ".join(_section(text, "## When `pip` is not the way").split())
+
+    if "other `uvx` launch" in section:
+        raise AssertionError("the installation guide still calls the plugin's bundled launch a uvx launch")
+    assert "`uvx` launch resolves anew" in section
+
+
+def test_the_plugin_skill_gives_no_uv_cache_reason_for_a_persistent_install() -> None:
+    """The plugin skill gives no uv's cache reason for a persistent install.
+
+    The plugin's server is this release's code in the plugin folder, with its dependencies in a
+    private environment that the first start creates. The unattended-bench sentence still sends
+    the reader to a persistent copy pinned to this release.
+    """
+    text = PLUGIN_SKILL.read_text(encoding="utf-8")
+    section = " ".join(_section(text, "## This plugin starts the server").split())
+
+    if "uv's cache" in section:
+        raise AssertionError("the plugin skill still gives uv's cache as the reason for a persistent install")
+    start = section.find("unattended bench")
+    assert start != -1, "the plugin skill no longer names an unattended bench"
+    end = section.find(". ", start)
+    sentence = section[start : end if end != -1 else len(section)]
+    assert "persistent copy" in sentence and "pinned to this release" in sentence, sentence
 
 
 PLUGIN_LAUNCHER_VARIABLE = "AGENTIC_HIL_LAUNCHER"
@@ -522,3 +556,69 @@ def test_a_sigterm_to_the_plugin_launcher_ends_its_server(tmp_path: Path, monkey
             launcher_process.wait(timeout=scaled_time_bound(SERVER_END_S))
         if server_pid is not None and process_is_running(server_pid):
             os.kill(server_pid, signal.SIGKILL)
+
+
+LAUNCHER = PLUGIN_ROOT / "agentic-hil" / "server" / "launch.py"
+
+
+def _load_launcher():
+    """The plugin's launch file loaded as a module, the way tests/test_bench_diagnostic.py loads its helper.
+
+    The launch file is a standalone script, not a package module, so nothing imports it.
+    """
+    spec = importlib.util.spec_from_file_location("launch", LAUNCHER)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a dangling interpreter link needs a symlink, which Windows makes only with privileges")
+def test_a_start_beside_an_environment_whose_interpreter_link_dangles_installs_it_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A start that finds its environment directory with a dangling interpreter link installs the environment again.
+
+    A base Python that is upgraded or removed leaves the environment's `bin/python` link
+    pointing nowhere. Every later start then found the environment unusable, and the
+    rename into its place failed on the old directory, so the launcher reported that it
+    could not move the environment and never ran the server. Here the venv, pip and
+    server calls are stand-ins, so nothing is downloaded or run: the start must install
+    again, leave a working interpreter in the environment, and run the server from it.
+    """
+    launch = _load_launcher()
+    monkeypatch.setenv("CLAUDE_PLUGIN_DATA", str(tmp_path / "plugin-data"))
+    environment = launch.environment_directory(hashlib.sha256(launch.LOCK.read_bytes()).hexdigest())
+    (environment / "bin").mkdir(parents=True)
+    launch.interpreter(environment).symlink_to(tmp_path / "removed-base-python" / "bin" / "python")
+
+    commands: list[list[str]] = []
+
+    def stand_in(command, **_options):
+        commands.append([str(part) for part in command])
+        if command[2:4] == ["-m", "venv"]:
+            python = launch.interpreter(Path(command[4]))
+            python.parent.mkdir(parents=True)
+            python.write_text("", encoding="utf-8")
+        return subprocess.CompletedProcess(command, 0)
+
+    class ServerStarted(Exception):
+        """Stands for the exec: on POSIX the launcher replaces itself with the server and never returns."""
+
+    def exec_stand_in(path, command):
+        commands.append([str(part) for part in command])
+        raise ServerStarted
+
+    monkeypatch.setattr(launch.subprocess, "run", stand_in)
+    monkeypatch.setattr(launch.os, "execv", exec_stand_in)
+
+    try:
+        status = launch.bootstrap([])
+    except ServerStarted:
+        status = 0
+
+    interpreter = launch.interpreter(environment)
+    venv_ran = any(command[2:4] == ["-m", "venv"] for command in commands)
+    served_from = [command[0] for command in commands if launch.SERVE in command]
+    if status != 0 or not venv_ran or served_from != [str(interpreter)] or not interpreter.is_file():
+        raise AssertionError("a start beside an environment whose interpreter link dangles did not install it again and run the server from it")
