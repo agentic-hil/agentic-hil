@@ -241,19 +241,6 @@ def test_an_index_that_cannot_be_reached_turns_the_gate_red(monkeypatch: pytest.
     assert "except Exception:" in inspect.getsource(gate.main), "main no longer records a raising case as failed"
 
 
-def test_required_ci_cannot_skip_registration_gate() -> None:
-    workflow = Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml"
-    jobs = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]
-    gate = jobs["agent-registration"]
-    assert not gate.get("if") and not gate.get("continue-on-error")
-    checks = [step for step in gate["steps"] if step.get("run") == "python tools/test_agent_registration.py"]
-    assert len(checks) == 1 and not checks[0].get("if") and not checks[0].get("continue-on-error")
-    required = jobs["required-ci"]
-    assert "agent-registration" in required["needs"]
-    assert required["if"] == "${{ always() }}"
-    assert '"${{ needs.agent-registration.result }}" != "success"' in required["steps"][0]["run"]
-
-
 def test_the_plugin_gate_runs_after_a_red_registration_gate() -> None:
     """The plugin install gate reports its own verdict, so a red registration gate does not skip it.
 
@@ -274,3 +261,16 @@ def test_the_plugin_gate_runs_after_a_red_registration_gate() -> None:
     if gate.get("if") != "${{ !cancelled() }}":
         raise AssertionError("the plugin install gate step does not carry if: ${{ !cancelled() }}")
     assert not gate.get("continue-on-error"), gate
+
+
+def test_required_ci_cannot_skip_registration_gate() -> None:
+    workflow = Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml"
+    jobs = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]
+    gate = jobs["agent-registration"]
+    assert not gate.get("if") and not gate.get("continue-on-error")
+    checks = [step for step in gate["steps"] if step.get("run") == "python tools/test_agent_registration.py"]
+    assert len(checks) == 1 and not checks[0].get("if") and not checks[0].get("continue-on-error")
+    required = jobs["required-ci"]
+    assert "agent-registration" in required["needs"]
+    assert required["if"] == "${{ always() }}"
+    assert '"${{ needs.agent-registration.result }}" != "success"' in required["steps"][0]["run"]
