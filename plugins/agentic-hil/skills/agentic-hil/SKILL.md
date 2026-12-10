@@ -462,7 +462,7 @@ down: it writes one line to stderr and exits without answering, and the user-lev
 registration serves the tools. That is the intended result. Do not try to make the
 plugin's server answer beside it.
 
-For an unattended bench, or a package that must not live in uv's cache, install a
+For an unattended bench, or a server that must not change when the plugin updates, install a
 persistent copy as the installation guide describes, pinned to this release, then
 register it. To hold the package at exactly this plugin's release instead of the latest
 one, install that version first:
