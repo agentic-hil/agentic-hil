@@ -32,6 +32,8 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/server/launch.py" mcp-stdio --claude-code-plug
 
 The plugin bundles the server source in `server/agentic_hil` and the dependency list in `server/requirements.txt`, so you can read the exact code that runs. That copy changes only when the plugin itself is updated. The launcher needs Python 3.10 or newer, started as `python3`, on your `PATH`. On the first start it creates a private virtual environment and installs the dependencies named in `server/requirements.txt` from the PyPI package index at pypi.org, which lists the files, and from files.pythonhosted.org, which serves them. Each package is checked against the SHA-256 hash listed for it in that file, and only prebuilt wheels are installed. The environment is stored in the plugin's data directory, or in `~/.cache/agentic-hil/plugin` when Claude Code names none, and later starts reuse it. The first start therefore needs network access to pypi.org and files.pythonhosted.org. On Debian and Ubuntu it also needs the `python3-venv` package.
 
+By default Claude Code starts the session without waiting for the server. So in the first session the server can be listed as pending while the first start creates the environment and installs the dependencies, and its hardware tools are not available yet. To check that it has connected, run `/mcp` in Claude Code. Once `plugin:agentic-hil:agentic-hil` shows as connected, its tools are available.
+
 If you also have Agentic HIL registered for your user account, the plugin's server stands down and that registration serves the tools.
 
 ## Requirements

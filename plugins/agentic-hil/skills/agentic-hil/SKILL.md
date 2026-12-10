@@ -457,6 +457,15 @@ above runs `claude mcp get agentic-hil`, which does not list a plugin server, so
 `plugin:agentic-hil:agentic-hil` among the session's MCP servers before you decide that
 the server is missing.
 
+In the first session the server can be listed as pending. That means the launcher is still
+creating its environment and installing the dependencies, so the server is installing, not
+broken and not missing. For this case, do not apply the checks of "Reach the tools through
+the MCP server", do not send the user to the installation guide, and do not report the
+installation as failed. Tell the user that the first start is still installing, and ask them
+to check `/mcp` until `plugin:agentic-hil:agentic-hil` shows as connected. Its tools are
+usable once it does. A server shown as failed is a different case, and the `python3`
+guidance above applies to it.
+
 If `agentic-hil` is also registered for your user account, the plugin's server stands
 down: it writes one line to stderr and exits without answering, and the user-level
 registration serves the tools. That is the intended result. Do not try to make the

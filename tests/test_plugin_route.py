@@ -409,6 +409,48 @@ def _is_shipped(relative: Path) -> bool:
     return relative.suffix == ".py" or (relative.suffix == ".json" and relative.parts[0] in {"schemas", "templates"})
 
 
+PLUGIN_SERVER_HEADING = "## This plugin starts the server"
+README_PENDING_WORDS = ("pending", "install", "/mcp", "plugin:agentic-hil:agentic-hil", "connected")
+SKILL_PENDING_WORDS = ("pending", "install", "/mcp", "connected", "broken")
+
+
+def _one_paragraph_holds(section: str, words: tuple[str, ...]) -> bool:
+    """Whether one paragraph of the section, between blank lines, contains every one of the words."""
+    return any(all(word in paragraph for word in words) for paragraph in section.split("\n\n"))
+
+
+def test_the_plugin_readme_says_the_first_session_can_show_the_server_pending() -> None:
+    """The first-start section says the first session may show the server as pending, and how to check it connected.
+
+    One paragraph of the section has to carry the pending state, the dependency install,
+    the `/mcp` check and the connected status under the plugin's name, so a user who sees
+    the server listed as pending can find the reason and the check here.
+    """
+    text = PLUGIN_README.read_text(encoding="utf-8")
+    section = _section(text, FIRST_START_HEADING)
+    if not _one_paragraph_holds(section, README_PENDING_WORDS):
+        raise AssertionError(
+            "the plugin README's first-start section does not say the first session can show the server as pending, "
+            "or how to check that it connected"
+        )
+
+
+def test_the_plugin_skill_says_a_pending_server_is_installing_not_broken() -> None:
+    """The plugin-only section says a pending server in the first session is installing, not broken.
+
+    One paragraph of the section has to carry the pending state, the install, the `/mcp`
+    check, the connected status and the word broken, so the agent does not report an
+    installing server as broken or missing before it has checked it.
+    """
+    text = PLUGIN_SKILL.read_text(encoding="utf-8")
+    section = _section(text, PLUGIN_SERVER_HEADING)
+    if not _one_paragraph_holds(section, SKILL_PENDING_WORDS):
+        raise AssertionError(
+            "the plugin skill does not tell the agent that a pending server in the first session is installing, "
+            "not broken, and how to check that it connected"
+        )
+
+
 def test_the_plugin_readme_states_what_the_first_start_needs_and_downloads() -> None:
     """The plugin README says what the bundled server's first start needs and downloads, and names no launcher.
 
