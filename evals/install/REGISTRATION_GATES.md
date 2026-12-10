@@ -100,6 +100,13 @@ A missing engine, a failed build or run, a timeout and a report without both cas
 nonzero. The report records the versions of the Claude Code CLI and python3, and the launch
 entry the marketplace copy's `.mcp.json` states.
 
+Every case runs Claude Code with `MCP_CONNECTION_NONBLOCKING=0` and
+`MCP_CONNECT_TIMEOUT_MS=120000` (`evals/install/plugin_gate.py`). These settings make
+Claude Code wait at startup for the bundled server to connect, so that the server's first
+start, which creates its private environment and installs the hash-checked wheels,
+finishes before the init event the gate reads. The gate therefore does not show that a
+first session connects under Claude Code's default startup wait.
+
 The gate installs the plugin's locked dependencies from its own wheelhouse, offline. It
 therefore does not prove that they download from files.pythonhosted.org, and it does not
 prove the Claude Directory validation of the plugin source. That validation is a maintainer

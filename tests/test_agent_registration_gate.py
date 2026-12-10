@@ -13,6 +13,7 @@ import pytest
 import yaml
 from parameter_rows import check_parameter_rows, parameter_rows
 
+from evals.install.plugin_gate import case_environment
 from evals.install.registration_gate import (
     AGENTS,
     REPORT_PREFIX,
@@ -252,3 +253,19 @@ def test_required_ci_cannot_skip_registration_gate() -> None:
     assert "agent-registration" in required["needs"]
     assert required["if"] == "${{ always() }}"
     assert '"${{ needs.agent-registration.result }}" != "success"' in required["steps"][0]["run"]
+
+
+PLUGIN_GATE_HEADING = "## Plugin install gate"
+STARTUP_WAIT_MESSAGE = "REGISTRATION_GATES.md does not state the startup wait the plugin gate forces"
+
+
+def test_the_plugin_gate_section_states_the_startup_wait_it_forces() -> None:
+    """The plugin gate section names the two startup variables the gate sets, with their values, the reason and the limit."""
+    environment = case_environment(Path("/h"), "http://e")
+    document = (Path(__file__).resolve().parents[1] / "evals" / "install" / "REGISTRATION_GATES.md").read_text(encoding="utf-8")
+    _, found, rest = document.partition(PLUGIN_GATE_HEADING)
+    section = " ".join(rest.split("\n## ", 1)[0].split()) if found else ""
+    required = [f"{name}={environment[name]}" for name in ("MCP_CONNECTION_NONBLOCKING", "MCP_CONNECT_TIMEOUT_MS")]
+    required += ["first start", "init event", "default startup wait", "first session"]
+    if not all(phrase in section for phrase in required):
+        raise AssertionError(STARTUP_WAIT_MESSAGE)
