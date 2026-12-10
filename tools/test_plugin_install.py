@@ -27,6 +27,7 @@ from evals.install.plugin_gate import REPORT_PREFIX, validate_report  # noqa: E4
 
 BUILD_TIMEOUT_S = 1800
 RUN_TIMEOUT_S = 1800
+LOG_TAIL_LINES = 40
 
 
 def read_report(log: Path) -> dict:
@@ -54,10 +55,48 @@ def require_linux_docker(engine: Path) -> None:
         raise RuntimeError("the plugin gate requires a Linux Docker engine")
 
 
+def log_tail(log: Path) -> str:
+    """The last LOG_TAIL_LINES lines of a step's log; empty when the log cannot be read."""
+    try:
+        lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return ""
+    return "\n".join(lines[-LOG_TAIL_LINES:])
+
+
+def failed_report(log: Path) -> dict | None:
+    """The one PLUGIN_GATE= report of a failed run, read without validation; None unless there is exactly one object."""
+    try:
+        lines = [line for line in log.read_text(encoding="utf-8", errors="replace").splitlines() if line.startswith(REPORT_PREFIX)]
+        if len(lines) != 1:
+            return None
+        report = json.loads(lines[0].removeprefix(REPORT_PREFIX))
+    except (OSError, ValueError):
+        return None
+    return report if isinstance(report, dict) else None
+
+
+def render_failed_report(report: dict, log_name: str) -> str:
+    """Each case's name and status, with its detail verbatim, so a traceback stays readable."""
+    lines = [f"--- plugin gate report in {log_name} ---"]
+    rows = report.get("cases")
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict):
+            continue
+        lines.append(f"{row.get('name')}: {row.get('status')}")
+        detail = row.get("detail")
+        if isinstance(detail, str) and detail:
+            lines.append(detail)
+    return "\n".join(lines)
+
+
 def run_logged(command: list[str], log: Path, timeout: int) -> None:
     with log.open("w", encoding="utf-8") as handle:
         result = subprocess.run(command, cwd=ROOT, stdout=handle, stderr=subprocess.STDOUT, text=True, timeout=timeout, check=False)
     if result.returncode:
+        tail = log_tail(log)
+        if tail:
+            print(f"--- last lines of {log.name} ---\n{tail}", file=sys.stderr)
         raise RuntimeError(f"{' '.join(command[:2])} exited with status {result.returncode}; see {log.name}")
 
 
@@ -80,6 +119,7 @@ def main(argv: list[str] | None = None) -> int:
 
     name = f"agentic-hil-plugin-gate-{uuid.uuid4().hex}"
     engine: Path | None = None
+    run_exited_nonzero = False
     try:
         engine = resolve_engine(arguments.engine)
         require_linux_docker(engine)
@@ -88,19 +128,29 @@ def main(argv: list[str] | None = None) -> int:
             output / "build.log",
             BUILD_TIMEOUT_S,
         )
-        run_logged(
-            [
-                str(engine), "run", "--rm", "--name", name,
-                "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "256",
-                name,
-            ],
-            output / "container.log",
-            RUN_TIMEOUT_S,
-        )
+        try:
+            run_logged(
+                [
+                    str(engine), "run", "--rm", "--name", name,
+                    "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "256",
+                    name,
+                ],
+                output / "container.log",
+                RUN_TIMEOUT_S,
+            )
+        except RuntimeError:
+            run_exited_nonzero = True
+            raise
         report = read_report(output / "container.log")
         report_path.write_text(json.dumps({"ok": True, "engine": engine.name, "image": name, "report": report}, indent=2) + "\n", encoding="utf-8")
     except (OSError, ValueError, KeyError, AssertionError, RuntimeError, subprocess.SubprocessError) as error:
-        report_path.write_text(json.dumps({"ok": False, "error": str(error)}, indent=2) + "\n", encoding="utf-8")
+        # Only a run step of this invocation that exited non-zero has a report of its own; never an earlier run's log.
+        report = failed_report(output / "container.log") if run_exited_nonzero else None
+        document: dict = {"ok": False, "error": str(error)}
+        if report is not None:
+            document["report"] = report
+            print(render_failed_report(report, "container.log"), file=sys.stderr)
+        report_path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
         print(f"Plugin install gate FAILED: {error}", file=sys.stderr)
         return 1
     finally:
