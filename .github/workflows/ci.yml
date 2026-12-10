@@ -439,7 +439,12 @@ jobs:
           path: evals/install/artifacts/registration-gate/
           if-no-files-found: error
 
+      # Runs after a red registration gate too, and reports its own verdict: the
+      # default would skip it after any earlier failure, which left the evidence
+      # upload below with nothing to upload. `!cancelled()` still starts nothing
+      # more once the run has been cancelled.
       - name: Verify the plugin installs and loads in Docker with real Claude Code
+        if: ${{ !cancelled() }}
         run: python tools/test_plugin_install.py --engine docker --output evals/install/artifacts/plugin-gate
 
       - name: Upload plugin install gate evidence

@@ -242,6 +242,28 @@ def test_an_index_that_cannot_be_reached_turns_the_gate_red(monkeypatch: pytest.
     assert "except Exception:" in inspect.getsource(gate.main), "main no longer records a raising case as failed"
 
 
+def test_the_plugin_gate_runs_after_a_red_registration_gate() -> None:
+    """The plugin install gate reports its own verdict, so a red registration gate does not skip it.
+
+    GitHub Actions skips a step that has no condition once an earlier step in
+    its job has failed, and the plugin gate had none. Its evidence upload runs
+    under `always()` and fails on an empty directory, so the skipped gate turned
+    one red registration gate into two failures. `!cancelled()` lets the gate run
+    after a red step and still starts nothing more once the run has been
+    cancelled. The gate carries no `continue-on-error`, so its own failure still
+    fails the job and Required CI.
+    """
+    workflow = Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml"
+    steps = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]["agent-registration"]["steps"]
+    plugin_run = "python tools/test_plugin_install.py --engine docker --output evals/install/artifacts/plugin-gate"
+    gates = [step for step in steps if step.get("run") == plugin_run]
+    assert len(gates) == 1, gates
+    gate = gates[0]
+    if gate.get("if") != "${{ !cancelled() }}":
+        raise AssertionError("the plugin install gate step does not carry if: ${{ !cancelled() }}")
+    assert not gate.get("continue-on-error"), gate
+
+
 def test_required_ci_cannot_skip_registration_gate() -> None:
     workflow = Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml"
     jobs = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]
