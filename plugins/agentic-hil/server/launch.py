@@ -115,8 +115,16 @@ def bootstrap(argv: list[str]) -> int:
             return status
     # -I keeps the working directory, which is the user's project, off the import path;
     # -B keeps bytecode out of the plugin folder. The server is imported from this folder.
-    completed = subprocess.run([str(interpreter(environment)), "-I", "-B", str(THIS_FILE), SERVE, *argv])
-    return completed.returncode
+    command = [str(interpreter(environment)), "-I", "-B", str(THIS_FILE), SERVE, *argv]
+    if os.name == "nt":
+        completed = subprocess.run(command)
+        return completed.returncode
+    # On POSIX the server replaces this process instead of running as its child. A signal sent
+    # to the launcher then reaches the server, which may hold a device lease, and ends it.
+    # Buffered text would be lost by the exec, so flush it first; nothing here writes to stdout.
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os.execv(command[0], command)
 
 
 def serve(argv: list[str]) -> int:
