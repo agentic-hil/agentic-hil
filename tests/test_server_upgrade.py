@@ -26,7 +26,12 @@ same tests exercise both sides of the platform branch on either platform.
 
 from __future__ import annotations
 
+import io
+import json
+import re
 import subprocess
+import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -808,3 +813,125 @@ def test_doctor_names_the_extra_the_configuration_needs_and_the_installation_lac
     # and refusing here would also roll `agentic-hil setup` back over a package
     # that is reinstalled in one line.
     assert "error_type" not in checked, checked
+
+
+# ---------------------------------------------------------------------------
+# A server the Claude Code plugin launched.
+
+PLUGIN_LAUNCH = ["mcp-stdio", "--claude-code-plugin"]
+PLUGIN_UPDATE_ERROR = "upgrade_through_plugin_update"
+PLUGIN_INSTALLED_MESSAGE = "server_upgrade on a server the plugin launched reached replace_installation"
+PLUGIN_NOT_REFUSED_MESSAGE = "server_upgrade on a server the plugin launched did not answer upgrade_through_plugin_update"
+PLUGIN_UPDATE_SUMMARY = re.compile(r"only when the plugin (itself )?is updated")
+
+
+class PluginLaunchStdin:
+    """Standard input of a server the plugin started: one request per line.
+
+    `before_call` runs just before the second line, the `tools/call`, is handed over,
+    so a test can write a configuration into a server that started without one."""
+
+    def __init__(self, lines: list[str], before_call: Callable[[], None] | None = None) -> None:
+        self._lines = lines
+        self._before_call = before_call
+        self._next = 0
+
+    def readline(self, limit: int = -1) -> str:
+        if self._next >= len(self._lines):
+            return ""
+        if self._next == 1 and self._before_call is not None:
+            self._before_call()
+        line = self._lines[self._next]
+        self._next += 1
+        return line
+
+
+def plugin_launch_requests() -> list[str]:
+    initialize = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "plugin-upgrade-test", "version": "0"}},
+    }
+    call = {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": SERVER_UPGRADE, "arguments": {}}}
+    return [json.dumps(initialize) + "\n", json.dumps(call) + "\n"]
+
+
+def server_upgrade_over_the_plugin_launch(monkeypatch: pytest.MonkeyPatch, before_call: Callable[[], None] | None = None) -> JsonObject:
+    """`server_upgrade` called by a server started the way the plugin starts it; its structured result."""
+    from agentic_hil.cli import entrypoint
+
+    stdout = io.StringIO()
+    monkeypatch.setattr(sys, "stdin", PluginLaunchStdin(plugin_launch_requests(), before_call))
+    monkeypatch.setattr(sys, "stdout", stdout)
+    monkeypatch.setattr(sys, "stderr", io.StringIO())
+    entrypoint(PLUGIN_LAUNCH)
+    replies = [json.loads(line) for line in stdout.getvalue().splitlines() if line.strip()]
+    answer = next((reply for reply in replies if reply.get("id") == 2), {})
+    return answer.get("result", {}).get("structuredContent", {})
+
+
+def replace_installation_recorded(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Replaces the one call that installs, and returns the list of the calls it was given.
+
+    The real call reads the process table, sweeps the launchers on PATH and runs the
+    package manager, so a caller that reached it did all three."""
+    installed: list[str] = []
+
+    def record(*, tool: str) -> JsonObject:
+        installed.append(tool)
+        return {"ok": True, "tool": tool, "upgraded_on_disk": False}
+
+    monkeypatch.setattr("agentic_hil.upgrade.replace_installation", record)
+    return installed
+
+
+def write_upgrade_permission(project: Path, monkeypatch: pytest.MonkeyPatch, allow_upgrade: bool) -> None:
+    """The authoritative configuration of `project`, with `permissions.allow_upgrade` stated as asked."""
+    path = write_authoritative_config(project, monkeypatch, config_version=2, can_buses_yaml="can_buses: {}\n")
+    document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    document["permissions"] = {"allow_upgrade": allow_upgrade}
+    path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("allow_upgrade", "configured_after_start"),
+    [(True, False), (False, False), (True, True)],
+    ids=["configured_and_granted", "configured_and_denied", "configured_after_start"],
+)
+def test_a_server_the_plugin_launched_answers_with_the_plugin_update(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, allow_upgrade: bool, configured_after_start: bool
+) -> None:
+    """`server_upgrade` on a server the plugin launched installs nothing and says the plugin's server changes only with a plugin update.
+
+    The plugin runs the copy bundled in its own folder, which no package manager
+    changes, so a download would land where that server never imports from, and a
+    restart would load nothing new. The call goes through the command line the way the
+    plugin starts the server (`mcp-stdio --claude-code-plugin`), with a `tools/call` on
+    stdin, in three starts: a configuration granting the upgrade, one denying it (the
+    plugin's answer comes before the permission refusal), and a start with no
+    configuration whose configuration is written before the call arrives.
+
+    Nothing is installed: the one call that installs is recorded and must not be reached,
+    and neither the process table nor the package manager may be used. The answer carries
+    no restart claim and no upgrade on disk (#498), and says the bundled copy changes only
+    with a plugin update."""
+    project = tmp_path / "project"
+    project.mkdir()
+    monkeypatch.chdir(project)
+    never_runs(monkeypatch)
+    never_reads_the_process_table(monkeypatch)
+    installed = replace_installation_recorded(monkeypatch)
+    if configured_after_start:
+        result = server_upgrade_over_the_plugin_launch(monkeypatch, lambda: write_upgrade_permission(project, monkeypatch, allow_upgrade))
+    else:
+        write_upgrade_permission(project, monkeypatch, allow_upgrade)
+        result = server_upgrade_over_the_plugin_launch(monkeypatch)
+
+    if installed:
+        raise AssertionError(PLUGIN_INSTALLED_MESSAGE)
+    if result.get("error_type") != PLUGIN_UPDATE_ERROR:
+        raise AssertionError(PLUGIN_NOT_REFUSED_MESSAGE)
+    assert PLUGIN_UPDATE_SUMMARY.search(str(result.get("summary", ""))), result
+    has_no_restart_answer(result)
+    assert "upgraded_on_disk" not in result, result

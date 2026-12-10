@@ -6078,8 +6078,14 @@ def run_mcp_stdio(config_path: str | None = None, *, claude_code_plugin: bool = 
     except ConfigError as error:
         if error.error_type != "config_file_not_found":
             raise
-        return run_stdio_server(None, tools=UnprovisionedToolService(Path.cwd().resolve()))
-    return run_stdio_server(config)
+        return run_stdio_server(
+            None, tools=UnprovisionedToolService(Path.cwd().resolve(), claude_code_plugin=claude_code_plugin)
+        )
+    if not claude_code_plugin:
+        return run_stdio_server(config)
+    # Only the plugin's launch carries its marker into the tool service. Every other configured
+    # start is served through the same call it has always made.
+    return run_stdio_server(config, tools=AgenticHILToolService(config, frontend="mcp", claude_code_plugin=True))
 
 
 def validate_legacy_config_selector(config_path: str | None, workspace: Path, expected_path: Path) -> None:
