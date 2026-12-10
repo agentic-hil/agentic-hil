@@ -1187,6 +1187,26 @@ ERROR_CATALOGUE: dict[str, ErrorRemedy] = {
             "the check, under measurements that were started on the code being replaced.",
         ),
     ),
+    "upgrade_through_plugin_update": ErrorRemedy(
+        meaning=(
+            "This server is the copy of Agentic HIL that the Claude Code plugin bundles and runs from its own folder, so "
+            "`server_upgrade` cannot change what it runs. A package install would land in the plugin's private "
+            "environment, which that copy never imports from, and a restart would load the same bundled code again. "
+            "Nothing was installed or downloaded, and the version this server runs is unchanged."
+        ),
+        remediation=(
+            "Report `running_version` from this result as the version this server runs, and name the Claude Code plugin "
+            "as the thing that changes it.",
+            "Ask the operator to update the plugin itself. Its bundled copy changes only when the plugin is updated, "
+            "so that update is the only upgrade this server can have.",
+        ),
+        do_not=(
+            "Do not install agentic-hil with `pip`, `uv` or `pipx` into the plugin's environment, or anywhere else, to "
+            "make this server newer. The bundled copy does not import from there, so the install changes nothing this "
+            "server runs, and a restart would load nothing new.",
+            "Do not retry the upgrade on this server. The answer is the same every time it is asked here.",
+        ),
+    ),
     "upgrade_cli_only_on_host": ErrorRemedy(
         meaning=(
             "This host is Windows, where the operating system refuses to delete a file that is mapped as a running "
