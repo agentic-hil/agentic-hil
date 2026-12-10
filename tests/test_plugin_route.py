@@ -6,17 +6,26 @@ the two skill copies, the plugin README, and the repository README.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import importlib.util
 import io
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+from support import (
+    PUBLISH_ATOMICALLY_SOURCE,
+    process_is_running,
+    read_when_published,
+    scaled_time_bound,
+    wait_until_process_ended,
+)
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 
@@ -548,6 +557,96 @@ def test_the_plugin_readme_states_what_the_first_start_needs_and_downloads() -> 
         raise AssertionError("the plugin README does not state what the bundled server's first start needs and downloads")
 
 
+PLUGIN_SERVER_KEPT_RUNNING = "the plugin's server kept running after its launcher took SIGTERM"
+BUNDLED_LAUNCHER = PLUGIN_ROOT / "agentic-hil" / "server" / "launch.py"
+BUNDLED_REQUIREMENTS = PLUGIN_ROOT / "agentic-hil" / "server" / "requirements.txt"
+# The server the launcher starts in this test: a program at the interpreter path of the
+# launcher's environment. It publishes its own pid, then reads standard input until the test
+# closes it. The alarm is only the bound on a leak; it never ends a healthy run.
+STAND_IN_SERVER = """#!{python}
+{publish}
+import os
+import signal
+import sys
+
+signal.alarm({fallback_s})
+publish_atomically({pid_file!r}, str(os.getpid()))
+sys.stdin.buffer.read()
+"""
+STAND_IN_FALLBACK_S = 120
+SERVER_START_S = 10.0
+SERVER_END_S = 5.0
+
+
+def _ended_within(pid: int, timeout_s: float) -> bool:
+    """Whether `pid` has ended within `timeout_s`, by the helper that counts a zombie as ended."""
+    try:
+        wait_until_process_ended(pid, timeout_s)
+    except AssertionError:
+        return False
+    return True
+
+
+@pytest.mark.skipif(os.name == "nt", reason="on POSIX the launcher replaces itself with the server; Windows keeps the child process")
+def test_a_sigterm_to_the_plugin_launcher_ends_its_server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A SIGTERM sent to the plugin's launcher ends the server process it started.
+
+    Claude Code stops a plugin's server with a signal sent to the launcher, and the server
+    may hold a device lease, so the server has to end with its launcher. The test starts the
+    launcher the way the plugin's `.mcp.json` does, on a pre-made environment whose interpreter
+    is a stand-in server, so no install and no network are involved. It sends SIGTERM to the
+    launcher and requires that the stand-in server has ended. The stand-in is started with the
+    launcher's own arguments, and the test does not assert how the launcher reaches it.
+    """
+    # The launcher's text is read here and run, so the environment directory and interpreter
+    # are the launcher's own rules, and the stand-in lands exactly where the launcher looks.
+    launcher_source = BUNDLED_LAUNCHER.read_text(encoding="utf-8")
+    launcher = {"__name__": "agentic_hil_plugin_launcher_under_test", "__file__": str(BUNDLED_LAUNCHER)}
+    exec(compile(launcher_source, str(BUNDLED_LAUNCHER), "exec"), launcher)
+
+    digest = hashlib.sha256(BUNDLED_REQUIREMENTS.read_bytes()).hexdigest()
+    monkeypatch.setenv("CLAUDE_PLUGIN_DATA", str(tmp_path / "plugin-data"))
+    interpreter = launcher["interpreter"](launcher["environment_directory"](digest))
+    interpreter.parent.mkdir(parents=True)
+    pid_file = tmp_path / "server.pid"
+    interpreter.write_text(
+        STAND_IN_SERVER.format(
+            python=sys.executable,
+            publish=PUBLISH_ATOMICALLY_SOURCE,
+            fallback_s=int(scaled_time_bound(STAND_IN_FALLBACK_S)),
+            pid_file=str(pid_file),
+        ),
+        encoding="utf-8",
+    )
+    interpreter.chmod(0o755)
+
+    launcher_process = subprocess.Popen(
+        [sys.executable, "-I", str(BUNDLED_LAUNCHER), "mcp-stdio", "--claude-code-plugin"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        cwd=tmp_path,
+    )
+    server_pid: int | None = None
+    try:
+        server_pid = int(read_when_published(pid_file, scaled_time_bound(SERVER_START_S)))
+        launcher_process.send_signal(signal.SIGTERM)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            launcher_process.wait(timeout=scaled_time_bound(SERVER_END_S))
+        if not _ended_within(server_pid, scaled_time_bound(SERVER_END_S)):
+            raise AssertionError(PLUGIN_SERVER_KEPT_RUNNING)
+    finally:
+        # Closing standard input ends the stand-in's read, so a server left running by the
+        # launcher exits on its own; the kill below is only for one that did not.
+        if launcher_process.stdin is not None:
+            launcher_process.stdin.close()
+        if launcher_process.poll() is None:
+            launcher_process.kill()
+            launcher_process.wait(timeout=scaled_time_bound(SERVER_END_S))
+        if server_pid is not None and process_is_running(server_pid):
+            os.kill(server_pid, signal.SIGKILL)
+
+
 LAUNCHER = PLUGIN_ROOT / "agentic-hil" / "server" / "launch.py"
 
 
@@ -592,9 +691,20 @@ def test_a_start_beside_an_environment_whose_interpreter_link_dangles_installs_i
             python.write_text("", encoding="utf-8")
         return subprocess.CompletedProcess(command, 0)
 
-    monkeypatch.setattr(launch.subprocess, "run", stand_in)
+    class ServerStarted(Exception):
+        """Stands for the exec: on POSIX the launcher replaces itself with the server and never returns."""
 
-    status = launch.bootstrap([])
+    def exec_stand_in(path, command):
+        commands.append([str(part) for part in command])
+        raise ServerStarted
+
+    monkeypatch.setattr(launch.subprocess, "run", stand_in)
+    monkeypatch.setattr(launch.os, "execv", exec_stand_in)
+
+    try:
+        status = launch.bootstrap([])
+    except ServerStarted:
+        status = 0
 
     interpreter = launch.interpreter(environment)
     venv_ran = any(command[2:4] == ["-m", "venv"] for command in commands)
