@@ -6,9 +6,13 @@ the two skill copies, the plugin README, and the repository README.
 
 from __future__ import annotations
 
+import hashlib
+import importlib.util
 import io
 import json
+import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -453,3 +457,58 @@ def test_the_plugin_readme_states_what_the_first_start_needs_and_downloads() -> 
     section = _section(text, FIRST_START_HEADING)
     if not all(word in section for word in FIRST_START_WORDS) or "uvx" in text:
         raise AssertionError("the plugin README does not state what the bundled server's first start needs and downloads")
+
+
+LAUNCHER = PLUGIN_ROOT / "agentic-hil" / "server" / "launch.py"
+
+
+def _load_launcher():
+    """The plugin's launch file loaded as a module, the way tests/test_bench_diagnostic.py loads its helper.
+
+    The launch file is a standalone script, not a package module, so nothing imports it.
+    """
+    spec = importlib.util.spec_from_file_location("launch", LAUNCHER)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a dangling interpreter link needs a symlink, which Windows makes only with privileges")
+def test_a_start_beside_an_environment_whose_interpreter_link_dangles_installs_it_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A start that finds its environment directory with a dangling interpreter link installs the environment again.
+
+    A base Python that is upgraded or removed leaves the environment's `bin/python` link
+    pointing nowhere. Every later start then found the environment unusable, and the
+    rename into its place failed on the old directory, so the launcher reported that it
+    could not move the environment and never ran the server. Here the venv, pip and
+    server calls are stand-ins, so nothing is downloaded or run: the start must install
+    again, leave a working interpreter in the environment, and run the server from it.
+    """
+    launch = _load_launcher()
+    monkeypatch.setenv("CLAUDE_PLUGIN_DATA", str(tmp_path / "plugin-data"))
+    environment = launch.environment_directory(hashlib.sha256(launch.LOCK.read_bytes()).hexdigest())
+    (environment / "bin").mkdir(parents=True)
+    launch.interpreter(environment).symlink_to(tmp_path / "removed-base-python" / "bin" / "python")
+
+    commands: list[list[str]] = []
+
+    def stand_in(command, **_options):
+        commands.append([str(part) for part in command])
+        if command[2:4] == ["-m", "venv"]:
+            python = launch.interpreter(Path(command[4]))
+            python.parent.mkdir(parents=True)
+            python.write_text("", encoding="utf-8")
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(launch.subprocess, "run", stand_in)
+
+    status = launch.bootstrap([])
+
+    interpreter = launch.interpreter(environment)
+    venv_ran = any(command[2:4] == ["-m", "venv"] for command in commands)
+    served_from = [command[0] for command in commands if launch.SERVE in command]
+    if status != 0 or not venv_ran or served_from != [str(interpreter)] or not interpreter.is_file():
+        raise AssertionError("a start beside an environment whose interpreter link dangles did not install it again and run the server from it")
