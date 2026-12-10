@@ -832,9 +832,20 @@ def _plugin_server_problems(root: Path) -> list[str]:
 
 
 def contract_problems(root: Path) -> list[str]:
-    """The three published manifests, byte for byte against the release contract.
+    """The plugin's own server launch, and the three published manifests.
 
-    A version that agrees with itself is not enough: these documents are read by
+    The plugin starts its Agentic HIL server from its own folder, so the launch in
+    plugins/agentic-hil/.mcp.json is checked first. It must be exactly the command
+    of the server bundled in the plugin: python3 with -I running
+    "${CLAUDE_PLUGIN_ROOT}/server/launch.py" with the arguments mcp-stdio and
+    --claude-code-plugin. The plugin skill and the plugin README must each state
+    that same launch line. The launch may not name a registry launcher or carry an
+    environment block, and the Python package must keep its name, agentic-hil.
+
+    Then the three published manifests are compared byte for byte against the
+    release contract: server.json, plugins/agentic-hil/.claude-plugin/plugin.json
+    and .claude-plugin/marketplace.json. A version that agrees with itself is not
+    enough: these documents are read by
     registries and plugin hosts, and a field that silently changes shape is a
     published mistake nobody can withdraw.
 
