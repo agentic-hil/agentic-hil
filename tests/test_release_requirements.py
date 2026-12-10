@@ -31,6 +31,8 @@ else:  # pragma: no cover - exercised on 3.10 only
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 RUNTIME_IN = REPOSITORY_ROOT / "requirements" / "runtime.in"
 RUNTIME_TXT = REPOSITORY_ROOT / "requirements" / "runtime.txt"
+BUILD_IN = REPOSITORY_ROOT / "requirements" / "build.in"
+BUILD_TXT = REPOSITORY_ROOT / "requirements" / "build.txt"
 RELEASE_WORKFLOW = REPOSITORY_ROOT / ".github" / "workflows" / "workflow.yml"
 
 pytestmark = pytest.mark.skipif(
@@ -106,3 +108,37 @@ def test_the_release_workflow_installs_only_with_require_hashes() -> None:
     assert "--no-deps --require-hashes -r verify-pin.txt" in text
     assert "pip hash --algorithm sha256" in text
     assert "--require-hashes -r requirements/runtime.txt" in text
+
+
+def _regeneration_commands(lines: list[str]) -> list[list[str]]:
+    """Return the words of each `uv pip compile` command written on a comment line."""
+    commands: list[list[str]] = []
+    for line in lines:
+        text = line.strip()
+        if not text.startswith("#"):
+            continue
+        words = text.lstrip("#").replace("`", " ").split()
+        if words[:3] == ["uv", "pip", "compile"]:
+            commands.append(words)
+    return commands
+
+
+def test_the_build_input_quotes_the_regeneration_command_the_lock_records() -> None:
+    """The regeneration comment in requirements/build.in quotes the command build.txt records.
+
+    uv writes the command it ran into the header of the lock, and the comment in the
+    input is the command an editor copies. Without `--python-version 3.10`, uv takes
+    the interpreter running the command as the lowest supported Python, so a build
+    lock regenerated on Python 3.11 or later loses its Python 3.10 entries.
+    """
+    header: list[str] = []
+    for line in BUILD_TXT.read_text(encoding="utf-8").splitlines():
+        if not line.strip().startswith("#"):
+            break
+        header.append(line)
+    recorded = _regeneration_commands(header)
+    if len(recorded) != 1:
+        raise AssertionError("requirements/build.txt does not record exactly one regeneration command in its header")
+    quoted = _regeneration_commands(BUILD_IN.read_text(encoding="utf-8").splitlines())
+    if quoted != recorded:
+        raise AssertionError("requirements/build.in does not quote the regeneration command recorded in requirements/build.txt")
