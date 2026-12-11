@@ -171,6 +171,24 @@ def test_mcp_hosts_documents_the_bench_server_over_http() -> None:
     assert missing_from(entry, ("/mcp", "streamable http", "agentic-hil serve")) == []
 
 
+def test_mcp_hosts_says_when_non_interactive_codex_needs_the_approval_mode() -> None:
+    """Non-interactive Codex needs the approval mode for the bench tools, and the page says what it allows.
+
+    Under `codex exec -a never` Codex refuses every Agentic HIL call that needs an
+    approval, flashing among them, and the session ends without touching the
+    board. The paragraph of the OpenAI Codex section that names the key has to
+    say when it is needed, that it lets Codex run those calls without asking so
+    that the Agentic HIL permissions are the only gate, and that interactive Codex
+    keeps asking and does not need it.
+    """
+    section = read("docs/mcp-hosts.md").partition("\n## OpenAI Codex\n")[2].split("\n## ", 1)[0]
+    key = 'default_tools_approval_mode = "approve"'
+    phrases = ("[mcp_servers.agentic-hil]", "codex exec", "never", "without asking", "permissions", "only gate", "keeps asking")
+    notes = [paragraph for paragraph in section.split("\n\n") if key in paragraph]
+    if not any(not missing_from(note, phrases) for note in notes):
+        raise AssertionError("the OpenAI Codex section of docs/mcp-hosts.md does not say when non-interactive Codex needs default_tools_approval_mode")
+
+
 def test_configuration_says_a_shared_bench_is_configured_on_its_own_machine() -> None:
     configuration = read("docs/configuration.md")
     flat = words(configuration)
