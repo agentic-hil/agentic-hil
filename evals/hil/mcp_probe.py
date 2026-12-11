@@ -105,7 +105,9 @@ def main() -> int:
         tools = dig(listed, "result", "tools") or []
         names = {t["name"] for t in tools}
         missing, added = expected - names, names - expected
-        checks.append({"name": "tool surface matches snapshot", "ok": not missing and not added,
+        # A configuration hides the tools it cannot use, so a configured server lists a subset of the
+        # snapshot. What fails here is a tool the snapshot does not name; `missing` stays in the detail.
+        checks.append({"name": "tool surface matches snapshot", "ok": bool(names) and not added,
                        "detail": f"count={len(names)} missing={sorted(missing)} added={sorted(added)}"})
         # A host decides from these which calls pass without a prompt; a build
         # that ships the table bare is the failure the annotations prevent.

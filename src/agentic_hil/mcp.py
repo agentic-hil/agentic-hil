@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import weakref
 from collections.abc import Callable
@@ -15,7 +16,7 @@ from agentic_hil.knowledge import MCP_RESOURCES as MCP_RESOURCES
 from agentic_hil.power_supply import supply_secrets
 from agentic_hil.redact import redact_sensitive, redact_stream_text, redact_values
 from agentic_hil.report import conclusive_success
-from agentic_hil.tools import AgenticHILToolService, UnprovisionedToolService
+from agentic_hil.tools import AgenticHILToolService, UnprovisionedToolService, listed_tools
 from agentic_hil.types import JsonObject
 
 MCP_PROTOCOL_VERSION = "2025-06-18"
@@ -160,6 +161,38 @@ def sent_advice(tools: Any) -> dict[str, set[str]] | None:
         return _SENT_ADVICE.setdefault(tools, {})
     except TypeError:
         return None
+
+
+# The tool list each service last answered `tools/list` with. Like `_SENT_ADVICE`
+# it is one MCP session's memory, held here while the service lives. A service
+# that was never asked for its list has no entry, and is never told it changed.
+_LISTED_TOOLS: weakref.WeakKeyDictionary[Any, list[JsonObject]] = weakref.WeakKeyDictionary()
+
+
+def answer_tools_list(request_id: Any, tools: Any) -> JsonObject:
+    """The `tools/list` answer: what the configuration `tools` serves can use."""
+    listing = listed_tools(getattr(tools, "config", None))
+    with contextlib.suppress(TypeError):
+        _LISTED_TOOLS[tools] = listing
+    return result_response(request_id, {"tools": listing})
+
+
+def tool_list_changed(tools: Any) -> bool:
+    """Whether the list `tools/list` would now answer differs from the one last answered.
+
+    False for a service that was never asked for its list. Otherwise the new list
+    is recorded, so one change is reported once however many messages follow it."""
+    try:
+        last = _LISTED_TOOLS.get(tools)
+    except TypeError:
+        return False
+    if last is None:
+        return False
+    current = listed_tools(getattr(tools, "config", None))
+    if current == last:
+        return False
+    _LISTED_TOOLS[tools] = current
+    return True
 
 
 def tool_result_text(payload: JsonObject, sent: dict[str, set[str]] | None = None) -> str:
@@ -352,11 +385,11 @@ def handle_method(request_id: Any, method: str, params: Any, tools: AgenticHILTo
         if isinstance(tools, UnprovisionedToolService):
             capabilities = params_object.get("capabilities")
             tools.host_names_folders = isinstance(capabilities, dict) and isinstance(capabilities.get("roots"), dict)
-        return result_response(request_id, {"protocolVersion": negotiated_version, "capabilities": {"tools": {"listChanged": False}, "prompts": {"listChanged": False}, "resources": {"subscribe": False, "listChanged": False}}, "serverInfo": {"name": "agentic-hil", "version": __version__}, "instructions": server_instructions(tools)})
+        return result_response(request_id, {"protocolVersion": negotiated_version, "capabilities": {"tools": {"listChanged": True}, "prompts": {"listChanged": False}, "resources": {"subscribe": False, "listChanged": False}}, "serverInfo": {"name": "agentic-hil", "version": __version__}, "instructions": server_instructions(tools)})
     if method == "ping":
         return result_response(request_id, {})
     if method == "tools/list":
-        return result_response(request_id, {"tools": MCP_TOOLS})
+        return answer_tools_list(request_id, tools)
     if method == "tools/call":
         return result_response(request_id, call_tool(params, tools))
     if method == "prompts/list":

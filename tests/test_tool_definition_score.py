@@ -40,15 +40,14 @@ from pathlib import Path
 
 import pytest
 import yaml
-from conftest import write_authoritative_config, write_config
+from conftest import write_authoritative_config
 from support import scaled_time_bound
 from test_mcp_result_text import assert_table
 
 from agentic_hil import __version__
-from agentic_hil.config import load_config
-from agentic_hil.contracts import MCP_TOOL_NAMES
+from agentic_hil.contracts import MCP_TOOL_NAMES, MCP_TOOLS
 from agentic_hil.mcp import handle_mcp_message
-from agentic_hil.tools import AgenticHILToolService
+from agentic_hil.tools import UnprovisionedToolService
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
@@ -2815,10 +2814,15 @@ def test_required_ci_needs_the_score_job_and_lets_it_skip_only_off_pull_requests
 # --- the export: what a host sees over stdio ----------------------------------
 
 
-def provisioned_listing(workspace: Path) -> list[dict]:
-    """tools/list answered in process by a provisioned server, the way test_mcp_envelope.py builds one."""
-    service = AgenticHILToolService(load_config(str(write_config(workspace))), frontend="mcp")
-    response = handle_mcp_message({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, service)
+def unconfigured_listing(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> list[dict]:
+    """tools/list answered in process by a server with no configuration, which is how the export starts one."""
+    monkeypatch.delenv("AGENTIC_HIL_CONFIG", raising=False)
+    workspace.mkdir(parents=True, exist_ok=True)
+    service = UnprovisionedToolService(workspace)
+    try:
+        response = handle_mcp_message({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, service)
+    finally:
+        service.close()
     assert isinstance(response, dict)
     return json.loads(json.dumps(response["result"]["tools"]))
 
@@ -2860,9 +2864,9 @@ def listed_tools(launch: dict) -> list[dict]:
     return listing["result"]["tools"]
 
 
-def test_the_export_lists_what_a_provisioned_server_lists(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_export_lists_what_a_server_with_no_configuration_lists(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The export starts the server with no configuration, as the registry does, over
-    stdio, and gets the same tools a provisioned server lists."""
+    stdio, and gets the tools that server lists: the whole catalogue, as it always did."""
     recorder = LaunchRecorder(tds.run_server)
     monkeypatch.setattr(tds, "run_server", recorder)
 
@@ -2875,7 +2879,8 @@ def test_the_export_lists_what_a_provisioned_server_lists(tmp_path: Path, monkey
     assert exported["serverName"] == "agentic-hil"
     assert exported["serverVersion"] == __version__
     assert [item["name"] for item in exported["tools"]] == MCP_TOOL_NAMES
-    assert exported["tools"] == provisioned_listing(tmp_path / "workspace")
+    assert exported["tools"] == unconfigured_listing(tmp_path / "workspace", monkeypatch)
+    assert exported["tools"] == json.loads(json.dumps(MCP_TOOLS))
     assert exported["hashes"] == {item["name"]: tds.definition_hash(item) for item in exported["tools"]}
     assert exported["setHash"] == tds.set_hash(exported["tools"])
 
@@ -2957,7 +2962,7 @@ def test_a_revision_and_a_changed_working_tree_are_told_apart(tmp_path: Path, mo
     assert head_launch["observed"]["src"] == (repo / "src").resolve()
     assert "tdqs_added_tool" in head_launch["observed"]["contracts"]
     assert base["tools"] == listed_tools(base_launch)
-    assert base["tools"] == provisioned_listing(tmp_path / "workspace")
+    assert base["tools"] == unconfigured_listing(tmp_path / "workspace", monkeypatch)
     diff = tds.diff_definitions(base["tools"], head["tools"])
     assert list(diff.added) == ["tdqs_added_tool"]
     assert list(diff.removed) == [last]

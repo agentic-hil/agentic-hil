@@ -22,7 +22,7 @@ from agentic_hil.contracts import MCP_TOOL_NAMES, MCP_TOOLS, TOOL_ANNOTATIONS
 from agentic_hil.knowledge import LEASE_LIFECYCLE_DOCUMENT
 from agentic_hil.mcp import handle_mcp_message
 from agentic_hil.stdio import run_stdio_server
-from agentic_hil.tools import AgenticHILToolService
+from agentic_hil.tools import AgenticHILToolService, listed_tools
 
 # The five fields the MCP schema defines for ToolAnnotations, revision
 # 2025-06-18 (the version this server advertises) and unchanged in 2026-07-28.
@@ -219,7 +219,7 @@ def test_annotations_reach_a_client_through_tools_list(tmp_path: Path) -> None:
 
     assert isinstance(response, dict)
     served = {str(tool["name"]): tool.get("annotations") for tool in response["result"]["tools"]}
-    assert sorted(served) == sorted(MCP_TOOL_NAMES)
+    assert list(served) == [tool["name"] for tool in listed_tools(config)]
     assert all(served.values()), sorted(name for name, annotations in served.items() if not annotations)
     assert served["project_config_reload_description"]["readOnlyHint"] is True
     assert served["flash_firmware"]["destructiveHint"] is True
@@ -240,7 +240,7 @@ def test_annotations_survive_the_stdio_wire(tmp_path: Path) -> None:
     assert exit_code == 0
     tools = json.loads(output.getvalue().splitlines()[0])["result"]["tools"]
     annotations = {str(tool["name"]): tool.get("annotations") for tool in tools}
-    assert len(annotations) == len(MCP_TOOL_NAMES)
+    assert len(annotations) == len(listed_tools(config))
     unannotated = sorted(name for name, entry in annotations.items() if not entry)
     assert not unannotated, f"tools that reached the client with no annotations: {unannotated}"
     assert annotations["project_config_reload_description"] == {

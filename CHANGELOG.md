@@ -19,6 +19,10 @@ The format is based on Keep a Changelog, and this project follows Semantic Versi
 - `com_session_stop` on POSIX now lets the reader consume pyserial's cancel wakeup before the port is closed, so closing a USB serial port that is about to disappear no longer leaves the reader running (`com_port_close_failed`). (#994)
 - Ship the Agentic HIL MCP server with the Claude Code plugin. The plugin starts a copy of the server bundled in the plugin, with its dependencies installed from hash-locked wheels on the first start, and stands down while a user-level registration already serves the tools. An offline plugin install gate runs the real Claude Code CLI in a fresh container, for a first install and for an install beside a user-level registration. (#1000, #1014)
 
+### Changed
+
+- `tools/list` names only the tools the configured bench can use: no CAN or power supply tools without a CAN bus or power supply in the configuration, and debug session tools only while a debugger is bound and allowed to open sessions. `probe_target`, `flash_firmware` and `reset_target` name the configured board and MCU. The server advertises `tools.listChanged` and sends `notifications/tools/list_changed` when a configuration change alters the list. A server with no configuration still lists every tool. (#1056)
+
 ### Fixed
 
 - Keep device holds visible in the bench server's HTTP and MCP reads from job dispatch until the scheduler records the end, including for jobs on shared CAN buses. (#937)

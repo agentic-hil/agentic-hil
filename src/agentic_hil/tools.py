@@ -19,6 +19,7 @@ from agentic_hil.adopt import (
     configured_device_resources,
     configured_probe_resource,
     discover_under_hardware_lease,
+    is_unset,
     project_config_adopt_hardware,
 )
 from agentic_hil.artifacts import ArtifactManager
@@ -65,7 +66,7 @@ from agentic_hil.configwrite import (
     project_config_describe,
     project_config_set,
 )
-from agentic_hil.contracts import MCP_TOOL_NAMES, invalid_argument, validate_tool_arguments
+from agentic_hil.contracts import MCP_TOOL_NAMES, MCP_TOOLS, invalid_argument, validate_tool_arguments
 from agentic_hil.coordination import (
     ATTESTATION_NO_CONTACT_CLASS,
     ATTESTATION_OPERATOR_VIA_AGENT,
@@ -3357,6 +3358,125 @@ def configured_opens_debug_sessions(config: AgenticHILConfig, debugger_id: str |
         backend.close()
 
 
+_LISTING_CAN_TOOLS = frozenset({"can_buses_list", "can_session_start", "can_session_stop", "can_send", "can_read"})
+_LISTING_POWER_SUPPLY_TOOLS = frozenset(
+    {"power_supply_status", "power_supply_set", "power_supply_output", "power_supply_cycle"}
+)
+_LISTING_DEBUG_SESSION_TOOLS = frozenset(
+    {
+        "debug_start_session",
+        "debug_stop_session",
+        "debug_get_session_status",
+        "debug_set_breakpoint",
+        "debug_list_breakpoints",
+        "debug_clear_breakpoints",
+        "debug_continue",
+        "debug_halt",
+        "debug_get_stop_reason",
+    }
+)
+_LISTING_DEBUG_SYMBOL_TOOLS = frozenset({"debug_symbol_info", "debug_symbol_value", "debug_dump_symbol_ihex"})
+# The tools that act on the board, each with the phrase its catalogue description
+# uses for the board and the words that stand before the named board in its place.
+LISTING_BOARD_PHRASES = {
+    "probe_target": ("the in-circuit debugger or programmer to the board", "to the "),
+    "flash_firmware": ("board firmware via a debugger or programmer", "the "),
+    "reset_target": ("the board through the in-circuit debugger or programmer", "the "),
+}
+# The length a tool description may not exceed (tests/test_tool_descriptions.py).
+LISTING_DESCRIPTION_LIMIT = 400
+
+
+def listed_tools(config: AgenticHILConfig | None) -> list[JsonObject]:
+    """The tools a `tools/list` answer holds for `config`, in catalogue order.
+
+    Without a configuration every tool is listed, as before. With one, a tool is
+    hidden only when the configuration cannot use it: CAN tools need a CAN bus,
+    power-supply tools need a supply, and the debug tools need the bound probe to
+    open debug sessions with its permissions allowing it (the symbol reads also
+    stand when the probe serves them without a session). A hidden tool still
+    answers `tools/call` exactly as before; this decides only what is offered.
+    The tools that act on the board name it when its name is a real one."""
+    if config is None:
+        return list(MCP_TOOLS)
+    hidden = listing_hidden_names(config)
+    board = listing_board_names(config)
+    listed: list[JsonObject] = []
+    for tool in MCP_TOOLS:
+        if tool["name"] in hidden:
+            continue
+        listed.append(listing_board_tool(tool, board) if board is not None else tool)
+    return listed
+
+
+def listing_hidden_names(config: AgenticHILConfig) -> frozenset[str]:
+    hidden: set[str] = set()
+    if not config.can_buses:
+        hidden |= _LISTING_CAN_TOOLS
+    if not config.power_supplies:
+        hidden |= _LISTING_POWER_SUPPLY_TOOLS
+    session_row = listing_session_row(config)
+    if not session_row:
+        hidden |= _LISTING_DEBUG_SESSION_TOOLS
+        if not listing_sessionless_symbol_reads(config):
+            hidden |= _LISTING_DEBUG_SYMBOL_TOOLS
+    return frozenset(hidden)
+
+
+def listing_session_row(config: AgenticHILConfig) -> bool:
+    """Whether the bound probe starts debug sessions this configuration allows."""
+    debugger = config.debugger
+    return (
+        debugger is not None
+        and config.probe_allowed()
+        and not debugger.permissions.allow_raw_debugger_commands
+        and configured_opens_debug_sessions(config)
+    )
+
+
+def listing_sessionless_symbol_reads(config: AgenticHILConfig) -> bool:
+    """Whether the bound probe serves a symbol read with no debug session open."""
+    if config.debugger is None or not config.probe_allowed():
+        return False
+    return bool(configured_sessionless_debug_reads(config) & _LISTING_DEBUG_SYMBOL_TOOLS)
+
+
+def listing_board_names(config: AgenticHILConfig) -> tuple[str, str] | None:
+    """The (controller, name) the board tools name, or None to keep their generic text.
+
+    None without a bound debugger, when either value is unset or a placeholder
+    (`adopt.is_unset`), and when either contains "unknown", which is how the loader
+    and bootstrap spell a value nobody chose."""
+    if config.debugger is None:
+        return None
+    name, controller = config.target.name, config.target.controller
+    if is_unset(name, "target", "name") or is_unset(controller, "target", "controller"):
+        return None
+    if "unknown" in name.lower() or "unknown" in controller.lower():
+        return None
+    return controller.strip(), name.strip()
+
+
+def listing_board_tool(tool: JsonObject, board: tuple[str, str]) -> JsonObject:
+    """The tool with its board phrase replaced by the named board, or the tool as it is.
+
+    The copy keeps every key in its place. The tool is returned unchanged when its
+    phrase is not found exactly once, or when the named description would exceed
+    the length limit."""
+    phrase = LISTING_BOARD_PHRASES.get(str(tool["name"]))
+    if phrase is None:
+        return tool
+    generic, lead = phrase
+    description = str(tool["description"])
+    if description.count(generic) != 1:
+        return tool
+    controller, name = board
+    named = description.replace(generic, f"{lead}{controller} on the {name}")
+    if len(named) > LISTING_DESCRIPTION_LIMIT:
+        return tool
+    return {**tool, "description": named}
+
+
 def implicit_run_tools() -> set[str]:
     """Effect tools that a bare call wraps in a run it declares for itself.
 
@@ -4765,12 +4885,12 @@ def _loads_configuration(folder: Path) -> bool:
 class UnprovisionedToolService:
     """The MCP server for a workspace whose configuration does not exist yet.
 
-    It advertises the same tools as a configured server and refuses all but one
-    of them, because a tool list that changed underneath a running session would
-    leave the host holding a list nothing announced a change to. The moment a
-    configuration exists it binds a real service to it and hands every call on,
-    so the session that generated the configuration is the session that can then
-    read the bench.
+    Until a configuration exists it lists every tool and refuses all but one of
+    them. The moment a configuration exists it binds a real service to it, lists
+    the tools that configuration can use, and hands every call on, so the session
+    that generated the configuration is the session that can then read the bench.
+    The host is told of the change with `notifications/tools/list_changed` (see
+    `agentic_hil.mcp.tool_list_changed`).
     """
 
     def __init__(self, workspace: Path, frontend: str = "mcp", *, claude_code_plugin: bool = False):
