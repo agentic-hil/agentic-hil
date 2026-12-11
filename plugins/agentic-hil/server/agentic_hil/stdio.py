@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import BinaryIO, TextIO
 
 from agentic_hil.config import ConfigError, load_authoritative_config
-from agentic_hil.mcp import handle_mcp_message, oversized_message_response, parse_error_response
+from agentic_hil.mcp import handle_mcp_message, oversized_message_response, parse_error_response, tool_list_changed
 from agentic_hil.power_supply import supply_secrets
 from agentic_hil.redact import redact_values
 from agentic_hil.tools import AgenticHILToolService, UnprovisionedToolService
@@ -89,6 +89,9 @@ def run_stdio_server(
                 # have sized the limit from its configuration.
                 if max_message_chars is None and isinstance(tools, UnprovisionedToolService) and tools.config is not None:
                     limit = message_size_limit(tools.config)
+                # The folder it names may bind a configuration, which changes the
+                # tools listed, and the host is told before anything it is held for.
+                announce_tool_list_change(tools, output_stream)
                 if not roots.asking():
                     for waiting in roots.release():
                         dispatch(waiting, tools, output_stream)
@@ -121,13 +124,26 @@ def dispatch(message: object, tools: AgenticHILToolService | UnprovisionedToolSe
     response = handle_mcp_message(message, tools)  # type: ignore[arg-type]
     if response is not None:
         write_message(output_stream, response)
+    # A call may have bound or reloaded a configuration, so the notice follows the reply it came from.
+    announce_tool_list_change(tools, output_stream)
+
+
+def announce_tool_list_change(tools: AgenticHILToolService | UnprovisionedToolService, output_stream: TextIO) -> None:
+    """Tell the host that the tools `tools/list` answers have changed, if they have.
+
+    Only a host that was answered a list is told, and only once per change: the
+    notice is written after the reply that made the change, so the host reads it
+    in order with the answers it already has."""
+    if tool_list_changed(tools):
+        write_message(output_stream, {"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
 
 
 def needs_folder(message: object) -> bool:
     """Whether answering this message depends on which folder the server serves.
 
-    Only a tool call does: every list, prompt and resource is the same in every
-    folder. A batch is held whole, so its replies keep their order."""
+    Only a tool call does. A list is answered for the folder as it stands and is
+    corrected by a notice when that folder's configuration changes, so it is not
+    held. A batch is held whole, so its replies keep their order."""
     if isinstance(message, list):
         return any(needs_folder(item) for item in message)
     return isinstance(message, dict) and message.get("method") == "tools/call" and "id" in message

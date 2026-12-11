@@ -26,6 +26,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 import pytest
+import yaml
 from conftest import write_authoritative_config
 
 from agentic_hil.config import load_authoritative_config
@@ -188,6 +189,50 @@ def test_a_working_directory_with_a_configuration_is_served_without_asking_the_h
 
     assert host.questions() == []
     assert served_folder(host.reply(2)) == project
+
+
+CAN_TOOL_NAMES = frozenset({"can_buses_list", "can_session_start", "can_session_stop", "can_send", "can_read"})
+
+
+def listed_names(reply: dict) -> list[str]:
+    return [tool["name"] for tool in reply["result"]["tools"]]
+
+
+def position(sent: list[dict], request_id: int) -> int:
+    """Where the answer to a request sits in what the server wrote."""
+    return next(index for index, message in enumerate(sent) if message.get("id") == request_id and "method" not in message)
+
+
+def test_a_reload_that_adds_a_can_bus_lists_its_tools_and_announces_the_change(places: dict[str, Path]) -> None:
+    """A tool the configuration hid is listed once a reload binds it, and the host is told the list changed."""
+    project = places["configured project"]
+    path = Path(load_authoritative_config(project).config_path)
+
+    def add_a_can_bus(host: Host) -> dict:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        data["can_buses"] = {"bench": {"adapter": "socketcan", "channel": "vcan1056roots"}}
+        path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+        return {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "project_config_reload_description", "arguments": {}}}
+
+    config = load_authoritative_config(project)
+    host = Host(
+        initialize(),
+        INITIALIZED,
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+        add_a_can_bus,
+        {"jsonrpc": "2.0", "id": 4, "method": "tools/list"},
+    )
+    serve(host, AgenticHILToolService(config, frontend="mcp"), config)
+
+    if host.reply(1)["result"]["capabilities"]["tools"].get("listChanged") is not True:
+        raise AssertionError("initialize does not advertise tools.listChanged")
+    sent = host.sent()
+    assert not [name for name in listed_names(host.reply(2)) if name.startswith("can_")], listed_names(host.reply(2))
+    assert host.reply(3)["result"]["structuredContent"]["ok"] is True, host.reply(3)
+    announced = [index for index, message in enumerate(sent) if message.get("method") == "notifications/tools/list_changed"]
+    assert len(announced) == 1, sent
+    assert position(sent, 3) < announced[0] < position(sent, 4), sent
+    assert set(listed_names(host.reply(4))) >= CAN_TOOL_NAMES, listed_names(host.reply(4))
 
 
 def test_a_host_that_did_not_declare_roots_is_never_asked(places: dict[str, Path]) -> None:

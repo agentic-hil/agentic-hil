@@ -197,9 +197,9 @@ The cause is the model provider's content classifier, not an Agentic HIL error. 
 
 When Codex refuses a turn:
 
-1. Start the turn again: retry it once, in a fresh session, with unchanged inputs. If it is refused again, report that instead of rephrasing the task to get past the check.
+1. Start the turn again: retry it once, in a fresh session, with unchanged inputs. If it is refused again, report it in [agentic-hil#982](https://github.com/agentic-hil/agentic-hil/issues/982) instead of rephrasing the task to get past the check. After that report, steps 2 to 7 still apply: steps 3 and 4 ask for accurate context (the MCU and board you really use, what the firmware really tests, and that the board really is yours), not for wording that is only to get past the check.
 2. Prefer the HAL's API to raw register unlock sequences for reset and watchdog hardware. For example, esp-hal's `Rwdt` replaces a raw RTC watchdog unlock and arm sequence.
-3. Name the MCU and the board in the request, for example "STM32F446RE on your own NUCLEO-F446RE".
+3. Name the MCU and the board in the request, for example "STM32F446RE on our own NUCLEO-F446RE".
 4. Say what the firmware tests, and that the board is your own.
 5. Use OpenAI's trusted access for cyber programme, the cyber-permissive access that the refusal message names.
 6. Use another agent.

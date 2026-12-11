@@ -189,6 +189,60 @@ def test_mcp_hosts_says_when_non_interactive_codex_needs_the_approval_mode() -> 
         raise AssertionError("the OpenAI Codex section of docs/mcp-hosts.md does not say when non-interactive Codex needs default_tools_approval_mode")
 
 
+def _codex_refusal_step(number: int) -> str:
+    """Step `number` of the list under `### Cybersecurity refusals`, with any wrapped lines joined.
+
+    Empty when the step is missing, so the test that reads it fails on what it asserts.
+    """
+    section = read("docs/mcp-hosts.md").partition("\n### Cybersecurity refusals\n")[2].split("\n## ", 1)[0]
+    lines = section.split("\n")
+    start = next((index for index, line in enumerate(lines) if line.startswith(f"{number}. ")), None)
+    if start is None:
+        return ""
+    step = [lines[start]]
+    for line in lines[start + 1 :]:
+        if not line.strip() or re.match(r"\d+\. ", line):
+            break
+        step.append(line)
+    return " ".join(step)
+
+
+def test_codex_refusal_step_one_reports_a_repeated_refusal_in_982() -> None:
+    """A second Codex refusal is reported to agentic-hil#982, named in step 1 itself, where the reader is told to stop."""
+    if "https://github.com/agentic-hil/agentic-hil/issues/982" not in _codex_refusal_step(1):
+        raise AssertionError("step 1 under Cybersecurity refusals in docs/mcp-hosts.md does not name agentic-hil#982 as the place to report a repeated refusal")
+
+
+def test_codex_refusal_step_one_says_steps_two_to_seven_still_apply() -> None:
+    """After the report in step 1, steps 2 to 7 still apply, so the list does not read as a stop."""
+    if "steps 2 to 7 still apply" not in _codex_refusal_step(1):
+        raise AssertionError("step 1 under Cybersecurity refusals in docs/mcp-hosts.md does not say that steps 2 to 7 still apply")
+
+
+def test_codex_refusal_step_one_tells_accurate_context_from_wording_to_get_past_the_check() -> None:
+    """Step 1 separates the accurate context steps 3 and 4 ask for from wording meant only to get past the check."""
+    step = _codex_refusal_step(1)
+    if "accurate context" not in step or "only to get past the check" not in step:
+        raise AssertionError("step 1 under Cybersecurity refusals in docs/mcp-hosts.md does not tell accurate context from wording meant only to get past the check")
+
+
+def test_codex_refusal_step_three_example_is_on_our_own_board() -> None:
+    """The step 3 example is text the user writes to the agent, so it names a board the user owns: our own, not your own."""
+    if "STM32F446RE on our own NUCLEO-F446RE" not in _codex_refusal_step(3):
+        raise AssertionError("step 3 under Cybersecurity refusals in docs/mcp-hosts.md does not give the example STM32F446RE on our own NUCLEO-F446RE")
+
+
+def test_both_skills_give_the_example_on_our_own_board() -> None:
+    """Both copies of the agentic-hil skill give the same example, so the agent is not read as the board's owner."""
+    example = "(for example STM32F446RE on our own NUCLEO-F446RE)"
+    copies = ("src/agentic_hil/skills/agentic-hil/SKILL.md", "plugins/agentic-hil/skills/agentic-hil/SKILL.md")
+    # Both copies are read before either is checked: a generator inside all() would stop at the first copy
+    # that lacks the example, and the second copy would never be read.
+    texts = [read(copy) for copy in copies]
+    if not all(example in text for text in texts):
+        raise AssertionError("the skill does not give the example STM32F446RE on our own NUCLEO-F446RE")
+
+
 def test_configuration_says_a_shared_bench_is_configured_on_its_own_machine() -> None:
     configuration = read("docs/configuration.md")
     flat = words(configuration)

@@ -236,7 +236,16 @@ class Case:
         require([item.get("id") for item in responses] == [1, 2, 3], f"incomplete MCP exchange: {output}")
         require(responses[0]["result"]["serverInfo"] == {"name": "agentic-hil", "version": self.version}, "wrong MCP server identity")
         tools = responses[1]["result"]["tools"]
-        require(sorted(tool["name"] for tool in tools) == self.expected_tools, "MCP tools/list does not match the shipped contract")
+        listed = sorted(tool["name"] for tool in tools)
+        if provisioned:
+            # A configuration hides the tools it cannot use, so a configured server lists a
+            # subset of the shipped contract and nothing outside it.
+            require(
+                listed and set(listed) <= set(self.expected_tools),
+                f"MCP tools/list names a tool outside the shipped contract: {listed}",
+            )
+        else:
+            require(listed == self.expected_tools, "MCP tools/list does not match the shipped contract")
         require(all(tool.get("annotations", {}).get("title") for tool in tools), "MCP tools lack annotations")
         result = responses[2]["result"]
         if provisioned:
