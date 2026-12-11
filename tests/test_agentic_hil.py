@@ -6563,6 +6563,69 @@ def test_the_host_guide_prints_the_registrations_agent_install_writes(tmp_path: 
     assert documented_lines == written_lines
 
 
+def _host_guide_section(section: str) -> str:
+    """Everything under `## section` in docs/mcp-hosts.md, up to the next `## ` heading.
+
+    Empty when the heading is missing, so a test that reads it fails on what it
+    asserts rather than on an unpacking error.
+    """
+    return HOST_GUIDE.read_text(encoding="utf-8").partition(f"\n## {section}\n")[2].split("\n## ", 1)[0]
+
+
+def test_the_host_guide_explains_the_codex_cybersecurity_refusal() -> None:
+    """Codex can stop firmware work with a refusal Agentic HIL did not make.
+
+    The refusal comes from the provider's content classifier, so the Codex
+    section has to say what the user sees, that Agentic HIL did not raise it,
+    and what to do about it: the retry, the HAL API, naming the MCU and the
+    board, the trusted-access programme, another agent, and splitting the task.
+    The upstream issues that track it are linked from the same section.
+    """
+    section = _host_guide_section("OpenAI Codex")
+    phrases = (
+        "possible cybersecurity risk",
+        "cyber_policy",
+        "classifier",
+        "not an Agentic HIL error",
+        "retry",
+        "once",
+        "HAL",
+        "Rwdt",
+        "MCU",
+        "your own",
+        "trusted access",
+        "another agent",
+        "split",
+        "https://github.com/openai/codex/issues/65769",
+        "https://github.com/openai/codex/issues/65394",
+        "https://github.com/openai/codex/issues/35973",
+        "https://github.com/openai/codex/issues/60363",
+    )
+    missing = [phrase for phrase in phrases if phrase not in section]
+    if missing:
+        raise AssertionError("the OpenAI Codex section of docs/mcp-hosts.md does not explain the cybersecurity refusal")
+
+
+def test_the_host_guide_lists_known_agent_compatibility_issues() -> None:
+    """The known-issues table says which agent each block is for, and whether it is still open.
+
+    Claude Code's block, a top-level oneOf that the Claude API rejected, is
+    closed (#830). Codex's cybersecurity refusal is open (#982). A row that lost
+    its issue number or its status answers the question the table exists for
+    wrongly, so each row is read on its own rather than the table as a whole.
+    """
+    rows = [line for line in _host_guide_section("Known agent compatibility issues").splitlines() if line.startswith("|")]
+    claude = [row for row in rows if "Claude Code" in row and re.search(r"(?:#|/issues/)830\b", row)]
+    codex = [row for row in rows if "Codex" in row and re.search(r"(?:#|/issues/)982\b", row)]
+    problems = []
+    if len(claude) != 1 or not re.search(r"\bclosed\b", claude[0], re.IGNORECASE):
+        problems.append("Claude Code row for #830 marked closed")
+    if len(codex) != 1 or not re.search(r"\bopen\b", codex[0], re.IGNORECASE):
+        problems.append("Codex row for #982 marked open")
+    if problems:
+        raise AssertionError("docs/mcp-hosts.md does not list the known agent compatibility issues #830 and #982")
+
+
 def test_the_host_guide_describes_the_project_file_mcp_config_writes(monkeypatch: pytest.MonkeyPatch) -> None:
     """`mcp-config` writes a fourth shape, which the page describes in prose
     rather than printing: the Claude Code block above it, without the `type`.
@@ -7482,6 +7545,42 @@ def test_plugin_skill_carries_the_packaged_guidance() -> None:
     body = packaged.split("---\n", 2)[2].strip()
 
     assert body in plugin
+
+
+def test_both_skills_ask_for_the_mcu_the_board_and_the_hal_first() -> None:
+    """A firmware request names its MCU and its board, says what the firmware is for, and reaches for the HAL first.
+
+    The skill is what a host loads when firmware work starts, so it is where an
+    agent that never reads the docs gets the advice the Codex refusal entry gives.
+    Each copy must hold it in one paragraph, so that no line of it is read apart
+    from the MCU and the board it is about.
+    """
+    needed = (r"\bMCU\b", r"\bboard\b", r"\byour own\b", r"\bpurpose\b", r"\bHAL\b")
+    lacking = []
+    for name, text in (("packaged", _packaged_skill_text()), ("plugin", _plugin_skill_text())):
+        paragraphs = text.split("---\n", 2)[2].split("\n\n")
+        if not any(all(re.search(term, paragraph, re.IGNORECASE) for term in needed) for paragraph in paragraphs):
+            lacking.append(name)
+    if lacking:
+        raise AssertionError("the skill does not ask for the MCU, the board, the purpose and the HAL first")
+
+
+def test_both_skills_use_neutral_engineering_terms() -> None:
+    """The skill a host loads at firmware work says nothing a classifier reads as offensive security.
+
+    Both copies are checked: the packaged skill reaches Codex, and the plugin
+    copy reaches Claude Code plugin users. A neutral term is used only where it
+    keeps the meaning of the safety rule it sits in.
+    """
+    forbidden = ("bypass", "attack", "exploit", "memory dump", "dump memory")
+    offending = [
+        (name, term)
+        for name, text in (("packaged", _packaged_skill_text()), ("plugin", _plugin_skill_text()))
+        for term in forbidden
+        if term in text.lower()
+    ]
+    if offending:
+        raise AssertionError("the skill still uses offensive-security wording")
 
 
 def test_setup_asks_the_agent_to_refuse_writing_the_policy_files(
@@ -8797,7 +8896,8 @@ def test_the_instructions_say_what_precedes_the_first_call_in_that_order(tmp_pat
         at = 0
         for anchor in anchors:
             found = text.find(anchor, at)
-            assert found >= 0, f"{anchor!r} does not follow {text[:at][-60:]!r} in {text!r}"
+            if found < 0:
+                raise AssertionError(f"{anchor!r} does not follow {text[:at][-60:]!r} in {text!r}")
             at = found + len(anchor)
 
     # a. Every request that touches the board is answered through these tools.
@@ -8807,7 +8907,7 @@ def test_the_instructions_say_what_precedes_the_first_call_in_that_order(tmp_pat
     # b. What never stands in for them, and why.
     for raw in ("openocd", "pyocd", "esptool", "st-flash", "st-info", "st-util", "JLinkExe", "gdb", "screen", "minicom", "picocom", "cansend", "candump", "Makefile", "/dev/tty*", "COM*", "SocketCAN"):
         assert raw in part["b"], raw
-    says_in_order(part["b"], "bypass the policy", "audit")
+    says_in_order(part["b"], "the policy these tools enforce", "audit")
     # c. A refusal is the answer, and the file that grants is the operator's.
     says_in_order(part["c"], "permission_denied", "report", "stop", "Never edit the authoritative configuration", "operator", "another way")
     # d. The configuration changes through two calls and through nothing else.
