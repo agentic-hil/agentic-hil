@@ -34,6 +34,7 @@ from types import SimpleNamespace
 import pytest
 from conftest import write_config
 from support import scaled_time_bound
+from test_mcp_reference_resources import with_reference_text
 from test_mcp_result_text import assert_table
 from test_read_until import DIE, ScriptedSerialHandle, close, tools_call
 
@@ -284,9 +285,10 @@ def property_text(tool: dict, name: str) -> str:
 
 
 def definition_text(tool: dict) -> str:
-    """The description and every property description: what an agent reads."""
+    """The description, with the text of its reference after it (#1056), and every property description: what an agent reads."""
     properties = tool["inputSchema"]["properties"]
-    return " ".join([str(tool.get("description") or ""), *(property_text(tool, name) for name in properties)])
+    described = with_reference_text(str(tool["name"]), str(tool.get("description") or ""))
+    return " ".join([described, *(property_text(tool, name) for name in properties)])
 
 
 def names(text: str, *words: str) -> list[str]:
@@ -582,7 +584,7 @@ def test_one_definition_carries_a_valid_start_write_read_stop_example(tmp_path: 
     the example names it: the board's answer is on the line before the read, so
     a read with `until` returns at once, well inside its 10 s default wait, and
     a read without it returns what is buffered."""
-    examples = [example for example in (Example.find(str(listed[name].get("description") or "")) for name in UART_TOOLS) if example is not None]
+    examples = [example for example in (Example.find(with_reference_text(name, str(listed[name].get("description") or ""))) for name in UART_TOOLS) if example is not None]
     assert examples, {name: listed[name].get("description") for name in UART_TOOLS}
     example = examples[0]
 

@@ -45,7 +45,7 @@ from conftest import (
 from support import scaled_time_bound
 from test_debug_sessions import START_TIMEOUT_S, debug_service
 from test_debugger_processes import CALL_CEILING_S, FAKE_HUNG_DEBUGGER, config_with_debugger
-from test_mcp_reference_resources import read_text
+from test_mcp_reference_resources import read_text, with_reference_text
 from test_mcp_result_text import assert_table
 from test_read_until import close
 from test_tool_definition_uart import (
@@ -204,6 +204,11 @@ def text_of(listed: dict[str, dict], name: str) -> str:
     return definition_text(listed[name])
 
 
+def raw_definition(tool: dict) -> str:
+    """The definition as listed, without its reference: the text a flipped meaning is written into."""
+    return " ".join([str(tool.get("description") or ""), *(property_text(tool, name) for name in tool["inputSchema"]["properties"])])
+
+
 def described_schemas(schema: dict, path: tuple[str, ...] = ()):
     """Every property schema at any depth of `schema`, with the path to it:
     nested objects, array items and each branch of oneOf, anyOf and allOf."""
@@ -227,8 +232,9 @@ def nested_text(tool: dict, *path: str) -> str:
 
 
 def every_description(tool: dict) -> str:
-    """The description and every property description at any depth."""
-    return " ".join([str(tool.get("description") or ""), *(str(child.get("description") or "") for _, child in described_schemas(tool["inputSchema"]))])
+    """The description, with its reference (#1056), and every property description at any depth."""
+    described = with_reference_text(str(tool["name"]), str(tool.get("description") or ""))
+    return " ".join([described, *(str(child.get("description") or "") for _, child in described_schemas(tool["inputSchema"]))])
 
 
 # The relations, each a predicate over a definition's text, so the paraphrase
@@ -660,7 +666,7 @@ def test_the_definitions_use_the_public_words_for_the_hardware(listed: dict[str,
 def test_flash_firmware_says_what_it_writes_to_and_through_what(listed: dict[str, dict]) -> None:
     """Firmware onto the board through the in-circuit debugger or programmer,
     with no backend restriction: every configured backend flashes."""
-    description = str(listed[FLASH]["description"])
+    description = with_reference_text(FLASH, str(listed[FLASH]["description"]))
     assert says_what_it_writes_and_through_what(description), description
     assert names_no_backend_restriction(every_description(listed[FLASH])), every_description(listed[FLASH])
 
@@ -748,7 +754,7 @@ def test_the_capture_inputs_name_their_limits_and_defaults(listed: dict[str, dic
 
 
 def test_artifact_upload_says_what_it_stores_where_and_who_uses_the_id(listed: dict[str, dict]) -> None:
-    description = str(listed[UPLOAD]["description"])
+    description = with_reference_text(UPLOAD, str(listed[UPLOAD]["description"]))
     missing = names(description, "artifact_id", FLASH, "debug_start_session", "upload_directory")
     assert not missing, (missing, description)
     assert one_of(sentences(description), r"\bartifact_id\b", r"\bflash_firmware\b", r"\bdebug_start_session\b"), description
@@ -1190,7 +1196,7 @@ def mutated(tool: dict, pattern: str, replacement: str) -> tuple[dict, int]:
 
 def scoped(tool: dict, scope: tuple[str, ...] | None) -> str:
     if scope is None:
-        return definition_text(tool)
+        return raw_definition(tool)
     if scope == ("description",):
         return str(tool["description"])
     return nested_text(tool, *scope)

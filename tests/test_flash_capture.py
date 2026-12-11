@@ -40,6 +40,7 @@ from types import SimpleNamespace
 import pytest
 from conftest import DEFAULT_TEST_PERMISSIONS, write_config
 from support import scaled_time_bound
+from test_mcp_reference_resources import with_reference_text
 
 from agentic_hil.bench import BenchMutex
 from agentic_hil.comports import data_result
@@ -1466,12 +1467,13 @@ def test_the_description_says_one_call_does_it_without_a_declared_run() -> None:
     the open, is said on the tool or on the argument."""
     tool = flash_tool()
     description = tool["description"]
+    text = with_reference_text(tool["name"], description)
     for word in ("capture", "reset_after_flash", "bench_run_start"):
-        assert word in description, description
+        assert word in text, text
     sentences = [sentence for sentence in re.split(r"(?<=[.!?])\s+", description.strip()) if sentence]
     assert len(sentences) <= 5, sentences
     capture_description = tool["inputSchema"]["properties"].get("capture", {}).get("description", "")
-    assert re.search(r"\bopen(?:ed|s)?\b", f"{description} {capture_description}", re.IGNORECASE), (description, capture_description)
+    assert re.search(r"\bopen(?:ed|s)?\b", f"{text} {capture_description}", re.IGNORECASE), (text, capture_description)
 
 
 def test_one_tools_call_flashes_resets_and_returns_the_boot_output(tmp_path: Path, board: Board) -> None:

@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import BinaryIO, TextIO
 
 from agentic_hil.config import ConfigError, load_authoritative_config
-from agentic_hil.mcp import handle_mcp_message, oversized_message_response, parse_error_response
+from agentic_hil.mcp import handle_mcp_message, listed_tools_for, oversized_message_response, parse_error_response
 from agentic_hil.power_supply import supply_secrets
 from agentic_hil.redact import redact_values
 from agentic_hil.tools import AgenticHILToolService, UnprovisionedToolService
@@ -54,6 +54,7 @@ def run_stdio_server(
         tools = AgenticHILToolService(config, frontend="mcp")
     limit = max_message_chars or (message_size_limit(config) if config is not None else DEFAULT_MAX_MESSAGE_CHARS)
     roots = HostRoots(tools)
+    watch = ToolListWatch(tools)
     primary_error: BaseException | None = None
     try:
         while True:
@@ -91,16 +92,18 @@ def run_stdio_server(
                     limit = message_size_limit(tools.config)
                 if not roots.asking():
                     for waiting in roots.release():
-                        dispatch(waiting, tools, output_stream)
+                        dispatch(waiting, tools, output_stream, watch)
+                watch.moved(output_stream)
             if message is None:
                 continue
             if roots.asking() and needs_folder(message):
                 roots.hold(message)
                 continue
-            dispatch(message, tools, output_stream)
+            dispatch(message, tools, output_stream, watch)
             question = roots.question_after(message)
             if question is not None:
                 write_message(output_stream, question)
+            watch.moved(output_stream)
     except BaseException as error:
         primary_error = error
     cleanup_error: BaseException | None = None
@@ -117,17 +120,58 @@ def run_stdio_server(
     return 0
 
 
-def dispatch(message: object, tools: AgenticHILToolService | UnprovisionedToolService, output_stream: TextIO) -> None:
+def dispatch(
+    message: object,
+    tools: AgenticHILToolService | UnprovisionedToolService,
+    output_stream: TextIO,
+    watch: ToolListWatch | None = None,
+) -> None:
     response = handle_mcp_message(message, tools)  # type: ignore[arg-type]
     if response is not None:
         write_message(output_stream, response)
+        if watch is not None:
+            watch.answered(response)
+
+
+class ToolListWatch:
+    """Tells the host when the tools it can use have changed (#1056).
+
+    The list the host was last sent is the baseline. After each line the server
+    has handled, the list the service gives now is compared with it as a whole,
+    definitions and not only names, and a difference is announced once with
+    `notifications/tools/list_changed`; the announced list becomes the baseline.
+    Nothing is announced before the host has been sent a list, so a host that
+    never asked for one is never told of a change."""
+
+    def __init__(self, tools: AgenticHILToolService | UnprovisionedToolService):
+        self._tools = tools
+        self._sent: list | None = None
+
+    def answered(self, response: object) -> None:
+        """Note the list in a tools/list answer, which is the list the host holds from now on."""
+        replies = response if isinstance(response, list) else [response]
+        for reply in replies:
+            result = reply.get("result") if isinstance(reply, dict) else None
+            if isinstance(result, dict) and isinstance(result.get("tools"), list):
+                self._sent = result["tools"]
+
+    def moved(self, output_stream: TextIO) -> None:
+        if self._sent is None:
+            return
+        current = listed_tools_for(self._tools)
+        if current == self._sent:
+            return
+        write_message(output_stream, {"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
+        self._sent = current
 
 
 def needs_folder(message: object) -> bool:
     """Whether answering this message depends on which folder the server serves.
 
-    Only a tool call does: every list, prompt and resource is the same in every
-    folder. A batch is held whole, so its replies keep their order."""
+    Only a tool call does. The prompts and resources are the same in every
+    folder, and the tool list is announced again when the folder's configuration
+    changes it, so a list is answered at once. A batch is held whole, so its
+    replies keep their order."""
     if isinstance(message, list):
         return any(needs_folder(item) for item in message)
     return isinstance(message, dict) and message.get("method") == "tools/call" and "id" in message

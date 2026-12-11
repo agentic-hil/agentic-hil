@@ -48,7 +48,7 @@ from test_can_bridge_contact import RecordingBridge
 from test_can_frame_and_routing import RecordingBus, fake_can_module
 from test_can_participant_sessions import BUS as SHARED_BUS
 from test_can_participant_sessions import SHARES_YAML, SharedFakeParticipant
-from test_mcp_envelope import real_service
+from test_mcp_reference_resources import with_reference_text
 from test_mcp_result_text import assert_table
 from test_tool_descriptions import DESCRIPTION_LIMIT, PROPERTY_DESCRIPTION_LIMIT, property_descriptions
 
@@ -89,8 +89,8 @@ ANNOTATIONS = {
 
 
 def listed_tools(tmp_path: Path) -> dict[str, dict]:
-    """The tool list exactly as a host receives it."""
-    service = real_service(tmp_path)
+    """The tool list exactly as a host receives it, from a bench that declares the bus the CAN tools need (#1056)."""
+    service = AgenticHILToolService(load_config(str(write_config(tmp_path, can_buses_yaml=SINGLE_OWNER_YAML))), frontend="mcp")
     try:
         response = handle_mcp_message({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, service)
     finally:
@@ -110,7 +110,7 @@ def property_text(tool: dict, name: str) -> str:
 
 def fields(tool: dict) -> list[str]:
     """Every text a host shows a model about one tool, one entry per field."""
-    return [str(tool["description"]), *(text for _, text in property_descriptions(tool["inputSchema"]))]
+    return [with_reference_text(tool["name"], str(tool["description"])), *(text for _, text in property_descriptions(tool["inputSchema"]))]
 
 
 def definition(tool: dict) -> str:
@@ -367,7 +367,7 @@ def test_bus_id_says_which_entry_it_names_and_where_to_find_them(listed: dict[st
 def test_start_says_what_it_opens_and_which_tools_use_the_session(listed: dict[str, dict]) -> None:
     """The lifecycle in order: the session is what can_send and can_read need,
     and can_session_stop or the server's exit (can.py:877-899) ends it."""
-    text = listed[START]["description"]
+    text = with_reference_text(START, listed[START]["description"])
 
     assert names(r"\b(open|start)", text) and names(r"\bbus\b", text), text
     for sibling in ("can_send", "can_read", STOP):
@@ -479,7 +479,7 @@ def test_stop_says_what_it_closes_and_what_stays_held(listed: dict[str, dict]) -
     (coordination.py:1170-1173). can_send and can_read then answer
     `session_not_active` (can.py:909-922). That only the named participant
     detaches is the `participant` property's claim."""
-    text = listed[STOP]["description"]
+    text = with_reference_text(STOP, listed[STOP]["description"])
 
     assert START in text, text
     assert adapter_closes_after_the_last_participant(text), text
@@ -495,7 +495,7 @@ def test_stop_says_what_it_closes_and_what_stays_held(listed: dict[str, dict]) -
 def test_stop_names_what_a_stop_with_nothing_open_answers_and_how_it_fails(listed: dict[str, dict]) -> None:
     text = definition(listed[STOP])
 
-    assert nothing_open_answers_was_active_false(listed[STOP]["description"]), listed[STOP]["description"]
+    assert nothing_open_answers_was_active_false(with_reference_text(STOP, listed[STOP]["description"])), listed[STOP]["description"]
     assert failed_close_keeps_the_session(text), text
     assert bridge_close_is_bounded(text), text
 
@@ -559,7 +559,7 @@ def test_the_annotations_stay_and_the_text_does_not_contradict_them(listed: dict
     tool = listed[tool_name]
 
     assert tool["annotations"] == ANNOTATIONS[tool_name], tool["annotations"]
-    assert not names(r"read-only|does not (touch|change)|no effect on the bus", tool["description"]), tool["description"]
+    assert not names(r"read-only|does not (touch|change)|no effect on the bus", with_reference_text(tool["name"], tool["description"])), tool["description"]
 
 
 # ---------------------------------------------------------------------------

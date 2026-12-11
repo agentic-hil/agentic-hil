@@ -230,6 +230,19 @@ def target_mcp_tools(target: dict[str, Any]) -> set[str]:
     return set(names)
 
 
+# A configured server lists only the tools its configuration can use (#1056), so these contract names
+# may be absent from its list: a CAN tool without a can_buses entry, a power-supply tool without a
+# power_supplies entry, and a debug tool without a bound debugger or under a permission that hides it.
+# Every other contract name must be listed, and nothing outside the contract may be.
+CONFIGURATION_GATED_PREFIXES = ("debug_", "can_", "power_supply_")
+
+
+def configured_tool_gaps(names: set[str], contract: set[str]) -> tuple[set[str], set[str]]:
+    """What a configured server's tool list lacks of the contract, and what it adds beyond the contract."""
+    required = {name for name in contract if not name.startswith(CONFIGURATION_GATED_PREFIXES)}
+    return required - names, names - contract
+
+
 def package_digest_matches(installed_digest: str | None, expected_digest: str | None) -> bool:
     """Whether the installed package's digest proves it is the trusted source.
 
@@ -1872,13 +1885,17 @@ def verify(job: dict[str, Any]) -> dict[str, Any]:
                 initialized, names, unannotated = mcp_probe(["mcp-stdio"], WORKSPACE, probe_configuration_home())
                 server = initialized.get("result", {}).get("serverInfo", {})
                 expected_tools = target_mcp_tools(target)
+                missing, added = configured_tool_gaps(names, expected_tools)
                 ok = (
                     server.get("name") == "agentic-hil"
                     and server.get("version") == target["expected_version"]
-                    and names == expected_tools
+                    and not missing
+                    and not added
                     and not unannotated
                 )
                 detail = f"server={server}; tools={len(names)}"
+                if missing or added:
+                    detail = f"{detail}; missing={sorted(missing)} added={sorted(added)}"
                 if unannotated:
                     detail = f"{detail}; tools without annotations={unannotated}"
                 return ok, detail

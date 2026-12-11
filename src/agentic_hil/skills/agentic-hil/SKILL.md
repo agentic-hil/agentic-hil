@@ -52,6 +52,12 @@ not open `/dev/tty*`, `COM*`, or a SocketCAN interface yourself. Reach for a raw
 command only when no Agentic HIL tool covers the request, and say plainly that
 you are stepping outside the gate.
 
+The tool list depends on this bench's configuration. A tool that `tools/list`
+does not show is one the bench cannot use: it declares no such device (a
+`can_buses` entry, a `power_supplies` entry or a bound debugger), or the
+debugger's permissions rule it out. Say so and stop; do not reach for a raw
+command instead.
+
 When you write or change firmware this bench will flash, name the MCU and the board in the request (for example STM32F446RE on your own NUCLEO-F446RE), state the purpose of the firmware (what it tests) and that the board is your own, and use the HAL's API first (for example esp-hal's Rwdt) rather than raw register sequences for reset and watchdog hardware, because some agent providers' content checks can refuse firmware written that way.
 
 ## Answer hardware questions by calling a tool

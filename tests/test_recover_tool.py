@@ -20,6 +20,7 @@ from pathlib import Path
 
 import pytest
 from conftest import write_config
+from test_mcp_reference_resources import with_reference_text
 
 from agentic_hil.cli import entrypoint
 from agentic_hil.config import load_config
@@ -438,7 +439,7 @@ def test_the_recovery_guidance_matches_the_tool_contract_boundary() -> None:
     from agentic_hil.knowledge import config_schema_document
     from agentic_hil.mcp import AGENTIC_HIL_WORKFLOW_PROMPT
 
-    contract = next(tool["description"] for tool in MCP_TOOLS if tool["name"] == TOOL)
+    contract = with_reference_text(TOOL, next(tool["description"] for tool in MCP_TOOLS if tool["name"] == TOOL))
     schema_description = config_schema_document()["properties"]["permissions"]["properties"]["allow_recover"]["description"]
     repository_root = Path(__file__).resolve().parents[1]
     instruction_surfaces = {

@@ -32,6 +32,7 @@ from conftest import write_config
 from parameter_rows import check_parameter_rows, parameter_rows
 from support import scaled_time_bound
 from test_can_frame_and_routing import fake_can_module
+from test_mcp_reference_resources import with_reference_text
 
 from agentic_hil.can import PythonCanAdapterSession
 from agentic_hil.config import load_config
@@ -1038,7 +1039,7 @@ def test_the_can_read_description_still_says_what_it_reads_what_it_replaces_and_
     call waits instead of being polled. `until_id` still describes itself in
     under 200 characters and says the extended flag is not compared."""
     entry = next(item for item in MCP_TOOLS if item["name"] == "can_read")
-    sentences = SENTENCE_BREAK.split(entry["description"].strip())
+    sentences = SENTENCE_BREAK.split(with_reference_text("can_read", entry["description"]).strip())
 
     assert any(re.search(r"\bread", sentence, re.IGNORECASE) and re.search(r"\bCAN frames?\b", sentence) and re.search(r"\bsession\b", sentence) for sentence in sentences), sentences
     assert any(re.search(r"\binstead of\b", sentence) and re.search(r"\bcandump\b", sentence) for sentence in sentences), sentences
@@ -1062,7 +1063,7 @@ def test_the_com_read_description_still_says_what_it_reads_what_it_replaces_and_
     minicom or picocom, and one call can wait instead of being polled. `until`
     describes itself in under 200 characters."""
     entry = next(item for item in MCP_TOOLS if item["name"] == "com_read")
-    sentences = SENTENCE_BREAK.split(entry["description"].strip())
+    sentences = SENTENCE_BREAK.split(with_reference_text("com_read", entry["description"]).strip())
 
     assert any(re.search(r"\bread\b", sentence, re.IGNORECASE) and re.search(r"\bCOM port\b", sentence) and re.search(r"\bsession\b", sentence) for sentence in sentences), entry["description"]
     assert any(all(re.search(rf"\b{name}\b", sentence) for name in ("screen", "minicom", "picocom")) and re.search(r"\binstead\b", sentence) for sentence in sentences), entry["description"]

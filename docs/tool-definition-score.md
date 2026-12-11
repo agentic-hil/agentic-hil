@@ -12,8 +12,8 @@ How close the gate's scores come to the registry's is measured below, in
 
 ## What is scored
 
-- **The definitions a host sees.** Each side is exported by asking a
-  provisioned server for `tools/list` over stdio: name, title, description,
+- **The definitions a host sees.** Each side is exported by asking an
+  unconfigured server for `tools/list` over stdio, which lists every tool (#1056): name, title, description,
   input schema, output schema and annotations of every tool. The base is
   exported from a detached worktree of the base revision, with the
   interpreter and dependencies of the environment running the gate; only the

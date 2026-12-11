@@ -32,6 +32,7 @@ from test_debug_sessions import (
 )
 from test_gdbserver_sessions import pyocd_session_service, st_link_session_service
 from test_mcp_envelope import TOOLS_LIST, real_service, tools_call
+from test_mcp_reference_resources import with_reference_text
 from test_mcp_result_text import assert_table
 
 from agentic_hil.backends.gdbdebug import DEBUG_SYMBOL_PATTERN
@@ -61,7 +62,8 @@ def listed(tmp_path: Path) -> dict[str, dict]:
 
 
 def tool_text(listed: dict[str, dict]) -> str:
-    return listed[TOOL]["description"]
+    """The description with the text of its reference after it (#1056)."""
+    return with_reference_text(TOOL, listed[TOOL]["description"])
 
 
 def symbol_property(listed: dict[str, dict]) -> dict:

@@ -35,7 +35,7 @@ from test_config_reload import service as reload_service
 from test_config_write import bench as write_bench
 from test_config_write import changes
 from test_config_write import service as write_service
-from test_mcp_reference_resources import read_text
+from test_mcp_reference_resources import read_text, with_reference_text
 from test_reactor_mcp_tools import RESET_PLAN, bound_service, call
 from test_recover_tool import config_changed_incident, config_for, open_incident, quarantine
 from test_run_lifecycle import bench_workspace
@@ -68,7 +68,8 @@ def descriptions() -> dict[str, str]:
 
 
 def description_of(name: str) -> str:
-    return descriptions()[name]
+    """The description with the text of its reference after it (#1056). Length limits read `descriptions()`."""
+    return with_reference_text(name, descriptions()[name])
 
 
 def property_descriptions(node: object, where: str = "") -> Iterator[tuple[str, str]]:

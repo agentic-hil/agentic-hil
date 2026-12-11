@@ -37,6 +37,7 @@ from pathlib import Path
 import pytest
 import yaml
 from conftest import write_authoritative_config, write_config
+from test_mcp_reference_resources import with_reference_text
 
 from agentic_hil import __version__
 from agentic_hil.config import ConfigError, load_config
@@ -679,7 +680,7 @@ def test_the_tool_offers_no_argument_that_could_choose_a_version(tmp_path: Path)
         assert refused["error_type"] == "invalid_argument", argument
     # And the description does not offer one either, because the first place a
     # caller looks for a parameter is the sentence describing the tool.
-    description = next(str(tool["description"]) for tool in MCP_TOOLS if tool["name"] == SERVER_UPGRADE)
+    description = with_reference_text(SERVER_UPGRADE, next(str(tool["description"]) for tool in MCP_TOOLS if tool["name"] == SERVER_UPGRADE))
     assert "no arguments" in description
 
 
@@ -697,7 +698,7 @@ def test_the_written_down_meaning_claims_a_restart_answer_only_where_there_is_on
     no value for it either. They may still point at `restart_required_by` on
     the *command line's* result, which is a different surface and does read the
     table; what they may not do is claim anything about this refusal's own."""
-    description = next(str(tool["description"]) for tool in MCP_TOOLS if tool["name"] == SERVER_UPGRADE)
+    description = with_reference_text(SERVER_UPGRADE, next(str(tool["description"]) for tool in MCP_TOOLS if tool["name"] == SERVER_UPGRADE))
 
     assert "restart_required" not in description, description
     for scope in ("permission_denied:allow_upgrade", "upgrade_in_open_run", "upgrade_cli_only_on_host"):

@@ -69,6 +69,7 @@ from test_debug_backend_refusals import (
     closed_reporting_its_own_failure,
 )
 from test_debug_sessions import TIMEOUT_TEST_CAP_S, debug_service, start_debug_session
+from test_mcp_reference_resources import with_reference_text
 
 from agentic_hil.contracts import MCP_TOOLS
 from agentic_hil.gdbmi import GdbMiCommandResult
@@ -170,7 +171,7 @@ A_TARGET_THAT_STOPPED = "target stopped"
 
 
 def tool_description(name: str) -> str:
-    return next(str(tool["description"]) for tool in MCP_TOOLS if tool["name"] == name)
+    return with_reference_text(name, next(str(tool["description"]) for tool in MCP_TOOLS if tool["name"] == name))
 
 
 @contextlib.contextmanager

@@ -4765,12 +4765,13 @@ def _loads_configuration(folder: Path) -> bool:
 class UnprovisionedToolService:
     """The MCP server for a workspace whose configuration does not exist yet.
 
-    It advertises the same tools as a configured server and refuses all but one
-    of them, because a tool list that changed underneath a running session would
-    leave the host holding a list nothing announced a change to. The moment a
-    configuration exists it binds a real service to it and hands every call on,
-    so the session that generated the configuration is the session that can then
-    read the bench.
+    Until a configuration is bound it lists every tool, as a configured server
+    with no devices lists them, and refuses all but the two that work without a
+    configuration. Binding a configuration can change the list, and the stdio loop
+    then tells the host with `notifications/tools/list_changed` (#1056). The
+    moment a configuration exists it binds a real service to it and hands every
+    call on, so the session that generated the configuration is the session that
+    can then read the bench.
     """
 
     def __init__(self, workspace: Path, frontend: str = "mcp", *, claude_code_plugin: bool = False):
@@ -4815,6 +4816,14 @@ class UnprovisionedToolService:
     def config(self) -> AgenticHILConfig | None:
         service = self._bind()
         return service.config if service is not None else None
+
+    @property
+    def bound_config(self) -> AgenticHILConfig | None:
+        """The configuration this service is bound to, or None, without binding one.
+
+        The tool list reads this, so that listing tools never binds a configuration as a side effect (#1056)."""
+        with self._lock:
+            return self._service.config if self._service is not None else None
 
     def _bind(self) -> AgenticHILToolService | None:
         with self._lock:

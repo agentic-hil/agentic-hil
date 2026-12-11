@@ -15,14 +15,11 @@ import re
 from io import StringIO
 from pathlib import Path
 
-from conftest import write_config
-
-from agentic_hil.config import load_config
 from agentic_hil.contracts import MCP_TOOL_NAMES, MCP_TOOLS, TOOL_ANNOTATIONS
 from agentic_hil.knowledge import LEASE_LIFECYCLE_DOCUMENT
 from agentic_hil.mcp import handle_mcp_message
 from agentic_hil.stdio import run_stdio_server
-from agentic_hil.tools import AgenticHILToolService
+from agentic_hil.tools import UnprovisionedToolService
 
 # The five fields the MCP schema defines for ToolAnnotations, revision
 # 2025-06-18 (the version this server advertises) and unchanged in 2026-07-28.
@@ -209,9 +206,11 @@ def test_the_lease_lifecycle_resource_names_the_same_hints() -> None:
 
 
 def test_annotations_reach_a_client_through_tools_list(tmp_path: Path) -> None:
-    """The table existing is not the deliverable; the host receiving it is."""
-    config = load_config(str(write_config(tmp_path)))
-    service = AgenticHILToolService(config)
+    """The table existing is not the deliverable; the host receiving it is.
+
+    Read with no configuration bound: #1056 filters the list to the devices a bench has, and
+    every tool is listed only where nothing is bound."""
+    service = UnprovisionedToolService(tmp_path)
     try:
         response = handle_mcp_message({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, service)
     finally:
@@ -228,13 +227,13 @@ def test_annotations_reach_a_client_through_tools_list(tmp_path: Path) -> None:
 def test_annotations_survive_the_stdio_wire(tmp_path: Path) -> None:
     """Serialized by the real server loop and parsed back, because that is the
     only form a host ever sees."""
-    config = load_config(str(write_config(tmp_path)))
     output = StringIO()
 
     exit_code = run_stdio_server(
-        config,
+        None,
         input_stream=StringIO('{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}\n'),
         output_stream=output,
+        tools=UnprovisionedToolService(tmp_path),
     )
 
     assert exit_code == 0

@@ -8,9 +8,9 @@ from typing import Any
 from jsonschema import Draft202012Validator
 
 from agentic_hil.config import format_field_path
-from agentic_hil.knowledge import remediation_fields
+from agentic_hil.knowledge import TOOL_REFERENCE_URI_PREFIX, remediation_fields
 from agentic_hil.readuntil import CAN_ID_MAX, UNTIL_MAX_CHARACTERS, UNTIL_MAX_ENTRIES
-from agentic_hil.types import JsonObject
+from agentic_hil.types import AgenticHILConfig, JsonObject
 
 EMPTY_OBJECT_SCHEMA: JsonObject = {"type": "object", "properties": {}, "additionalProperties": False}
 NONEMPTY_STRING: JsonObject = {"type": "string", "minLength": 1}
@@ -789,6 +789,206 @@ _ROOT_SCHEMA_COMBINATORS = frozenset({"oneOf", "allOf", "anyOf"})
 for _tool in MCP_TOOLS:
     _schema = _tool["inputSchema"]
     _tool["inputSchema"] = {key: value for key, value in _schema.items() if key not in _ROOT_SCHEMA_COMBINATORS}
+
+
+# ---------------------------------------------------------------------------
+# The text a host is sent for each tool, and which tools it is sent (#1056).
+#
+# The literal descriptions above are each tool's full text as it stood before
+# #1056. `TOOL_DETAILS` keeps every one of them verbatim, and
+# `agentic-hil://reference/tools/<name>` serves it. A tool lists one sentence
+# from `TOOL_SUMMARIES` (what it does and its main refusal) and then the sentence
+# that names that reference. A board tool's sentence holds `{board}`, which is
+# filled with `board_phrase` when the list is built.
+BOARD_SLOT = "{board}"
+GENERIC_BOARD = "the configured board"
+
+# Tools that act on the board, named by the board and its MCU.
+BOARD_TOOLS = frozenset(
+    {
+        "probe_target",
+        "flash_firmware",
+        "reset_target",
+        "debug_start_session",
+        "debug_stop_session",
+        "debug_halt",
+        "debug_continue",
+        "debug_set_breakpoint",
+        "debug_clear_breakpoints",
+        "debug_symbol_value",
+        "debug_dump_symbol_ihex",
+    }
+)
+# Tools refused, or answering only that nothing is there, while the configuration has no such device.
+CAN_TOOLS = frozenset({"can_buses_list", "can_session_start", "can_session_stop", "can_send", "can_read"})
+POWER_SUPPLY_TOOLS = frozenset({"power_supply_status", "power_supply_set", "power_supply_output", "power_supply_cycle"})
+DEBUG_TOOLS = frozenset(
+    {
+        "debug_start_session",
+        "debug_stop_session",
+        "debug_get_session_status",
+        "debug_set_breakpoint",
+        "debug_list_breakpoints",
+        "debug_clear_breakpoints",
+        "debug_continue",
+        "debug_halt",
+        "debug_get_stop_reason",
+        "debug_symbol_info",
+        "debug_symbol_value",
+        "debug_dump_symbol_ihex",
+    }
+)
+# The session tools a bound debugger with `allow_raw_debugger_commands` cannot open.
+RAW_DEBUGGER_HIDDEN_TOOLS = frozenset(
+    {
+        "debug_start_session",
+        "debug_stop_session",
+        "debug_get_session_status",
+        "debug_set_breakpoint",
+        "debug_list_breakpoints",
+        "debug_clear_breakpoints",
+        "debug_continue",
+        "debug_halt",
+        "debug_get_stop_reason",
+    }
+)
+
+TOOL_SUMMARIES: dict[str, str] = {
+    "debugger_info": "Checks the debugger backend is installed by running only its --version, which replaces openocd: it contacts no probe or board, and fails debugger_not_found when the backend is missing.",
+    "debugger_probes_list": "Lists the probe ids to set on a debugger entry without contacting a board, in place of st-info; a discovery failure answers probe_discovery_failed.",
+    "probe_target": "Connects the in-circuit debugger to the board ({board}) and confirms it answers (target_detected), with no reset and no flash, replacing openocd; a debug session already open refuses it with resource_busy.",
+    "artifact_upload": "Stores a firmware image in artifacts.upload_directory and returns its artifact_id for flash_firmware or debug_start_session, with no board needed; the artifact_id is the sha256 of the bytes and extension, the extension lowercased, so the same bytes and extension give the same id; it needs allow_upload, else permission_denied.",
+    "flash_firmware": "Flashes {board} through a debugger or programmer, not st-flash; it needs allow_flash, else permission_denied; every call writes it again; timeout_s caps each debugger command in seconds, 60 by default, and answers timeout; resource_busy: debug_stop_session first.",
+    "reset_target": "Resets the board ({board}) through the in-circuit debugger or programmer, keeping its flash, replacing st-util; a debug session open refuses it with resource_busy, and probe_target checks without a reset.",
+    "debug_start_session": "Opens a GDB session on an ELF on {board} for debug_continue and debug_halt, through OpenOCD, pyOCD or ST-LINK_gdbserver, else not_supported; refused with permission_denied while allow_raw_debugger_commands is granted.",
+    "debug_stop_session": "Ends the debug_start_session session on {board}, which runs on OpenOCD, pyOCD or ST-LINK_gdbserver, else not_supported; confirms the core halted, and frees flash_firmware and reset_target.",
+    "debug_get_session_status": "Reports whether a debug_start_session session is open and its status (halted, running, error or cleanup_required) without halting or resuming the core; with no session it answers ok and active false.",
+    "debug_set_breakpoint": "Adds a breakpoint to the debug_start_session session on {board} without resuming the core, and answers session_not_active with no session open.",
+    "debug_list_breakpoints": "Lists the breakpoints in the debug_start_session session's own record without asking GDB or moving the core; with no session it answers ok and active false.",
+    "debug_clear_breakpoints": "Removes every breakpoint GDB holds in the debug_start_session session on {board} and checks none is left, neither resuming nor halting the core; with no session it answers session_not_active.",
+    "debug_continue": "Resumes the core of {board} in the debug_start_session session until it stops; it needs allow_debug_execution, else permission_denied, and with no session answers session_not_active.",
+    "debug_halt": "Halts the core of {board} in the debug_start_session session, which stays open; with no session it answers session_not_active.",
+    "debug_get_stop_reason": "Reads why the core last stopped (stop_reason and frame) without halting or resuming it; before any stop it answers stop_reason_not_available, and with no session session_not_active.",
+    "debug_symbol_info": "Finds a symbol's hex address, size_bytes and resolved_from in the ELF without reading target memory, and answers symbol_not_found when the ELF lacks it.",
+    "debug_symbol_value": "Reads a symbol from the memory of {board}, as gdb print does, returning hex and the unsigned and signed values; a symbol outside debug.allowed_symbols is refused.",
+    "debug_dump_symbol_ihex": "Reads a symbol from the memory of {board} and writes it as Intel HEX to output_path, answering its address and size; the value inline is debug_symbol_value.",
+    "get_last_report": "Returns the newest report under report, needs no board; reading changes nothing; none yet: report_not_found. After a failure it can be the recovery's reset_target or probe_target (report.tool); ok stays true after a failure, so judge report.ok, report.audit_ok, report.cleanup_required; classify_last_error gives the last failure",
+    "classify_last_error": "Explains the last hardware failure with its error_type, likely_causes and evidence paths; the failure survives later successes, unlike get_last_report; flash refusals by allow_flash or allow_mass_erase record nothing; before any failure, the answer is no failure yet: report_not_found.",
+    "com_ports_list": "Lists the com_ports entries by port_id, which com_session_start takes, with whether each session is open, and opens no port; use this instead of picocom or /dev/tty*.",
+    "com_session_start": "Opens the serial port a com_ports entry names and holds it until com_session_stop, buffering what the board sends for com_read; a port another holder has answers device_busy, and permission_denied refuses reading and writing both.",
+    "com_session_stop": "Stops the com_session_start reader on port_id, closes the port and releases its lock; without a session it answers was_active false; a reader that will not stop answers com_port_close_failed.",
+    "com_write": "Sends bytes over the session com_session_start opened on port_id, adding no line ending, and needs the port's allow_write, else permission_denied; with no session open it answers session_not_active.",
+    "com_read": "Reads what the board sent on a com_session_start session, as text and hex, in place of screen, minicom or picocom; with until one call waits for the pattern, and with no session it answers session_not_active.",
+    "can_buses_list": "Lists every can_buses entry by bus_id, with its session and listen-only state, and opens no adapter; use this instead of ip link or candump.",
+    "can_session_start": "Opens a session on a configured CAN bus for can_send and can_read until can_session_stop or server exit, where a repeat answers already_active and a missing bus answers can_bus_not_configured.",
+    "can_session_stop": "Closes the can_session_start session on bus_id and releases its lease, answering was_active false when none is open, after which can_send and can_read answer session_not_active.",
+    "can_send": "Sends one CAN frame on the can_session_start session, in place of cansend; it needs the bus allow_write, else permission_denied, and with no session open it answers session_not_active.",
+    "can_read": "Reads the CAN frames the can_session_start session received, in place of candump; to wait for a reply pass until_id, and with no session open it answers session_not_active.",
+    "power_supply_status": "Reads a configured bench power supply's set points, measured values, output state and limits, writing nothing and needing no grant; a unit other than the configured one fails power_supply_identity_mismatch.",
+    "power_supply_set": "Sets the voltage or the current on one supply channel within its configured limits and reads every value back, needing allow_set; it never switches the output.",
+    "power_supply_output": "Switches one supply channel's output on or off and reads the state back, needing allow_output; a type that cannot read its output state answers not_supported.",
+    "power_supply_cycle": "Power-cycles the board on one supply channel, with the output off for off_s and then on, each state read back, needing allow_output; a type that cannot read its output state answers not_supported.",
+    "bench_run_start": "Declares a run that holds the listed devices until bench_run_stop or server exit, all or nothing; a second start answers run_already_active, and a single call or flash_firmware with capture needs no run.",
+    "bench_run_stop": "Ends the bench_run_start run and releases its devices (released_devices), answering run_was_active false when none is open; a COM, CAN or debug session still open keeps its own device.",
+    "bench_run_status": "Reports whether this server has a run open (run_active), what it declared and what it holds, in memory only; hardware_lease_status shows what other processes hold.",
+    "test_reactor_run": "Runs a test plan file on the board, answering when the plan ends, or with detach at once so that test_reactor_status and test_reactor_stop can follow it; the plan's format is at agentic-hil://reference/test-plan.",
+    "test_reactor_status": "Follows a detached test_reactor_run by its run handle, reporting its state and, once it has ended, its verdict; a bench_run_start run is followed with bench_run_status instead.",
+    "test_reactor_stop": "Asks a test plan run to stop by a request it reads between steps: it finishes its current step, closes its devices and writes its report, and an ended run answers stop_requested false.",
+    "hardware_recover": "Clears the standing quarantine that blocks hardware calls, in place of deleting state files, touching no hardware and needing allow_recover; a no-contact reason clears with no argument, and any other answers recovery_requires_physical_check: ask the operator, pass their answer verbatim as operator_statement, never invent one.",
+    "hardware_lease_status": "Reads who holds this bench from any process and any open incident, and drives no device; only incident_stands true needs hardware_recover.",
+    "project_config_create": "Generates this workspace's configuration from attached hardware, never by hand, and writes every permission true except allow_raw_debugger_commands and allow_mass_erase, which it writes false; never ask for them to be turned on, as regeneration is the operator's call.",
+    "project_config_describe": "Lists the keys project_config_set may change, with the permission that opens each locked key, and needs no permission; read it before project_config_set rather than guessing.",
+    "project_config_set": "Writes values you choose to named keys of the configuration file, after project_config_describe lists them, rather than editing the configuration file itself; device keys need allow_config_description_write and permission keys allow_config_permissions_write, else permission_denied, and permissions only narrow.",
+    "project_config_adopt_hardware": "Fills the configuration keys that still hold placeholders from the attached probe, so nobody retypes its serial, and writes only when apply is true, never flashing or erasing.",
+    "project_config_reload_description": "Re-reads target, debuggers, com_ports and can_buses into the running server, never permissions or debug; new devices get every permission false, and changed grants need a restart (restart_required_for).",
+    "server_upgrade": "Upgrades this installation to the newest release with the uv, pipx or pip that installed it, when the operator asks; it takes no arguments and needs allow_upgrade, and running_version stays old until this server restarts.",
+}
+
+
+def listed_description(name: str, board: str) -> str:
+    """The text the list sends for one tool, with the board's name in it where the tool acts on the board.
+
+    The reference pointer joins the summary's last sentence rather than standing as a sentence of its own, so the
+    text is one sentence, or two where a summary needs two: the list's own rule of at most two sentences holds."""
+    summary = TOOL_SUMMARIES[name].replace(BOARD_SLOT, board).rstrip(".")
+    return f"{summary}; details: {TOOL_REFERENCE_URI_PREFIX}{name}."
+
+
+TOOL_DETAILS: dict[str, str] = {}
+for _tool in MCP_TOOLS:
+    _name = str(_tool["name"])
+    TOOL_DETAILS[_name] = str(_tool["description"])
+    _tool["description"] = listed_description(_name, GENERIC_BOARD)
+
+# What a configured board is called in a description. A name or controller is used only when it is a short
+# plain word: a value a person typed into the configuration never reaches a host in another shape.
+BOARD_VALUE_PATTERN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]{0,30}[A-Za-z0-9])?")
+PLACEHOLDER_BOARD_VALUES = frozenset({"example-target", "unknown-target", "unknown-controller", "detected-target"})
+
+
+def usable_board_value(value: object) -> str | None:
+    if not isinstance(value, str) or BOARD_VALUE_PATTERN.fullmatch(value) is None:
+        return None
+    if value.lower() in PLACEHOLDER_BOARD_VALUES or "unknown" in value.lower():
+        return None
+    return value
+
+
+def board_phrase(config: AgenticHILConfig | None) -> str:
+    """How a tool that acts on the board names it: the MCU on the board, from what the bound debugger's target says.
+
+    Generic until a debugger is bound, and for any part the configuration has only as a placeholder."""
+    if config is None or config.debugger is None:
+        return GENERIC_BOARD
+    controller = usable_board_value(config.target.controller)
+    name = usable_board_value(config.target.name)
+    if controller and name:
+        return f"the {controller} on the {name}"
+    if controller:
+        return f"the {controller}"
+    if name:
+        return f"the {name}"
+    return GENERIC_BOARD
+
+
+def hidden_tools(config: AgenticHILConfig | None) -> frozenset[str]:
+    """The tools a configuration cannot use, which its list leaves out (#1056).
+
+    A tool is hidden only where a call to it is already refused by that configuration, or answers only that the device or session is absent. Calling a hidden tool by name answers exactly as before."""
+    if config is None:
+        return frozenset()
+    hidden: set[str] = set()
+    if not config.can_buses:
+        hidden |= CAN_TOOLS
+    if not config.power_supplies:
+        hidden |= POWER_SUPPLY_TOOLS
+    if config.debugger is None:
+        hidden |= DEBUG_TOOLS
+    else:
+        permissions = config.debugger.permissions
+        if permissions.allow_raw_debugger_commands:
+            hidden |= RAW_DEBUGGER_HIDDEN_TOOLS
+        if permissions.allow_raw_debugger_commands or not permissions.allow_debug_execution:
+            hidden.add("debug_continue")
+    return frozenset(hidden)
+
+
+def listed_tools(config: AgenticHILConfig | None) -> list[JsonObject]:
+    """The tools a host is sent for this configuration, as new copies: `MCP_TOOLS` is never changed here.
+
+    None is the unconfigured server, which lists every tool with the generic board wording."""
+    hidden = hidden_tools(config)
+    phrase = board_phrase(config)
+    listed: list[JsonObject] = []
+    for tool in MCP_TOOLS:
+        name = str(tool["name"])
+        if name in hidden:
+            continue
+        entry = dict(tool)
+        if name in BOARD_TOOLS:
+            entry["description"] = listed_description(name, phrase)
+        listed.append(entry)
+    return listed
 
 
 def validate_tool_arguments(

@@ -56,6 +56,7 @@ from test_debug_session_run_state import (
 )
 from test_debug_sessions import TIMEOUT_TEST_CAP_S, debug_service, start_debug_session, stlink_dump_service
 from test_gdbserver_sessions import pyocd_session_service, st_link_session_service
+from test_mcp_reference_resources import with_reference_text
 from test_mcp_result_text import assert_table
 from test_tool_definition_debug_sessions import (
     CEILING,
@@ -1244,7 +1245,8 @@ def known_literals() -> set[str]:
 
 
 def description(listed: dict[str, dict], name: str) -> str:
-    return str(listed[name]["description"])
+    """The listed description with its reference text (#1056). Length limits read the raw description instead."""
+    return with_reference_text(name, str(listed[name]["description"]))
 
 
 def test_each_tool_is_listed_with_every_input_property_described(listed: dict[str, dict]) -> None:
@@ -1278,7 +1280,7 @@ def test_backend_support_is_one_phrase_naming_the_gdb_server_the_session_runs_on
 
     def check_row(name: str) -> None:
         tool = listed[name]
-        assert needs_the_session_gdb_server(str(tool["description"])), tool["description"]
+        assert needs_the_session_gdb_server(with_reference_text(name, str(tool["description"]))), tool["description"]
         in_properties = {prop: text for prop, text in property_texts(tool).items() if any(names_a_server(backend, text) for backend in SESSION_NAMES)}
         assert in_properties == {}, in_properties
 

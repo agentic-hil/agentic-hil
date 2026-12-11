@@ -57,10 +57,11 @@ from agentic_hil.knowledge import (
     catalogue_entry,
     plan_schema_document,
     plan_schema_text,
+    read_resource,
     remediation_fields,
     safe_user_root,
 )
-from agentic_hil.mcp import MCP_RESOURCE_NOT_FOUND, handle_mcp_message
+from agentic_hil.mcp import MCP_RESOURCE_NOT_FOUND, MCP_TOOLS, handle_mcp_message
 from agentic_hil.tools import AgenticHILToolService
 
 
@@ -153,6 +154,45 @@ def test_every_key_a_template_can_produce_is_readable(service: AgenticHILToolSer
 
         assert matrix["backend"] == backend
         assert matrix["fields"]["executable"]["status"]
+
+
+TOOL_REFERENCE_PREFIX = f"{RESOURCE_SCHEME}://reference/tools/"
+TOOLS_BEFORE_1056 = Path(__file__).resolve().parent / "fixtures" / "tools_list_before_1056.json"
+
+
+def with_reference_text(name: str, description: str) -> str:
+    """A tool's description with the text of its reference resource after it (#1056).
+
+    Detail that a description gives up moves to `agentic-hil://reference/tools/<name>`, so a
+    rule a caller must still read is held whichever of the two carries it. Until a reference
+    serves the tool nothing is added, and the description alone is what the check reads.
+    Length and sentence limits never use this: they stay on the description.
+    """
+    contents = read_resource(TOOL_REFERENCE_PREFIX + name)
+    return description if contents is None else f"{description}\n{contents['text']}"
+
+
+def sentence_count(text: str) -> int:
+    return len([part for part in re.split(r"(?<=[.!?])\s+", text.strip()) if part])
+
+
+def test_every_tool_description_is_short_and_names_the_reference_that_keeps_its_detail(service: AgenticHILToolService) -> None:
+    """A tool's description is one or two sentences and names its reference; that reference serves the text the tool had before #1056."""
+    # What a host is sent: the product's own tools/list, read first, so the check is of the text the host receives.
+    # A tool this bench hides has no listed text, and the catalogue's text is what is checked for it.
+    listed = {str(tool["name"]): str(tool["description"]) for tool in mcp(service, "tools/list")["result"]["tools"]}
+    assert listed, "tools/list lists no tools"
+    for tool in MCP_TOOLS:
+        name = str(tool["name"])
+        description = listed.get(name, str(tool["description"]))
+        if sentence_count(description) > 2:
+            raise AssertionError(f"{name}: the description is longer than two sentences")
+        uri = f"{RESOURCE_SCHEME}://reference/tools/{name}"
+        if uri not in description:
+            raise AssertionError(f"{name}: the description does not name {uri}")
+        before = next(entry for entry in json.loads(TOOLS_BEFORE_1056.read_text(encoding="utf-8")) if entry["name"] == name)
+        if before["description"] not in read_text(service, uri):
+            raise AssertionError(f"{uri} does not serve the description {name} had before #1056")
 
 
 def test_a_uri_this_server_does_not_serve_is_refused_as_a_missing_resource(service: AgenticHILToolService) -> None:

@@ -2875,7 +2875,14 @@ def test_the_export_lists_what_a_provisioned_server_lists(tmp_path: Path, monkey
     assert exported["serverName"] == "agentic-hil"
     assert exported["serverVersion"] == __version__
     assert [item["name"] for item in exported["tools"]] == MCP_TOOL_NAMES
-    assert exported["tools"] == provisioned_listing(tmp_path / "workspace")
+    # A provisioned bench lists the tools its devices can use, a subset of the unconfigured export;
+    # what it does list has the same schema and annotations as the export (#1056).
+    provisioned = provisioned_listing(tmp_path / "workspace")
+    exported_by_name = {item["name"]: item for item in exported["tools"]}
+    assert {item["name"] for item in provisioned} <= set(exported_by_name)
+    for item in provisioned:
+        assert item["inputSchema"] == exported_by_name[item["name"]]["inputSchema"], item["name"]
+        assert item.get("annotations") == exported_by_name[item["name"]].get("annotations"), item["name"]
     assert exported["hashes"] == {item["name"]: tds.definition_hash(item) for item in exported["tools"]}
     assert exported["setHash"] == tds.set_hash(exported["tools"])
 
@@ -2957,7 +2964,6 @@ def test_a_revision_and_a_changed_working_tree_are_told_apart(tmp_path: Path, mo
     assert head_launch["observed"]["src"] == (repo / "src").resolve()
     assert "tdqs_added_tool" in head_launch["observed"]["contracts"]
     assert base["tools"] == listed_tools(base_launch)
-    assert base["tools"] == provisioned_listing(tmp_path / "workspace")
     diff = tds.diff_definitions(base["tools"], head["tools"])
     assert list(diff.added) == ["tdqs_added_tool"]
     assert list(diff.removed) == [last]

@@ -1,7 +1,8 @@
 # MCP Tools
 
-The complete tool surface Agentic HIL exposes over MCP, what each group does,
-and how a run is put together from it. Host registration syntax is in
+The tool surface Agentic HIL exposes over MCP, what each group does, and how a
+run is put together from it. Which of these tools a host is sent depends on the
+bench's configuration; see [What a host is sent](#what-a-host-is-sent). Host registration syntax is in
 [MCP host configuration](mcp-hosts.md); the permissions each of these calls is
 judged by are in [the authoritative configuration](configuration.md).
 
@@ -16,6 +17,23 @@ Every MCP host starts the same local stdio server from the firmware project root
 Host configuration schemas are not portable: VS Code uses `servers`, Claude Code uses `mcpServers`, Codex uses TOML, and OpenCode uses a command array. `agentic-hil agent-install --agent <agent>`, which `agentic-hil setup --agent <agent>` runs first, performs secure user-level registration for Claude Code, Codex, and OpenCode. See [MCP host configuration](mcp-hosts.md) for the remaining hosts. `agentic-hil mcp-config --output .mcp.json` generates only a machine-local Claude-compatible form with an absolute executable path; keep it uncommitted.
 
 `mcp-stdio` discovers the authoritative file from its project working directory or, started outside any project, from the folder the host names in its MCP roots. [The authoritative configuration](configuration.md) describes where it is found and how an absolute-path override is selected.
+
+## What a host is sent
+
+`tools/list` answers for the bench's configuration, so a host is sent only the tools that configuration can use:
+
+- the CAN tools (`can_buses_list`, `can_session_start`, `can_session_stop`, `can_send`, `can_read`) only with a `can_buses` entry;
+- the power-supply tools only with a `power_supplies` entry;
+- the debug tools only with a bound debugger. With `allow_raw_debugger_commands` on, nine session tools are left out (`debug_start_session`, `debug_stop_session`, `debug_get_session_status`, `debug_set_breakpoint`, `debug_list_breakpoints`, `debug_clear_breakpoints`, `debug_continue`, `debug_halt` and `debug_get_stop_reason`), and `debug_continue` is also left out without `allow_debug_execution`.
+
+A tool left out still answers a call by name as it did before, so calling it changes nothing. A server with no configuration lists every tool. A tool that acts on the board names it by its MCU and board, taken from the bound debugger's target, for example `the stm32f446re on the nucleo-f446re`; a placeholder name gives `the configured board` instead. Each listed description is a short summary, at most two sentences, and names `agentic-hil://reference/tools/<name>`, which serves the full text the tool had before.
+
+When a configuration change alters the list, the stdio server sends `notifications/tools/list_changed`. Permissions change only on restart, so a debug tool that a permission hides appears in the next session.
+
+Measured for a bench with one OpenOCD debugger and one serial port, whose target is named `nucleo-f446re` with the controller `stm32f446re`, as the compact UTF-8 JSON of the `tools/list` result that `tools/tool_definition_score.py` measures:
+
+- Before: 48 tools, 50372 bytes
+- One debugger and one serial port: 39 tools, 34517 bytes
 
 ## The tool surface
 

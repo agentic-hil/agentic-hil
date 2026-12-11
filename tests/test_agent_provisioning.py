@@ -31,6 +31,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from test_mcp_reference_resources import with_reference_text
 
 from agentic_hil.adopt import PROJECT_CONFIG_ADOPT
 from agentic_hil.bench import BenchMutex
@@ -1527,7 +1528,7 @@ def test_the_live_contracts_describe_the_generation_that_actually_runs(tmp_path:
     assert refused["error_type"] == "config_file_not_found"
     # The catalogue marks names up as code; the description does not.
     advice = " ".join([*refused["remediation"], *refused["do_not"]]).replace("`", "")
-    description = next(str(tool["description"]) for tool in MCP_TOOLS if tool["name"] == PROJECT_CONFIG_CREATE)
+    description = with_reference_text(PROJECT_CONFIG_CREATE, next(str(tool["description"]) for tool in MCP_TOOLS if tool["name"] == PROJECT_CONFIG_CREATE))
     for text in (advice, description):
         assert "every permission true except" in text or "every permission in it is true" in text or "Every permission in the generated file is true" in text
         # Both flags named, and named as false: an agent that reads either of
@@ -1651,7 +1652,7 @@ def test_every_live_contract_says_regeneration_carries_the_loaded_state(tmp_path
     finally:
         reopened.close()
 
-    description = next(str(tool["description"]) for tool in MCP_TOOLS if tool["name"] == PROJECT_CONFIG_CREATE)
+    description = with_reference_text(PROJECT_CONFIG_CREATE, next(str(tool["description"]) for tool in MCP_TOOLS if tool["name"] == PROJECT_CONFIG_CREATE))
     assert "permissions already on disk" not in description
     assert "permissions on disk over" not in description
     schema = config_schema()["properties"]["permissions"]

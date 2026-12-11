@@ -42,6 +42,8 @@ TEST_PLAN_SCHEMA_URI = f"{RESOURCE_SCHEME}://reference/test-plan-schema"
 
 ERROR_URI_PREFIX = f"{ERRORS_URI}/"
 DEBUGGER_BACKEND_URI_PREFIX = f"{DEBUGGER_BACKENDS_URI}/"
+# The full text of one tool's description, which its listed description leaves out (#1056).
+TOOL_REFERENCE_URI_PREFIX = f"{RESOURCE_SCHEME}://reference/tools/"
 
 JSON_MIME = "application/json"
 MARKDOWN_MIME = "text/markdown"
@@ -10281,6 +10283,13 @@ MCP_RESOURCE_TEMPLATES: list[JsonObject] = [
         "description": "The field matrix for a single backend: openocd, stlink, pyocd, esptool or picotool.",
         "mimeType": JSON_MIME,
     },
+    {
+        "uriTemplate": TOOL_REFERENCE_URI_PREFIX + "{tool}",
+        "name": "tool-description",
+        "title": "Full description of one tool",
+        "description": "The text a tool's listed description leaves out: its failures, refusals and the rules for each argument, e.g. agentic-hil://reference/tools/flash_firmware.",
+        "mimeType": MARKDOWN_MIME,
+    },
 ]
 
 
@@ -10293,6 +10302,15 @@ def _json_content(uri: str, payload: JsonObject) -> JsonObject:
 
 def _markdown_content(uri: str, text: str) -> JsonObject:
     return {"uri": uri, "mimeType": MARKDOWN_MIME, "text": text}
+
+
+def tool_detail(name: str) -> str | None:
+    """The full description a tool had before #1056 shortened the one it lists, or None for no such tool.
+
+    The table lives in `contracts`, which imports this module, so it is read when asked for."""
+    from agentic_hil.contracts import TOOL_DETAILS
+
+    return TOOL_DETAILS.get(name)
 
 
 def read_resource(uri: str) -> JsonObject | None:
@@ -10315,6 +10333,9 @@ def read_resource(uri: str) -> JsonObject | None:
         return _markdown_content(uri, plan_format_document())
     if uri == TEST_PLAN_SCHEMA_URI:
         return {"uri": uri, "mimeType": JSON_MIME, "text": plan_schema_text()}
+    if uri.startswith(TOOL_REFERENCE_URI_PREFIX):
+        detail = tool_detail(uri[len(TOOL_REFERENCE_URI_PREFIX) :])
+        return None if detail is None else _markdown_content(uri, detail)
     if uri.startswith(ERROR_URI_PREFIX):
         entry = catalogue_entry(uri[len(ERROR_URI_PREFIX) :])
         return None if entry is None else _json_content(uri, entry)

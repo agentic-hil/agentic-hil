@@ -33,6 +33,9 @@ TOOL_CONTRACT = HARNESS.parent / "install" / "tools.list.expected"
 # about the exchange changes when it is.
 SERVER_COMMAND = ["agentic-hil", "mcp-stdio"]
 RESPONSE_TIMEOUT_S = 10.0
+# A configured server lists only the tools its configuration can use (#1056), so a contract name with
+# one of these prefixes may be absent from its list. An unconfigured server lists every tool, exactly.
+CONFIGURATION_GATED_PREFIXES = ("debug_", "can_", "power_supply_")
 
 
 def dig(obj, *path):
@@ -49,6 +52,8 @@ def main() -> int:
     expected = {x.strip() for x in TOOL_CONTRACT.read_text(encoding="utf-8").split() if x.strip()}
     env = dict(os.environ)
     env["PATH"] = str(Path.home() / ".local" / "bin") + os.pathsep + env.get("PATH", "")
+    # The server is configured when it is started with one: AGENTIC_HIL_CONFIG is inherited from here.
+    configured = bool(env.get("AGENTIC_HIL_CONFIG"))
     proc = subprocess.Popen(
         list(SERVER_COMMAND),
         cwd=str(FIXTURE),
@@ -104,7 +109,8 @@ def main() -> int:
         listed = recv()
         tools = dig(listed, "result", "tools") or []
         names = {t["name"] for t in tools}
-        missing, added = expected - names, names - expected
+        required = {name for name in expected if not (configured and name.startswith(CONFIGURATION_GATED_PREFIXES))}
+        missing, added = required - names, names - expected
         checks.append({"name": "tool surface matches snapshot", "ok": not missing and not added,
                        "detail": f"count={len(names)} missing={sorted(missing)} added={sorted(added)}"})
         # A host decides from these which calls pass without a prompt; a build

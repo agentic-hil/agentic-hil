@@ -56,6 +56,7 @@ from types import SimpleNamespace
 import pytest
 from conftest import write_config
 from test_can_frame_and_routing import fake_can_module
+from test_mcp_reference_resources import with_reference_text
 from test_mcp_result_text import assert_table
 from test_tool_definition_can import (
     FALSE,
@@ -503,7 +504,7 @@ def test_the_listings_take_no_input(listed: dict[str, dict], tool_name: str) -> 
 
 @pytest.mark.parametrize("tool_name", TOOLS)
 def test_each_definition_still_says_what_it_stands_in_for(listed: dict[str, dict], tool_name: str) -> None:
-    text = listed[tool_name]["description"]
+    text = with_reference_text(tool_name, listed[tool_name]["description"])
 
     for command in STANDS_IN_FOR[tool_name]:
         assert stated(text, r"\binstead of\b", command), (command, text)
@@ -529,7 +530,7 @@ def test_can_send_says_what_it_needs_before_it_transmits(listed: dict[str, dict]
     """In the order the code checks them (can.py:717-737): the bus mode, the
     bus `allow_write`, then an open session (`session_not_active`, can.py:921,
     which can_session_stop's definition also names)."""
-    text = listed[SEND]["description"]
+    text = with_reference_text(SEND, listed[SEND]["description"])
 
     assert names(field("can_session_start"), text), text
     assert names(field("session_not_active"), text), text
@@ -543,7 +544,7 @@ def test_can_send_says_what_ok_means_what_a_repeat_does_and_how_long_it_may_take
     (can.py:1199, 2043-2044)."""
     text = definition(listed[SEND])
 
-    assert ok_is_acceptance_not_delivery(listed[SEND]["description"]), listed[SEND]["description"]
+    assert ok_is_acceptance_not_delivery(with_reference_text(SEND, listed[SEND]["description"])), listed[SEND]["description"]
     assert a_repeat_sends_again(text), text
     assert send_is_bounded_by_the_bus_timeout(text), text
 
@@ -633,7 +634,7 @@ def test_can_read_says_in_its_description_what_it_needs_and_what_it_answers(list
     their count in `frames_read` (can.py:807) and are off the queue
     (can.py:1205-1217); nothing queued is ok with `frames_read: 0` (can.py:807).
     These decide how a read is used, so the description says them."""
-    text = listed[READ]["description"]
+    text = with_reference_text(READ, listed[READ]["description"])
 
     assert names(field("can_session_start"), text), text
     assert names(field("session_not_active"), text), text
@@ -710,7 +711,7 @@ def test_can_buses_list_says_what_it_lists_and_what_each_bus_shows(listed: dict[
     (can.py:483-499, 924-957): the session state, the listen-only flag and its
     evidence, the bus mode, the payload and queue limits can_send and can_read
     are held to, and on a bus with `shares` the participants attached."""
-    text = listed[BUSES]["description"]
+    text = with_reference_text(BUSES, listed[BUSES]["description"])
 
     assert names(field("can_buses"), text), text
     assert buses_keyed_by_bus_id(text), text
@@ -720,7 +721,7 @@ def test_can_buses_list_says_what_it_lists_and_what_each_bus_shows(listed: dict[
 
 
 def test_can_buses_list_opens_nothing_and_needs_no_session(listed: dict[str, dict]) -> None:
-    text = listed[BUSES]["description"]
+    text = with_reference_text(BUSES, listed[BUSES]["description"])
 
     assert opens_nothing(text), text
     assert needs_no_session(text), text
@@ -736,7 +737,7 @@ def test_com_ports_list_says_what_it_lists_and_which_names_the_session_tools_tak
     (comports.py:953-957, 1624-1640), and the host serial ports pyserial finds
     in `available_com_ports` (comports.py:66-94). com_session_start's own
     definition sends a reader here for the names."""
-    text = listed[PORTS]["description"]
+    text = with_reference_text(PORTS, listed[PORTS]["description"])
 
     assert names(field("com_ports"), text), text
     assert ports_keyed_by_port_id(text), text
@@ -751,7 +752,7 @@ def test_com_ports_list_says_when_host_ports_are_withheld_and_where_each_failure
     pyserial that will not import and an OS error while enumerating are each
     reported inside `available_com_ports` (comports.py:67-94), and the call
     stays ok (comports.py:970-975)."""
-    text = listed[PORTS]["description"]
+    text = with_reference_text(PORTS, listed[PORTS]["description"])
 
     assert host_ports_withheld_without_a_readable_port(text), text
     assert missing_pyserial_reported_inside(text), text
@@ -760,7 +761,7 @@ def test_com_ports_list_says_when_host_ports_are_withheld_and_where_each_failure
 
 
 def test_com_ports_list_opens_nothing(listed: dict[str, dict]) -> None:
-    text = listed[PORTS]["description"]
+    text = with_reference_text(PORTS, listed[PORTS]["description"])
 
     assert opens_nothing(text), text
 
@@ -798,7 +799,7 @@ def test_the_annotations_stay_and_the_text_does_not_contradict_them(listed: dict
     if tool["annotations"]["readOnlyHint"]:
         assert not claims_an_effect(definition(tool)), definition(tool)
     else:
-        assert not names(r"read-only|does not (touch|change)|no effect on the bus", tool["description"]), tool["description"]
+        assert not names(r"read-only|does not (touch|change)|no effect on the bus", with_reference_text(tool["name"], tool["description"])), tool["description"]
 
 
 # ---------------------------------------------------------------------------

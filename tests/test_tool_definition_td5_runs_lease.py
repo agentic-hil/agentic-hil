@@ -52,6 +52,7 @@ import pytest
 from conftest import FAKE_OPENOCD
 from support import scaled_time_bound
 from test_devices import config_for, mcp_call
+from test_mcp_reference_resources import with_reference_text
 from test_mcp_result_text import assert_table
 from test_reactor_mcp_tools import RESET_PLAN, bound_service
 from test_run_lifecycle import bench_workspace
@@ -764,7 +765,8 @@ def test_the_annotations_stay_and_the_text_does_not_contradict_them(listed: dict
 
         assert tool["annotations"] == ANNOTATIONS[tool_name], tool["annotations"]
         if tool_name not in READ_ONLY:
-            assert not names(r"\bread-only\b|\b(changes|writes|touches) nothing\b", tool["description"]), tool["description"]
+            text = with_reference_text(tool_name, str(tool["description"]))
+            assert not names(r"\bread-only\b|\b(changes|writes|touches) nothing\b", text), text
 
     rows = ((tool_name,) for tool_name in TOOLS)
     assert_table(rows, check_row)
@@ -944,7 +946,7 @@ def test_bench_run_stop_says_what_it_releases_and_what_it_leaves(listed: dict[st
     its own device (coordination.py:849-873); an incident still open runs the
     recovery its policy allows and reports it in `recovery` (tools.py:1466-1467,
     1905-1928, tests/test_run_abort_recovery.py)."""
-    text = listed[RUN_STOP]["description"]
+    text = with_reference_text(RUN_STOP, listed[RUN_STOP]["description"])
 
     assert RUN_START in text, text
     assert names(r"\breleased_devices\b", text), text
@@ -957,7 +959,7 @@ def test_bench_run_status_names_its_fields_and_where_its_view_ends(listed: dict[
     """In memory, this server's own run (contracts.py annotation comment,
     coordination.py:875-901); another process's holds are read by the lease
     status (coordination.py:1687-1692)."""
-    text = listed[RUN_STATUS]["description"]
+    text = with_reference_text(RUN_STATUS, listed[RUN_STATUS]["description"])
 
     for token in ("run_active", "declared_devices", "run_label", "held_devices"):
         assert names(rf"\b{token}\b", text), (token, text)
@@ -1070,8 +1072,8 @@ def test_the_plan_tools_say_when_a_bench_run_is_the_tool_instead(listed: dict[st
     bench_run_start run, which bench_run_status reads and test_reactor_status does
     not. A detached plan run is ended by test_reactor_stop, whose request
     `stop_requested_at` dates (runlifecycle.py:1023-1047, 1160-1177)."""
-    run = listed[PLAN_RUN]["description"]
-    status = listed[PLAN_STATUS]["description"]
+    run = with_reference_text(PLAN_RUN, listed[PLAN_RUN]["description"])
+    status = with_reference_text(PLAN_STATUS, listed[PLAN_STATUS]["description"])
 
     assert stated(clauses(run)[0], r"\bruns?\b", r"\bplan\b"), run
     assert calls_one_by_one_belong_to_a_bench_run(run), run
@@ -1110,7 +1112,7 @@ def test_test_reactor_stop_names_what_a_repeat_an_ended_run_and_a_lost_run_answe
 
 def test_hardware_lease_status_names_the_fields_an_agent_acts_on(listed: dict[str, dict]) -> None:
     """coordination.py:1683-1735 and 2453-2512."""
-    text = listed[LEASE]["description"]
+    text = with_reference_text(LEASE, listed[LEASE]["description"])
 
     for token in ("bench_held", "held_devices", "blocked", "incident_stands", "cleanup_reasons", "auto_recoverable", "quarantine_guidance", "standing_incidents", "next_step"):
         assert names(rf"\b{token}\b", text), (token, text)
@@ -1119,7 +1121,7 @@ def test_hardware_lease_status_names_the_fields_an_agent_acts_on(listed: dict[st
 
 
 def test_hardware_lease_status_says_which_incident_needs_hardware_recover(listed: dict[str, dict]) -> None:
-    text = listed[LEASE]["description"]
+    text = with_reference_text(LEASE, listed[LEASE]["description"])
 
     assert only_a_standing_incident_needs_recover(text), text
     assert other_incidents_settle_at_the_next_call(text), text
@@ -1130,7 +1132,7 @@ def test_hardware_lease_status_says_it_drives_nothing_and_never_that_it_writes_n
     It is not free of writes: with no live owner holding the project lock, a record
     left `active` is quarantined or released by the read itself
     (coordination.py:1645-1666), so the text must not promise that it writes nothing."""
-    text = listed[LEASE]["description"]
+    text = with_reference_text(LEASE, listed[LEASE]["description"])
 
     assert reads_without_driving(text), text
     assert not names(r"\b(writes|changes|modifies) nothing\b", text), text

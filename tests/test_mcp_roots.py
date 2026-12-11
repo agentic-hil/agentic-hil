@@ -26,6 +26,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 import pytest
+import yaml
 from conftest import write_authoritative_config
 
 from agentic_hil.config import load_authoritative_config
@@ -297,6 +298,71 @@ def test_a_bound_configuration_is_not_moved_by_a_changed_folder_list(places: dic
 
     assert len(host.questions()) == 1
     assert served_folder(host.reply(3)) == places["configured project"]
+
+
+BOUND_PORTS = 'com_ports:\n  dut_uart:\n    device: "COM9"\n    baudrate: 115200\n'
+CAN_BUS = {"adapter": "socketcan", "channel": "vcan7", "fd": False, "bitrate": 500000}
+
+
+def bound_bench(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
+    """One stlink probe and one COM port, version 2, bound: what a generated configuration is (#1056)."""
+    workspace = (tmp_path / "workspace").resolve()
+    path = write_authoritative_config(workspace, monkeypatch, config_version=2, debugger_type="stlink", com_ports_yaml=BOUND_PORTS)
+    monkeypatch.chdir(workspace)
+    return workspace, path
+
+
+def rewrite_config(path: Path, edit) -> None:
+    document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    edit(document)
+    path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+
+
+def tools_list_request(request_id: int) -> dict:
+    return {"jsonrpc": "2.0", "id": request_id, "method": "tools/list"}
+
+
+def reload_request(request_id: int) -> dict:
+    return {"jsonrpc": "2.0", "id": request_id, "method": "tools/call", "params": {"name": "project_config_reload_description", "arguments": {}}}
+
+
+@pytest.mark.parametrize("case", ["can_bus_added", "target_named", "baud_rate_changed"])
+def test_a_configuration_change_that_alters_the_list_is_announced(case: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The list a bound server holds moves with the description reload that changes it, and the host is told once (#1056)."""
+    workspace, path = bound_bench(tmp_path, monkeypatch)
+    service = AgenticHILToolService(load_authoritative_config(workspace), frontend="mcp")
+
+    def edit(document: dict) -> None:
+        if case == "can_bus_added":
+            document.setdefault("can_buses", {})["bench"] = dict(CAN_BUS)
+        elif case == "target_named":
+            document["target"].update(name="nucleo-f446re", controller="stm32f446re")
+        else:
+            document["com_ports"]["dut_uart"]["baudrate"] = 9600
+
+    def edit_then_reload(host: Host) -> dict:
+        rewrite_config(path, edit)
+        return reload_request(3)
+
+    host = Host(initialize(roots=False), INITIALIZED, tools_list_request(2), edit_then_reload, tools_list_request(4))
+    serve(host, service, service.config)
+
+    if host.reply(1)["result"]["capabilities"]["tools"].get("listChanged") is not True:
+        raise AssertionError("initialize does not advertise tools.listChanged")
+    sent = host.sent()
+    announced = [message for message in sent if message.get("method") == "notifications/tools/list_changed"]
+    before = {tool["name"] for tool in host.reply(2)["result"]["tools"]}
+    after = {tool["name"]: tool for tool in host.reply(4)["result"]["tools"]}
+    if case == "baud_rate_changed":
+        assert announced == []
+        assert before == set(after)
+        return
+    assert len(announced) == 1
+    assert sent.index(announced[0]) > sent.index(host.reply(3))
+    if case == "can_bus_added":
+        assert {"can_buses_list", "can_session_start", "can_session_stop", "can_send", "can_read"} <= set(after)
+    else:
+        assert "the stm32f446re on the nucleo-f446re" in after["flash_firmware"]["description"]
 
 
 def test_the_folders_configuration_sets_the_message_limit_a_start_there_would(places: dict[str, Path]) -> None:

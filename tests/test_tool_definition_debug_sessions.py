@@ -27,6 +27,7 @@ import pytest
 from conftest import DEFAULT_TEST_PERMISSIONS, write_config
 from test_debug_sessions import debug_service, start_debug_session, stlink_dump_service
 from test_gdbserver_sessions import pyocd_session_service, st_link_session_service
+from test_mcp_reference_resources import with_reference_text
 
 import agentic_hil
 from agentic_hil.backends import gdbdebug
@@ -94,9 +95,14 @@ def property_texts(tool: dict) -> dict[str, str]:
     return {name: str(schema.get("description", "")) for name, schema in properties.items()}
 
 
+def carried(tool: dict) -> str:
+    """The description with the text of its reference after it (#1056): what an agent reads."""
+    return with_reference_text(str(tool["name"]), str(tool["description"]))
+
+
 def definition_text(tool: dict) -> str:
-    """The description and every property description, as one text."""
-    return " ".join([str(tool["description"]), *property_texts(tool).values()])
+    """The carried description and every property description, as one text."""
+    return " ".join([carried(tool), *property_texts(tool).values()])
 
 
 def description_sentences(text: str) -> list[str]:
@@ -229,7 +235,7 @@ def test_backend_support_is_one_phrase_naming_every_server_sessions_run_on(liste
 
 
 def test_start_says_what_it_opens_and_how_the_session_is_inspected_and_ended(listed: dict[str, dict]) -> None:
-    description = str(listed[START]["description"])
+    description = carried(listed[START])
 
     assert re.search(r"\bGDB\b", description), description
     assert re.search(r"\bELF\b", description), description
@@ -252,7 +258,7 @@ def test_start_names_its_prerequisites_on_the_bench(listed: dict[str, dict]) -> 
     debugger entry's own executable or scripts the debug server is started
     with (each backend's `_debug_server_args`: openocd.py with `interface_cfg`
     and `target_cfg`, pyocd.py and stlink.py from the entry's executable)."""
-    description = str(listed[START]["description"])
+    description = carried(listed[START])
 
     needs = containing(clauses(description), r"\b(needs?|requires?)\b", re.IGNORECASE)
     assert needs, description
@@ -261,7 +267,7 @@ def test_start_names_its_prerequisites_on_the_bench(listed: dict[str, dict]) -> 
 
 
 def test_start_says_the_state_it_returns_in_and_what_a_second_start_answers(listed: dict[str, dict]) -> None:
-    description = str(listed[START]["description"])
+    description = carried(listed[START])
 
     # Every mode returns with the core halted (gdbdebug.py, start ends with
     # `session.status = "halted"`).
@@ -388,7 +394,7 @@ def test_stop_says_what_it_leaves_on_the_board_and_how_it_differs_from_halting(l
     the session and its breakpoints go, and the debugger lease is released
     (gdbdebug.py `stop_session` L453, L454, L483; `_cleanup_session` L1344,
     L1350; tools.py `_coordinated_debug_call` L2414)."""
-    description = str(listed[STOP]["description"])
+    description = carried(listed[STOP])
     steps = pieces(description)
 
     assert START in description, description
@@ -435,7 +441,7 @@ def test_stop_names_its_result_fields_and_outcomes(listed: dict[str, dict]) -> N
     `detach_resume_not_confirmed` or `cleanup_failed` (gdbdebug.py
     `stop_session`, `_TEARDOWN_PROOFS`; tools.py L2421)."""
     tool = listed[STOP]
-    description = str(tool["description"])
+    description = carried(tool)
     definition = definition_text(tool)
 
     no_session = [sentence for sentence in description_sentences(description) if NO_SESSION.search(sentence)]

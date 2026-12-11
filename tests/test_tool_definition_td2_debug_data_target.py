@@ -48,6 +48,7 @@ from test_debug_sessions import (
     start_debug_session,
     stlink_dump_service,
 )
+from test_mcp_reference_resources import TOOL_REFERENCE_PREFIX, with_reference_text
 from test_mcp_result_text import assert_table
 from test_tool_definition_debug_sessions import (
     CEILING,
@@ -88,6 +89,7 @@ from agentic_hil.backends.gdbdebug import DEBUG_SYMBOL_PATTERN, INTEGER_VALUE_WI
 from agentic_hil.config import load_config
 from agentic_hil.contracts import validate_tool_arguments
 from agentic_hil.gdbmi import read_intel_hex_file
+from agentic_hil.knowledge import read_resource
 from agentic_hil.tools import AgenticHILToolService
 
 VALUE = "debug_symbol_value"
@@ -155,7 +157,8 @@ def known_literals() -> set[str]:
 
 
 def description(listed: dict[str, dict], tool: str) -> str:
-    return str(listed[tool]["description"])
+    """The listed description with its reference text (#1056). The length limit reads the raw description."""
+    return with_reference_text(tool, str(listed[tool]["description"]))
 
 
 def property_text(listed: dict[str, dict], tool: str, name: str) -> str:
@@ -783,7 +786,7 @@ def test_every_input_property_carries_its_own_description(listed: dict[str, dict
 
 def test_each_description_fits_the_listing_budget(listed: dict[str, dict]) -> None:
     def check_row(tool: str) -> None:
-        assert len(description(listed, tool)) <= DESCRIPTION_LIMIT, (tool, len(description(listed, tool)))
+        assert len(str(listed[tool]["description"])) <= DESCRIPTION_LIMIT, (tool, len(str(listed[tool]["description"])))
         for name, text in property_texts(listed[tool]).items():
             assert len(text) <= PROPERTY_LIMIT, (tool, name, len(text))
 
@@ -1145,7 +1148,10 @@ def metadata_tests() -> list[tuple[Callable[..., None], list[str | None]]]:
     return found
 
 
-def test_one_set_of_definitions_meets_every_check_within_the_limits(listed: dict[str, dict], known_literals: set[str]) -> None:
+def test_one_set_of_definitions_meets_every_check_within_the_limits(listed: dict[str, dict], known_literals: set[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    # The witness is read alone, as before any tool reference was served: a served reference names
+    # its own backends, so it would add a second backend sentence the witness does not write (#1056).
+    monkeypatch.setattr("test_mcp_reference_resources.read_resource", lambda uri: None if uri.startswith(TOOL_REFERENCE_PREFIX) else read_resource(uri))
     for tool, (_, properties) in WITNESS.items():
         assert set(properties) == set(listed[tool]["inputSchema"].get("properties", {})), tool
     witness = with_texts(listed, WITNESS)

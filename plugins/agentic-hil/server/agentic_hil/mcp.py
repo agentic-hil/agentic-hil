@@ -8,7 +8,7 @@ from typing import Any
 from agentic_hil import __version__
 from agentic_hil.contracts import MCP_TOOL_NAMES as MCP_TOOL_NAMES
 from agentic_hil.contracts import MCP_TOOLS as MCP_TOOLS
-from agentic_hil.contracts import invalid_argument
+from agentic_hil.contracts import invalid_argument, listed_tools
 from agentic_hil.knowledge import ERROR_CATALOGUE, ERROR_URI_PREFIX, read_resource, remediation_fields
 from agentic_hil.knowledge import MCP_RESOURCE_TEMPLATES as MCP_RESOURCE_TEMPLATES
 from agentic_hil.knowledge import MCP_RESOURCES as MCP_RESOURCES
@@ -16,7 +16,7 @@ from agentic_hil.power_supply import supply_secrets
 from agentic_hil.redact import redact_sensitive, redact_stream_text, redact_values
 from agentic_hil.report import conclusive_success
 from agentic_hil.tools import AgenticHILToolService, UnprovisionedToolService
-from agentic_hil.types import JsonObject
+from agentic_hil.types import AgenticHILConfig, JsonObject
 
 MCP_PROTOCOL_VERSION = "2025-06-18"
 SUPPORTED_MCP_PROTOCOL_VERSIONS = {"2024-11-05", "2025-03-26", "2025-06-18"}
@@ -120,6 +120,20 @@ def server_instructions(tools: AgenticHILToolService | UnprovisionedToolService)
     if isinstance(tools, UnprovisionedToolService) and not tools.host_names_folders and tools.config is None:
         return UNPROVISIONED_SERVER_INSTRUCTIONS
     return SERVER_INSTRUCTIONS
+
+
+def listing_config(tools: Any) -> AgenticHILConfig | None:
+    """The configuration a tools/list answer is filtered by, read without binding one.
+
+    An unprovisioned service is asked for what it is bound to, so listing its tools never binds a configuration as a side effect. A service with no configuration of its own (a test fake, or an unconfigured server) gets the full list."""
+    if isinstance(tools, UnprovisionedToolService):
+        return tools.bound_config
+    return getattr(tools, "config", None)
+
+
+def listed_tools_for(tools: Any) -> list[JsonObject]:
+    """The tools a host is sent for the service's configuration (#1056)."""
+    return listed_tools(listing_config(tools))
 
 
 # The top-level pairs the text of a result leaves out, because each only
@@ -352,11 +366,11 @@ def handle_method(request_id: Any, method: str, params: Any, tools: AgenticHILTo
         if isinstance(tools, UnprovisionedToolService):
             capabilities = params_object.get("capabilities")
             tools.host_names_folders = isinstance(capabilities, dict) and isinstance(capabilities.get("roots"), dict)
-        return result_response(request_id, {"protocolVersion": negotiated_version, "capabilities": {"tools": {"listChanged": False}, "prompts": {"listChanged": False}, "resources": {"subscribe": False, "listChanged": False}}, "serverInfo": {"name": "agentic-hil", "version": __version__}, "instructions": server_instructions(tools)})
+        return result_response(request_id, {"protocolVersion": negotiated_version, "capabilities": {"tools": {"listChanged": True}, "prompts": {"listChanged": False}, "resources": {"subscribe": False, "listChanged": False}}, "serverInfo": {"name": "agentic-hil", "version": __version__}, "instructions": server_instructions(tools)})
     if method == "ping":
         return result_response(request_id, {})
     if method == "tools/list":
-        return result_response(request_id, {"tools": MCP_TOOLS})
+        return result_response(request_id, {"tools": listed_tools_for(tools)})
     if method == "tools/call":
         return result_response(request_id, call_tool(params, tools))
     if method == "prompts/list":

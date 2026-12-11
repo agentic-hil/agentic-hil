@@ -312,7 +312,7 @@ Source: [MCP Streamable HTTP transport specification](https://modelcontextprotoc
 
 1. Confirm the host reports `agentic-hil` as connected.
 2. Inspect the host's tool list or MCP `tools/list` result.
-3. Confirm canonical tools such as `debugger_info`, `probe_target`, and `flash_firmware` are present.
+3. Confirm canonical tools such as `debugger_info`, `probe_target`, and `flash_firmware` are present. The debug session tools (`debug_*`) are listed only with a bound debugger, and CAN and power-supply tools only with their `can_buses` or `power_supplies` entries (see [What a host is sent](mcp-tools.md#what-a-host-is-sent)).
 4. Run `debugger_info` before a hardware action when setup is unclear.
 5. Treat `permission_denied` as authoritative. Ask the operator to review the authoritative config; do not bypass it.
 

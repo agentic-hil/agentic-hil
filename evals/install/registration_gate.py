@@ -43,6 +43,9 @@ SCENARIOS = WHEEL_SCENARIOS + SCRIPT_SCENARIOS
 SCENARIOS_BY_MODE = {"wheel": WHEEL_SCENARIOS, "script": SCRIPT_SCENARIOS, "all": SCENARIOS}
 REPORT_PREFIX = "AGENT_REGISTRATION_GATE="
 PYPI_PROJECT_JSON = "https://pypi.org/pypi/agentic-hil/json"
+# A configured server lists only the tools its configuration can use (#1056), so a contract name with
+# one of these prefixes may be absent from its list. An unconfigured server lists every tool, exactly.
+CONFIGURATION_GATED_PREFIXES = ("debug_", "can_", "power_supply_")
 
 
 def require(condition: object, detail: str) -> None:
@@ -236,7 +239,14 @@ class Case:
         require([item.get("id") for item in responses] == [1, 2, 3], f"incomplete MCP exchange: {output}")
         require(responses[0]["result"]["serverInfo"] == {"name": "agentic-hil", "version": self.version}, "wrong MCP server identity")
         tools = responses[1]["result"]["tools"]
-        require(sorted(tool["name"] for tool in tools) == self.expected_tools, "MCP tools/list does not match the shipped contract")
+        listed = sorted(tool["name"] for tool in tools)
+        if provisioned:
+            # A configured server is held to the contract except for the names its configuration can gate (#1056).
+            required = [name for name in self.expected_tools if not name.startswith(CONFIGURATION_GATED_PREFIXES)]
+            missing, added = sorted(set(required) - set(listed)), sorted(set(listed) - set(self.expected_tools))
+            require(not missing and not added, f"MCP tools/list does not match the shipped contract: missing={missing} added={added}")
+        else:
+            require(listed == self.expected_tools, "MCP tools/list does not match the shipped contract")
         require(all(tool.get("annotations", {}).get("title") for tool in tools), "MCP tools lack annotations")
         result = responses[2]["result"]
         if provisioned:

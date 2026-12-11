@@ -51,7 +51,7 @@ from test_config_write import bench as write_bench
 from test_config_write import changes, document_of
 from test_config_write import service as open_service
 from test_coordination import failing_write_record, restore_write_record
-from test_mcp_reference_resources import read_text
+from test_mcp_reference_resources import read_text, with_reference_text
 from test_mcp_result_text import assert_table
 from test_read_until import close, tools_call
 from test_recover_tool import config_for, edit_config, ledger
@@ -160,9 +160,14 @@ def property_text(tool: dict, path: str) -> str:
     return str(dict(input_properties(tool["inputSchema"])).get(path, {}).get("description") or "")
 
 
+def carried(tool: dict) -> str:
+    """The description with the text of its reference after it (#1056): what an agent reads. Length checks use `description`."""
+    return with_reference_text(str(tool["name"]), description(tool))
+
+
 def definition_text(tool: dict) -> str:
-    """The description and every property description at any depth: what an agent reads."""
-    return " ".join([description(tool), *(str(schema.get("description") or "") for _, schema in input_properties(tool["inputSchema"]))])
+    """The carried description and every property description at any depth: what an agent reads."""
+    return " ".join([carried(tool), *(str(schema.get("description") or "") for _, schema in input_properties(tool["inputSchema"]))])
 
 
 def segments(text: str) -> list[str]:
@@ -1234,13 +1239,13 @@ def test_the_annotations_agree_with_what_the_definitions_describe(listed: dict[s
 
 
 def test_project_config_describe_says_what_it_lists_that_it_is_free_and_when_writes_are_blocked(listed: dict[str, dict]) -> None:
-    text = description(listed[DESCRIBE])
+    text = carried(listed[DESCRIBE])
     assert unmet(text, lists_writable_and_locked_keys, reads_before_setting, needs_no_permission, flags_a_held_bench, tells_bad_yaml_from_unreadable) == [], text
 
 
 def test_project_config_set_says_which_grant_opens_what_and_when_a_write_is_in_force(listed: dict[str, dict]) -> None:
     tool = listed[SET]
-    text = description(tool)
+    text = carried(tool)
     assert unmet(
         text,
         key_is_listed_by_describe,
@@ -1259,7 +1264,7 @@ def test_project_config_set_says_which_grant_opens_what_and_when_a_write_is_in_f
 
 def test_project_config_adopt_hardware_says_what_it_reads_fills_keeps_and_refuses(listed: dict[str, dict]) -> None:
     tool = listed[ADOPT]
-    text = description(tool)
+    text = carried(tool)
     assert unmet(
         text,
         fills_only_placeholders_from_what_is_attached,
@@ -1277,7 +1282,7 @@ def test_project_config_adopt_hardware_says_what_it_reads_fills_keeps_and_refuse
 
 
 def test_project_config_reload_description_says_what_it_takes_what_it_never_takes_and_when_it_is_refused(listed: dict[str, dict]) -> None:
-    text = description(listed[RELOAD])
+    text = carried(listed[RELOAD])
     assert unmet(
         text,
         rereads_the_four_sections,
@@ -1291,7 +1296,7 @@ def test_project_config_reload_description_says_what_it_takes_what_it_never_take
 
 def test_hardware_recover_says_what_it_clears_what_it_needs_and_whose_words_a_statement_is(listed: dict[str, dict]) -> None:
     tool = listed[RECOVER]
-    text = description(tool)
+    text = carried(tool)
     assert unmet(
         text,
         clears_the_standing_quarantine,
@@ -1306,7 +1311,7 @@ def test_hardware_recover_says_what_it_clears_what_it_needs_and_whose_words_a_st
 
 
 def test_server_upgrade_says_what_it_runs_what_it_needs_and_what_this_server_keeps_running(listed: dict[str, dict]) -> None:
-    text = description(listed[UPGRADE])
+    text = carried(listed[UPGRADE])
     assert unmet(
         text,
         upgrades_with_the_manager_that_installed_it,

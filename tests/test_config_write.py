@@ -25,6 +25,7 @@ from typing import Any
 import pytest
 import yaml
 from conftest import FAKE_ESPTOOL, FAKE_GDB, FAKE_OPENOCD, FAKE_STLINK, write_authoritative_config
+from test_mcp_reference_resources import with_reference_text
 
 from agentic_hil.config import SURVIVING_SECTION_KEYS, config_schema, load_authoritative_config
 from agentic_hil.configreload import PROJECT_CONFIG_RELOAD
@@ -1784,7 +1785,7 @@ def test_the_server_says_before_the_first_call_that_this_is_the_way_to_change_a_
     assert "own file tools" in instructions
     # And the older rule it must not contradict.
     assert "Never edit the authoritative configuration" in instructions
-    setter = next(str(tool["description"]) for tool in MCP_TOOLS if tool["name"] == PROJECT_CONFIG_SET)
+    setter = with_reference_text(PROJECT_CONFIG_SET, next(str(tool["description"]) for tool in MCP_TOOLS if tool["name"] == PROJECT_CONFIG_SET))
     assert CONFIG_DESCRIPTION_RIGHT in setter
     assert CONFIG_PERMISSIONS_RIGHT in setter
     assert [right["permission"] for right in described["rights"]] == [CONFIG_DESCRIPTION_RIGHT, CONFIG_PERMISSIONS_RIGHT]
