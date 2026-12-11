@@ -33,7 +33,7 @@ When a configuration change alters the list, the stdio server sends `notificatio
 Measured for a bench with one OpenOCD debugger and one serial port, whose target is named `nucleo-f446re` with the controller `stm32f446re`, as the compact UTF-8 JSON of the `tools/list` result that `tools/tool_definition_score.py` measures:
 
 - Before: 48 tools, 50372 bytes
-- One debugger and one serial port: 39 tools, 34517 bytes
+- One debugger and one serial port: 39 tools, 37605 bytes
 
 ## The tool surface
 
