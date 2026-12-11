@@ -64,6 +64,16 @@ booleans are refused. Unknown keys in `server` or `server.limits` are refused.
 address, and `allowed_origins` the browser origins allowed to call it. Empty
 origins mean no browser access.
 
+`tls` names the PEM `cert_file` and `key_file` the server serves TLS with, and the
+two are required together. A `listen` address other than loopback needs `tls`:
+without it, or when the files cannot be read, are not PEM, or do not belong
+together, `agentic-hil serve` refuses to start before it opens the job service or
+binds the socket (`server_tls_required` or `server_tls_unusable`). A key with a
+passphrase is refused rather than prompted for. `public_url` is the `https://`
+address clients reach the server at behind a reverse proxy that terminates TLS in
+front of a loopback listener, and the links the server generates use it. It
+carries no userinfo, query or fragment, and anything else is refused at load.
+
 The bench server enforces the limits. `max_upload_mb` bounds one request: a
 submission's plan and artifacts together, or one artifact upload.
 `max_artifact_wait_s` is how long a job waits for the artifacts its plan names

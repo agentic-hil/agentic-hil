@@ -3,17 +3,22 @@
 from __future__ import annotations
 
 import json
+import shutil
+import ssl
+import subprocess
 import sys
 from collections import defaultdict, deque
 from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import Future
 from contextlib import contextmanager
 from dataclasses import dataclass
-from http.client import HTTPConnection, HTTPException
+from http.client import HTTPConnection, HTTPException, HTTPSConnection
 from http.server import ThreadingHTTPServer
+from pathlib import Path
 from threading import Event, Lock, Thread
 from typing import Any
 
+import pytest
 from support import scaled_time_bound
 
 from agentic_hil import httpserver
@@ -276,9 +281,14 @@ class Response:
 def request(
     server: ThreadingHTTPServer, method: str, path: str, *,
     body: bytes | None = None, headers: Mapping[str, str] | None = None,
-    withhold_body: bool = False,
+    withhold_body: bool = False, context: ssl.SSLContext | None = None,
 ) -> Response:
-    connection = HTTPConnection("127.0.0.1", server.server_port, timeout=scaled_time_bound(10))
+    """One request on loopback: plain HTTP, or HTTPS verified by `context` when one is given."""
+    connection: HTTPConnection
+    if context is None:
+        connection = HTTPConnection("127.0.0.1", server.server_port, timeout=scaled_time_bound(10))
+    else:
+        connection = HTTPSConnection("127.0.0.1", server.server_port, timeout=scaled_time_bound(10), context=context)
     try:
         if withhold_body:
             connection.putrequest(method, path, skip_host=True)
@@ -354,11 +364,11 @@ def raise_handler_error(server: ThreadingHTTPServer) -> None:
 @contextmanager
 def running_http(
     service: ScriptedJobService, settings: ServerSettings | None = None, *,
-    bench_reads: ScriptedMcpBenchReads | None = None, bench: Any = None,
+    bench_reads: ScriptedMcpBenchReads | None = None, bench: Any = None, tls: ssl.SSLContext | None = None,
 ) -> Iterator[ThreadingHTTPServer]:
     # Deliberately called here, when a test enters the context, never in setup.
     extra: dict[str, Any] = {} if bench_reads is None else {"bench_reads": bench_reads}
-    server = httpserver.create_http_server(settings or short_settings(), service, bench=bench, **extra)
+    server = httpserver.create_http_server(settings or short_settings(), service, bench=bench, tls=tls, **extra)
     record_handler_errors(server)
     worker = Thread(target=lambda: server.serve_forever(poll_interval=0.01), daemon=True)
     worker.start()
@@ -458,6 +468,7 @@ def rpc(method: str, params: JsonObject | None = None, request_id: int = 1) -> J
 def mcp_request(
     server: ThreadingHTTPServer, method: str, *,
     message: Any = None, session: str | None = None, headers: Mapping[str, str | None] | None = None,
+    context: ssl.SSLContext | None = None,
 ) -> Response:
     """One request to /mcp, with the session and protocol headers once there is a session.
 
@@ -476,7 +487,7 @@ def mcp_request(
     response: Response | None = None
     failure: BaseException | None = None
     try:
-        response = request(server, method, MCP_PATH, body=body, headers=combined)
+        response = request(server, method, MCP_PATH, body=body, headers=combined, context=context)
     except (OSError, HTTPException) as error:
         failure = error
     raise_handler_error(server)
@@ -488,25 +499,28 @@ def mcp_request(
 
 def mcp_initialize(
     server: ThreadingHTTPServer, *, client_name: str = MCP_CLIENT_NAME, headers: Mapping[str, str | None] | None = None,
+    context: ssl.SSLContext | None = None,
 ) -> tuple[str, Response]:
     """The 2025-06-18 handshake: initialize, then notifications/initialized. Returns the session id."""
     params = {"protocolVersion": MCP_PROTOCOL_VERSION, "capabilities": {}, "clientInfo": {"name": client_name, "version": "1.0"}}
-    response = mcp_request(server, "POST", message=rpc("initialize", params), headers=headers)
+    response = mcp_request(server, "POST", message=rpc("initialize", params), headers=headers, context=context)
     assert response.status == 200, response
     session = response.headers.get("mcp-session-id")
     assert session, response.headers
-    notified = mcp_request(server, "POST", message={"jsonrpc": "2.0", "method": "notifications/initialized"}, session=session, headers=headers)
+    notified = mcp_request(
+        server, "POST", message={"jsonrpc": "2.0", "method": "notifications/initialized"}, session=session, headers=headers, context=context,
+    )
     assert notified.status == 202, notified
     return session, response
 
 
 def mcp_call(
     server: ThreadingHTTPServer, session: str, name: str, arguments: JsonObject | None = None, *,
-    request_id: int = 1, headers: Mapping[str, str | None] | None = None,
+    request_id: int = 1, headers: Mapping[str, str | None] | None = None, context: ssl.SSLContext | None = None,
 ) -> JsonObject:
     """The `result` of one tools/call answered as plain JSON."""
     message = rpc("tools/call", {"name": name, "arguments": arguments or {}}, request_id)
-    response = mcp_request(server, "POST", message=message, session=session, headers=headers)
+    response = mcp_request(server, "POST", message=message, session=session, headers=headers, context=context)
     assert response.status == 200, response
     assert response.headers["content-type"].split(";", 1)[0] == "application/json", response.headers
     body = response.json()
@@ -572,3 +586,92 @@ def patch_seam(monkeypatch: Any, name: str, replacement: Callable[..., Any]) -> 
     for module in (cli, httpserver):
         if hasattr(module, name):
             monkeypatch.setattr(module, name, replacement)
+
+
+@dataclass(frozen=True)
+class TlsFiles:
+    """The PEM files `tls_files` makes: one CA, a certificate for 127.0.0.1 and one for bench.example alone, and their keys."""
+
+    ca: Path
+    cert: Path
+    key: Path
+    dns_cert: Path
+    dns_key: Path
+    other_key: Path
+
+
+# Extensions that pass the strict X.509 checks of the default TLS context (RFC 5280): a critical
+# basicConstraints, key identifiers on both certificates, and serverAuth with an authority key on the leaves.
+_TLS_EXTENSIONS = """\
+[ req ]
+distinguished_name = req_distinguished_name
+
+[ req_distinguished_name ]
+
+[ ca_extensions ]
+basicConstraints = critical, CA:TRUE
+keyUsage = critical, keyCertSign, cRLSign
+subjectKeyIdentifier = hash
+
+[ leaf_for_ip ]
+basicConstraints = critical, CA:FALSE
+keyUsage = critical, digitalSignature
+extendedKeyUsage = serverAuth
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid
+subjectAltName = IP:127.0.0.1
+
+[ leaf_for_name ]
+basicConstraints = critical, CA:FALSE
+keyUsage = critical, digitalSignature
+extendedKeyUsage = serverAuth
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid
+subjectAltName = DNS:bench.example
+"""
+
+
+def tls_files(directory: Path) -> TlsFiles:
+    """Throwaway CA and server certificates made by the openssl binary in `directory`.
+
+    Skipped, with the reason, where openssl is not installed. The keys are
+    unencrypted and exist only for the test that asks for them."""
+    openssl = shutil.which("openssl")
+    if openssl is None:
+        pytest.skip("the openssl binary is not installed, so the test certificates cannot be made")
+    config = directory / "openssl.cnf"
+    config.write_text(_TLS_EXTENSIONS, encoding="utf-8")
+
+    def run(*arguments: object) -> None:
+        subprocess.run(
+            [openssl, *(str(argument) for argument in arguments)], cwd=directory, check=True,
+            capture_output=True, text=True, timeout=scaled_time_bound(60),
+        )
+
+    ca_key, ca = directory / "ca.key", directory / "ca.pem"
+    run("ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", ca_key)
+    run(
+        "req", "-x509", "-new", "-key", ca_key, "-sha256", "-days", 2, "-subj", "/CN=agentic-hil test CA",
+        "-config", config, "-extensions", "ca_extensions", "-out", ca,
+    )
+
+    def leaf(stem: str, extension: str, subject: str, serial: int) -> tuple[Path, Path]:
+        key, signing_request, certificate = directory / f"{stem}.key", directory / f"{stem}.csr", directory / f"{stem}.pem"
+        run("ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", key)
+        run("req", "-new", "-key", key, "-subj", subject, "-config", config, "-out", signing_request)
+        run(
+            "x509", "-req", "-in", signing_request, "-CA", ca, "-CAkey", ca_key, "-set_serial", serial,
+            "-days", 2, "-sha256", "-extfile", config, "-extensions", extension, "-out", certificate,
+        )
+        return certificate, key
+
+    cert, key = leaf("loopback", "leaf_for_ip", "/CN=127.0.0.1", 2)
+    dns_cert, dns_key = leaf("named", "leaf_for_name", "/CN=bench.example", 3)
+    other_key = directory / "other.key"
+    run("ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", other_key)
+    return TlsFiles(ca=ca, cert=cert, key=key, dns_cert=dns_cert, dns_key=dns_key, other_key=other_key)
+
+
+def trusting(ca: Path) -> ssl.SSLContext:
+    """A client context that verifies the chain and the hostname against `ca` alone."""
+    return ssl.create_default_context(cafile=str(ca))

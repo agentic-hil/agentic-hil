@@ -289,7 +289,7 @@ URL rather than a command:
 ```text
 Name:      agentic-hil-bench
 Transport: Streamable HTTP
-URL:       http://<bench address>:8765/mcp
+URL:       https://<bench address>:8765/mcp
 ```
 
 That endpoint offers the plan-only tools and no others: check a plan, submit it

@@ -93,12 +93,14 @@ its own policy:
   only to the socket peer 127.0.0.1, so they are reachable from the bench
   machine alone, and not at all through a listener bound to one LAN address.
 
-What this does not protect against is named rather than implied. The traffic is
-plain HTTP, so a plan, an artifact or a token on the wire can be read and a
-token replayed by anybody on the path. A submitter name is a claim. And every
-account on the bench machine reaches loopback, so a CI runner sharing that
-machine needs a per-account firewall rule to keep it from the admin requests.
-A shared bench belongs on a network the operator trusts, behind a host
+What this does not protect against is named rather than implied. A listener off
+loopback speaks TLS, so a plan, an artifact or a token on the wire is not readable
+by anybody on the path, but TLS is not authentication: a submitter name is a
+claim, and anybody who can reach the port can still submit. Behind a reverse
+proxy every request arrives from loopback, so the proxy has to limit who reaches
+it. And every account on the bench machine reaches loopback, so a CI runner
+sharing that machine needs a per-account firewall rule to keep it from the admin
+requests. A shared bench belongs on a network the operator trusts, behind a host
 firewall; `allowed_networks` is the server's own refusal, not a firewall.
 
 ## Where Enforcement Sits

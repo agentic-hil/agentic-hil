@@ -50,10 +50,12 @@ from httpserver_fakes import (
     short_settings,
     sse_messages,
     submission,
+    tls_files,
+    trusting,
 )
 from support import scaled_time_bound
 
-from agentic_hil import mcp_http
+from agentic_hil import httpserver, mcp_http
 from agentic_hil.contracts import MCP_TOOLS
 from agentic_hil.httpapi import JobEvent, JobEvents, JobServiceError, JobStatus
 
@@ -284,6 +286,39 @@ def test_upload_command_names_the_listener_port_when_host_has_none() -> None:
         run = mcp_call(server, session, "test_reactor_run", {"plan": PLAN_TEXT}, headers=portless)
         (upload,) = run["structuredContent"]["uploads"]
         assert shlex.split(upload["command"])[-1] == f"http://127.0.0.1:{server.server_port}{JOB_PATH}/artifacts/build/app.elf"
+
+
+@pytest.mark.parametrize("case", ["public_url_behind_a_proxy", "tls_listener_without_public_url"])
+def test_links_name_the_https_address(case: str, tmp_path: Path) -> None:
+    """AC3 (#1057): the absolute links /mcp generates name the configured public HTTPS address behind a proxy, and the listener's own HTTPS address otherwise."""
+    service = ScriptedJobService()
+    service.script("submit", submission("awaiting_artifacts"))
+    service.script("report", {"steps": []})
+    reads = ScriptedMcpBenchReads()
+    reads.script("bench_jobs_list", {"jobs": [{"job_id": JOB_ID, "state": "queued"}]})
+    if case == "public_url_behind_a_proxy":
+        # The proxy terminates TLS and forwards the public name, without a port, to the loopback listener.
+        settings = short_settings(hostnames=("bench.example",), public_url="https://bench.example")
+        context, trust = None, None
+    else:
+        files = tls_files(tmp_path)
+        settings = short_settings(tls_cert_file=str(files.cert), tls_key_file=str(files.key))
+        context = httpserver.server_tls_context(settings)
+        trust = trusting(files.ca)
+    with running_http(service, settings, bench_reads=reads, tls=context) as server:
+        host = "bench.example" if context is None else f"127.0.0.1:{server.server_port}"
+        base = f"https://{host}{JOB_PATH}"
+        headers = {"Host": host}
+        session, _ = mcp_initialize(server, headers=headers, context=trust)
+        run = mcp_call(server, session, "test_reactor_run", {"plan": PLAN_TEXT}, headers=headers, context=trust)
+        (upload,) = run["structuredContent"]["uploads"]
+        assert shlex.split(upload["command"])[-1] == f"{base}/artifacts/build/app.elf"
+        report = mcp_call(server, session, "test_reactor_report", {"run": JOB_ID}, request_id=2, headers=headers, context=trust)
+        links = report["structuredContent"]
+        assert (links["junit_url"], links["evidence_url"], links["logs_url"]) == (f"{base}/junit", f"{base}/evidence", f"{base}/logs/{{n}}")
+        listed = mcp_call(server, session, "bench_jobs_list", {}, request_id=3, headers=headers, context=trust)
+        (job,) = listed["structuredContent"]["jobs"]
+        assert job["report_url"] == f"{base}/report"
 
 
 def test_refused_plan_arrives_whole_as_the_tool_result() -> None:

@@ -20,6 +20,7 @@ import binascii
 import hashlib
 import json
 import re
+import ssl
 from collections.abc import Mapping
 from email import policy
 from email.message import Message
@@ -51,6 +52,61 @@ def validate_listen_address(settings: ServerSettings) -> None:
             "The bench server listens on an IPv4 address, and this listen address is not one.",
             {"listen": settings.host},
         ) from error
+
+
+# How long a connection may take to finish its TLS handshake before it is dropped (#1057).
+TLS_HANDSHAKE_TIMEOUT_S = 10.0
+
+
+def server_tls_context(settings: ServerSettings) -> ssl.SSLContext | None:
+    """The TLS context the listener wraps its connections in, or None for plain HTTP (#1057).
+
+    A listener on loopback alone may stay plain HTTP. Any other listen address
+    needs a certificate and key, and without them startup is refused. The files
+    are loaded here, with the standard library, so a missing, unparseable or
+    mismatched pair is refused before the job service opens or the socket binds."""
+    validate_listen_address(settings)
+    certificate, key = settings.tls_cert_file, settings.tls_key_file
+    if certificate is None and key is None:
+        if IPv4Address(settings.host).is_loopback:
+            return None
+        raise JobServiceError(
+            "server_tls_required",
+            f"The bench server listens on {settings.host}, which is not loopback, and server.tls names no certificate and key, so it refuses to start without TLS.",
+            {"listen": settings.host},
+        )
+    if certificate is None or key is None:
+        raise JobServiceError(
+            "server_tls_unusable",
+            "server.tls needs both cert_file and key_file, so the bench server refuses to start.",
+            {"cert_file": certificate, "key_file": key, "reason": "server.tls must name both cert_file and key_file"},
+        )
+    return _load_tls_context(certificate, key)
+
+
+def _load_tls_context(certificate: str, key: str) -> ssl.SSLContext:
+    """The server context for one certificate and its key, or a server_tls_unusable refusal saying why not."""
+
+    def unusable(reason: str) -> JobServiceError:
+        return JobServiceError(
+            "server_tls_unusable",
+            "The bench server's TLS certificate or key cannot be used, so the server refuses to start.",
+            {"cert_file": certificate, "key_file": key, "reason": reason},
+        )
+
+    for path in (certificate, key):
+        try:
+            with open(path, "rb"):
+                pass
+        except OSError as error:
+            raise unusable(f"{path} cannot be read: {error.strerror or error}") from error
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    try:
+        # A key with a passphrase is refused, not asked for: the callable hands OpenSSL an empty one, so the load fails.
+        context.load_cert_chain(certificate, key, password=lambda: "")
+    except (OSError, ValueError) as error:
+        raise unusable(f"the certificate and key do not load: {error}") from error
+    return context
 
 
 def peer_admitted(address: str, settings: ServerSettings) -> bool:
@@ -105,11 +161,12 @@ def server_lock_warning() -> str | None:
 class _JobHTTPServer(ThreadingHTTPServer):
     def __init__(
         self, settings: ServerSettings, service: JobService, bench_reads: McpBenchReads | None = None,
-        *, bench: BenchReads | None = None,
+        *, bench: BenchReads | None = None, tls: ssl.SSLContext | None = None,
     ) -> None:
         self.settings = settings
         self.service = service
         self.bench = bench
+        self.tls = tls
         self.mcp = mcp_http.McpEndpoint(settings, service, bench_reads)
         self.stopping = Event()
         super().__init__((settings.host, settings.port), _JobRequestHandler)
@@ -122,6 +179,29 @@ class _JobHTTPServer(ThreadingHTTPServer):
         address = client_address[0] if isinstance(client_address, tuple) and client_address else None
         return isinstance(address, str) and peer_admitted(address, self.settings)
 
+    def finish_request(self, request: Any, client_address: Any) -> None:
+        """Answer one admitted connection, through its TLS handshake when the listener has a context (#1057).
+
+        verify_request has already admitted the peer, so a refused peer never
+        reaches a handshake. The handshake runs in the connection's own thread,
+        bounded by TLS_HANDSHAKE_TIMEOUT_S. A connection that fails it is closed
+        without an answer or a logged error, as a refused peer is."""
+        if self.tls is None:
+            super().finish_request(request, client_address)
+            return
+        request.settimeout(TLS_HANDSHAKE_TIMEOUT_S)
+        try:
+            secured = self.tls.wrap_socket(request, server_side=True)
+        except OSError:
+            self.shutdown_request(request)
+            return
+        # Requests may wait for a long time, so the timeout bounds the handshake alone.
+        secured.settimeout(None)
+        try:
+            super().finish_request(secured, client_address)
+        finally:
+            secured.close()
+
     def server_close(self) -> None:
         self.stopping.set()
         super().server_close()
@@ -130,10 +210,11 @@ class _JobHTTPServer(ThreadingHTTPServer):
 def create_http_server(
     settings: ServerSettings, service: JobService, *,
     bench_reads: McpBenchReads | None = None, bench: BenchReads | None = None,
+    tls: ssl.SSLContext | None = None,
 ) -> ThreadingHTTPServer:
-    """Construct the production IPv4 listener for the supplied service."""
+    """Construct the production IPv4 listener for the supplied service, over TLS when a context is given."""
     validate_listen_address(settings)
-    return _JobHTTPServer(settings, service, bench_reads, bench=bench)
+    return _JobHTTPServer(settings, service, bench_reads, bench=bench, tls=tls)
 
 
 _ERROR_STATUS = {
@@ -199,8 +280,8 @@ class _JobRequestHandler(BaseHTTPRequestHandler):
         except JobServiceError as error:
             if not self._headers_sent:
                 self._error(error)
-        except (ConnectionError, TimeoutError):
-            # A disconnected streaming client does not change any job outcome.
+        except (ConnectionError, TimeoutError, ssl.SSLError):
+            # A disconnected streaming client, or a TLS session it cut, does not change any job outcome.
             pass
         finally:
             self.close_connection = True

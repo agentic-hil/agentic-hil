@@ -18,6 +18,7 @@ The format is based on Keep a Changelog, and this project follows Semantic Versi
 - Plan format v8 adds `wait_present_s` to `uart_open` so plans can wait for a USB serial port to reappear, open, and clear its input buffer after deep sleep or reset. (#977, #994)
 - `com_session_stop` on POSIX now lets the reader consume pyserial's cancel wakeup before the port is closed, so closing a USB serial port that is about to disappear no longer leaves the reader running (`com_port_close_failed`). (#994)
 - Ship the Agentic HIL MCP server with the Claude Code plugin. The plugin starts a copy of the server bundled in the plugin, with its dependencies installed from hash-locked wheels on the first start, and stands down while a user-level registration already serves the tools. An offline plugin install gate runs the real Claude Code CLI in a fresh container, for a first install and for an install beside a user-level registration. (#1000, #1014)
+- Require TLS for a bench server listener off loopback. `server.tls` names the certificate and key, and `agentic-hil serve` refuses to start without them, or with files it cannot load, before it opens the job service or binds the port. `server.public_url` names the `https://` address links use behind a reverse proxy. `agentic-hil remote` accepts `https://` benches, verified against the system trust store or the CA that `AGENTIC_HIL_BENCH_CA_FILE` names. A configuration that listens off loopback without `server.tls` no longer starts. (#1057)
 
 ### Fixed
 

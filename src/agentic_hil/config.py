@@ -336,6 +336,8 @@ def server_config(raw: Any, config_path: str) -> ServerConfig | None:
         except ValueError as error:
             raise ConfigError("config_invalid", "server.allowed_networks takes IPv4 networks in CIDR form, such as 192.168.0.0/16, with no host bits set.",
                               {"path": config_path, "field": "server.allowed_networks", "value": str(value)}) from error
+    # The certificate and key are named here and read by the listener at startup, never by this parse.
+    tls = raw.get("tls", {})
     return ServerConfig(
         job_root=job_root,
         listen=listen,
@@ -344,6 +346,9 @@ def server_config(raw: Any, config_path: str) -> ServerConfig | None:
         retention_days=raw.get("retention_days", 14),
         limits=ServerLimitsConfig(**raw.get("limits", {})),
         allowed_networks=tuple(networks),
+        tls_cert_file=tls.get("cert_file"),
+        tls_key_file=tls.get("key_file"),
+        public_url=raw.get("public_url"),
     )
 
 

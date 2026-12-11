@@ -617,7 +617,7 @@ def build_parser() -> argparse.ArgumentParser:
     # so a machine that only submits needs none.
     remote_parser = subparsers.add_parser("remote", help="submit a test plan to a shared bench and follow it from another machine")
     remote_actions = remote_parser.add_subparsers(dest="remote_command", parser_class=SubcommandParser, required=True)
-    bench_help = f"the shared bench's address, such as http://<bench>:8765; without it, {remote.BENCH_URL_ENV}"
+    bench_help = f"the shared bench's address, such as https://<bench>:8765 or http://<bench>:8765; without it, {remote.BENCH_URL_ENV}"
     remote_submit = remote_actions.add_parser(
         "submit",
         help="send the plan and every artifact it names to the bench in one submission",
@@ -5488,8 +5488,9 @@ def bench_server(config: AgenticHILConfig, *, settings: httpapi.ServerSettings |
             {"config_path": config.config_path},
         )
     httpserver.validate_listen_address(settings)
+    tls = httpserver.server_tls_context(settings)
     with httpapi.open_job_service(config, settings) as service, benchview.BenchView(config, settings, activity=service.device_activity) as view:
-        server = httpserver.create_http_server(settings, service, bench=view, bench_reads=benchview.McpBenchView(view, service))
+        server = httpserver.create_http_server(settings, service, bench=view, bench_reads=benchview.McpBenchView(view, service), tls=tls)
         try:
             yield server
         finally:

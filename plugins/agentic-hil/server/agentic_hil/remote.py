@@ -20,6 +20,7 @@ import http.client
 import json
 import os
 import secrets
+import ssl
 import time
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -33,6 +34,8 @@ from agentic_hil.types import JsonObject
 
 # Where the bench's address comes from when `--bench` names none.
 BENCH_URL_ENV = "AGENTIC_HIL_BENCH_URL"
+# The CA certificate file an https:// bench's certificate is verified against, instead of the system trust store (#1057).
+BENCH_CA_FILE_ENV = "AGENTIC_HIL_BENCH_CA_FILE"
 # Where a submission's token is kept, relative to the directory it was submitted from.
 TOKEN_DIRECTORY = Path(".agentic-hil") / "remote"
 # How long one status read asks the bench to hold it. The bench caps it at its own limit.
@@ -59,8 +62,8 @@ def check_arguments(parser: argparse.ArgumentParser, parsed: argparse.Namespace)
     if not bench:
         parser.error(f"the following arguments are required: --bench (or set {BENCH_URL_ENV})")
     split = urlsplit(bench)
-    if split.scheme != "http" or not split.hostname or not _has_valid_port(bench):
-        parser.error(f"--bench takes the http:// address of a shared bench, such as http://<bench>:8765, not {bench!r}")
+    if split.scheme not in ("http", "https") or not split.hostname or not _has_valid_port(bench):
+        parser.error(f"--bench takes the http:// or https:// address of a shared bench, such as https://<bench>:8765, not {bench!r}")
     if getattr(parsed, "junit_xml", None) is not None and not getattr(parsed, "wait", False):
         parser.error("--junit-xml needs --wait: the JUnit file is the one the ended run gives")
     if getattr(parsed, "verbose", False) and getattr(parsed, "wait", None) is False:
@@ -131,9 +134,24 @@ class _Answer:
     body: bytes
 
 
+def _connection(bench: str) -> http.client.HTTPConnection:
+    """The client for one request: plain HTTP to an http:// bench, and HTTPS to an https:// one.
+
+    An https:// bench is verified against the CA file AGENTIC_HIL_BENCH_CA_FILE names, or the system trust store when it names none. Checking the chain and the host name stays on (#1057)."""
+    split = urlsplit(bench)
+    host = split.hostname or ""
+    if split.scheme == "http":
+        return http.client.HTTPConnection(host, split.port or 80, timeout=REQUEST_TIMEOUT_S)
+    try:
+        context = ssl.create_default_context(cafile=os.environ.get(BENCH_CA_FILE_ENV) or None)
+    except OSError as error:
+        raise _unreachable(bench, f"{BENCH_CA_FILE_ENV} cannot be read: {error}") from error
+    return http.client.HTTPSConnection(host, split.port or 443, timeout=REQUEST_TIMEOUT_S, context=context)
+
+
 def _request(bench: str, method: str, path: str, *, body: bytes | None = None, headers: dict[str, str] | None = None) -> _Answer:
     split = urlsplit(bench)
-    connection = http.client.HTTPConnection(split.hostname or "", split.port or 80, timeout=REQUEST_TIMEOUT_S)
+    connection = _connection(bench)
     try:
         connection.request(method, split.path.rstrip("/") + path, body=body, headers=headers or {})
         response = connection.getresponse()

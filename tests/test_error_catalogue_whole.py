@@ -682,7 +682,9 @@ SCANNED_MODULE_COUNT = 65
 # `bench_unreachable` and `remote_artifact_missing`.
 # The plugin's refusal of `server_upgrade` (#1021) writes `upgrade_through_plugin_update`,
 # the 262nd type.
-COLLECTED_TYPE_COUNT = 262
+# The bench listener's TLS refusals (#1057) add `server_tls_required` and `server_tls_unusable`,
+# both written from `agentic_hil.httpserver`: the 263rd and the 264th.
+COLLECTED_TYPE_COUNT = 264
 # A producer is a type together with a function that writes it. A type many
 # functions write, such as `invalid_argument`, keeps its place among the types
 # when one of those functions drops out of the scan, so the type count alone
@@ -784,7 +786,9 @@ COLLECTED_TYPE_COUNT = 262
 # reuses `HardwareCoordinator.standing_incident_refusal()`.
 # The same refusal (#1021) is one more producer: one function in `agentic_hil.upgrade`
 # writes the new type.
-PRODUCER_COUNT = 775
+# The same TLS refusals (#1057) add three producers of their two new types, all in
+# `agentic_hil.httpserver`, so the producer count moves by three.
+PRODUCER_COUNT = 778
 
 
 def pin_problems(inventory: Inventory) -> list[str]:
