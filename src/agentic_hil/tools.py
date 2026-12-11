@@ -3424,14 +3424,14 @@ def listing_hidden_names(config: AgenticHILConfig) -> frozenset[str]:
 
 
 def listing_session_row(config: AgenticHILConfig) -> bool:
-    """Whether the bound probe starts debug sessions this configuration allows."""
+    """Whether the bound probe starts debug sessions this configuration allows.
+
+    Raw debugger commands being allowed is the refusal here, as it is in each
+    backend's own debug permission check: the session tools are not offered."""
     debugger = config.debugger
-    return (
-        debugger is not None
-        and config.probe_allowed()
-        and not debugger.permissions.allow_raw_debugger_commands
-        and configured_opens_debug_sessions(config)
-    )
+    if debugger is None or debugger.permissions.allow_raw_debugger_commands:
+        return False
+    return config.probe_allowed() and configured_opens_debug_sessions(config)
 
 
 def listing_sessionless_symbol_reads(config: AgenticHILConfig) -> bool:
