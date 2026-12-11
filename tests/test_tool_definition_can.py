@@ -48,7 +48,6 @@ from test_can_bridge_contact import RecordingBridge
 from test_can_frame_and_routing import RecordingBus, fake_can_module
 from test_can_participant_sessions import BUS as SHARED_BUS
 from test_can_participant_sessions import SHARES_YAML, SharedFakeParticipant
-from test_mcp_envelope import real_service
 from test_mcp_result_text import assert_table
 from test_tool_descriptions import DESCRIPTION_LIMIT, PROPERTY_DESCRIPTION_LIMIT, property_descriptions
 
@@ -89,8 +88,8 @@ ANNOTATIONS = {
 
 
 def listed_tools(tmp_path: Path) -> dict[str, dict]:
-    """The tool list exactly as a host receives it."""
-    service = real_service(tmp_path)
+    """The tool list exactly as a host receives it, from a configuration with a CAN bus: the CAN tools are listed only then."""
+    service = AgenticHILToolService(load_config(str(write_config(tmp_path, can_buses_yaml=SINGLE_OWNER_YAML))), frontend="mcp")
     try:
         response = handle_mcp_message({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, service)
     finally:

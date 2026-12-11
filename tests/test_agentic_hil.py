@@ -11686,6 +11686,168 @@ def test_mcp_tool_registry_is_consistent(tmp_path: Path) -> None:
         service.close()
 
 
+# The tools a configuration decides on, by family (architecture section 3.1 of
+# the design for #1056). Each listing case names the ones its configuration
+# cannot use. The proof is that the rest of the catalogue, in catalogue order, is
+# listed and nothing else.
+CAN_TOOLS = frozenset({"can_buses_list", "can_session_start", "can_session_stop", "can_send", "can_read"})
+POWER_SUPPLY_TOOLS = frozenset({"power_supply_status", "power_supply_set", "power_supply_output", "power_supply_cycle"})
+SESSION_DEBUG_TOOLS = frozenset(
+    {
+        "debug_start_session",
+        "debug_stop_session",
+        "debug_get_session_status",
+        "debug_set_breakpoint",
+        "debug_list_breakpoints",
+        "debug_clear_breakpoints",
+        "debug_continue",
+        "debug_halt",
+        "debug_get_stop_reason",
+    }
+)
+SYMBOL_DEBUG_TOOLS = frozenset({"debug_symbol_info", "debug_symbol_value", "debug_dump_symbol_ihex"})
+ALL_DEBUG_TOOLS = SESSION_DEBUG_TOOLS | SYMBOL_DEBUG_TOOLS
+# One debugger and one serial port: the configuration the issue measures.
+ONE_PORT_YAML = 'com_ports:\n  dut_uart:\n    device: "COM_TEST"\n    baudrate: 115200\n'
+# The board and MCU of that configuration, and the phrase each of the three tools
+# that act on the board uses for it in contracts.py today.
+BOARD_NAME = "the stm32f446re on the nucleo-f446re"
+BOARD_TOOL_PHRASES = {
+    "probe_target": ("the in-circuit debugger or programmer to the board", "to the stm32f446re on the nucleo-f446re"),
+    "flash_firmware": ("board firmware via a debugger or programmer", BOARD_NAME),
+    "reset_target": ("the board through the in-circuit debugger or programmer", BOARD_NAME),
+}
+# A board name too long for the 400 characters of the three descriptions.
+LONG_BOARD_NAME = "nucleo-f446re-bench-rack-number-42"
+LONG_BOARD_CONTROLLER = "stm32f446re-variant-rev-b"
+TOOLS_LIST_REQUEST = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+
+
+def tools_list(service: AgenticHILToolService | UnprovisionedToolService) -> list[dict]:
+    """The tools a host receives from `tools/list`, answered in process."""
+    response = handle_mcp_message(dict(TOOLS_LIST_REQUEST), service)
+    assert isinstance(response, dict) and "result" in response, response
+    return response["result"]["tools"]
+
+
+def tools_list_size(tools: list[dict]) -> int:
+    """The bytes of a `tools/list` result, counted as the Tool Definition Score counts them."""
+    return len(json.dumps({"tools": tools}, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+
+
+def listed_from_file(config_path: Path) -> list[dict]:
+    service = AgenticHILToolService(load_config(str(config_path)), frontend="mcp")
+    try:
+        return tools_list(service)
+    finally:
+        service.close()
+
+
+def name_the_board(config_path: Path, name: str, controller: str) -> Path:
+    """Give a configuration written by write_config a real board in place of its placeholder target."""
+    skeleton = 'target:\n  name: "example-target"\n  controller: "stm32f4"\n'
+    text = config_path.read_text(encoding="utf-8")
+    assert skeleton in text, text
+    config_path.write_text(text.replace(skeleton, f'target:\n  name: "{name}"\n  controller: "{controller}"\n'), encoding="utf-8")
+    return config_path
+
+
+@pytest.mark.parametrize(
+    ("write_options", "hidden"),
+    [
+        pytest.param({"com_ports_yaml": ONE_PORT_YAML}, CAN_TOOLS | POWER_SUPPLY_TOOLS, id="openocd"),
+        pytest.param(
+            {"debugger_type": "esptool", "com_ports_yaml": ESPTOOL_COM_PORTS_YAML, "com_port": "esp", "flash_address": "0x10000"},
+            CAN_TOOLS | POWER_SUPPLY_TOOLS | ALL_DEBUG_TOOLS,
+            id="esptool",
+        ),
+        pytest.param(
+            {"com_ports_yaml": ONE_PORT_YAML, "permissions": {**DEFAULT_TEST_PERMISSIONS, "allow_raw_debugger_commands": True}},
+            CAN_TOOLS | POWER_SUPPLY_TOOLS | ALL_DEBUG_TOOLS,
+            id="openocd-raw-debugger-commands",
+        ),
+        pytest.param(
+            {"debugger_type": "stlink", "com_ports_yaml": ONE_PORT_YAML},
+            CAN_TOOLS | POWER_SUPPLY_TOOLS | SESSION_DEBUG_TOOLS,
+            id="stlink-without-gdb-server",
+        ),
+    ],
+)
+def test_tools_list_holds_only_the_tools_the_configuration_can_use(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, write_options: dict, hidden: frozenset[str]
+) -> None:
+    # Without this an ST-LINK_gdbserver on the host would give the stlink case its sessions.
+    monkeypatch.setattr("agentic_hil.backends.common.find_st_link_gdb_server", lambda cli: None)
+    assert hidden <= set(MCP_TOOL_NAMES), sorted(hidden - set(MCP_TOOL_NAMES))
+    listed = listed_from_file(write_config(tmp_path, **write_options))
+    if [tool["name"] for tool in listed] != [name for name in MCP_TOOL_NAMES if name not in hidden]:
+        raise AssertionError("tools/list lists tools the configuration cannot use")
+    catalogue = {tool["name"]: tool for tool in MCP_TOOLS}
+    for tool in listed:
+        assert tool == catalogue[tool["name"]], tool["name"]
+
+
+def test_a_tool_the_configuration_hides_still_answers_tools_call_as_before(tmp_path: Path) -> None:
+    config = load_config(str(write_config(tmp_path, com_ports_yaml=ONE_PORT_YAML)))
+    service = AgenticHILToolService(config, frontend="mcp")
+    try:
+        if "power_supply_status" in [tool["name"] for tool in tools_list(service)]:
+            raise AssertionError("tools/list lists power_supply_status without a configured power supply")
+        answer = handle_mcp_message(
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "power_supply_status", "arguments": {"supply_id": "bench"}}},
+            service,
+        )
+    finally:
+        service.close()
+    assert isinstance(answer, dict) and "result" in answer, answer
+    assert answer["result"]["isError"] is True, answer
+    assert answer["result"]["structuredContent"]["error_type"] == "unknown_device", answer
+
+
+def test_tools_list_names_the_configured_board_and_mcu_in_the_board_tools(tmp_path: Path) -> None:
+    catalogue = {tool["name"]: tool for tool in MCP_TOOLS}
+    path = name_the_board(write_config(tmp_path / "bench", com_ports_yaml=ONE_PORT_YAML), "nucleo-f446re", "stm32f446re")
+    listed = {tool["name"]: tool for tool in listed_from_file(path)}
+    expected = {}
+    for name, (generic, named) in BOARD_TOOL_PHRASES.items():
+        assert catalogue[name]["description"].count(generic) == 1, name
+        expected[name] = catalogue[name]["description"].replace(generic, named)
+    if any(listed[name]["description"] != expected[name] for name in BOARD_TOOL_PHRASES):
+        raise AssertionError("tools/list does not name the configured board and MCU in probe_target, flash_firmware and reset_target")
+    for name in BOARD_TOOL_PHRASES:
+        description = listed[name]["description"]
+        assert description.count(BOARD_NAME) == 1, name
+        assert len(description) <= 400, name
+    # A placeholder target, and a board name too long for the 400 characters, keep the generic text.
+    assert len(LONG_BOARD_NAME) + len(LONG_BOARD_CONTROLLER) > 51
+    placeholder = {tool["name"]: tool for tool in listed_from_file(write_config(tmp_path / "placeholder", com_ports_yaml=ONE_PORT_YAML))}
+    overlong_path = name_the_board(write_config(tmp_path / "overlong", com_ports_yaml=ONE_PORT_YAML), LONG_BOARD_NAME, LONG_BOARD_CONTROLLER)
+    overlong = {tool["name"]: tool for tool in listed_from_file(overlong_path)}
+    for generic_listing in (placeholder, overlong):
+        for name in BOARD_TOOL_PHRASES:
+            assert generic_listing[name]["description"] == catalogue[name]["description"], name
+
+
+def test_tools_list_size_is_measured_against_the_unconfigured_baseline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("AGENTIC_HIL_CONFIG", raising=False)
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    unconfigured = UnprovisionedToolService(empty)
+    try:
+        baseline = tools_list(unconfigured)
+    finally:
+        unconfigured.close()
+    if (len(baseline), tools_list_size(baseline)) != (48, 50372):
+        raise AssertionError(
+            f"without a configuration tools/list holds {len(baseline)} tools in {tools_list_size(baseline)} bytes, not 48 tools in 50372 bytes"
+        )
+    configured = listed_from_file(name_the_board(write_config(tmp_path / "bench", com_ports_yaml=ONE_PORT_YAML), "nucleo-f446re", "stm32f446re"))
+    if (len(configured), tools_list_size(configured)) != (39, 39071):
+        raise AssertionError(
+            f"one OpenOCD debugger and one COM port list {len(configured)} tools in {tools_list_size(configured)} bytes, not 39 tools in 39071 bytes"
+        )
+
+
 def test_setup_is_cli_only_and_cannot_be_called_over_mcp(tmp_path: Path) -> None:
     assert "setup" not in MCP_TOOL_NAMES
     config = load_config(str(write_config(tmp_path)))
