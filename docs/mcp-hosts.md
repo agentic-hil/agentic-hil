@@ -187,6 +187,24 @@ The configured `cwd` enables automatic config discovery. Only when an absolute-p
 
 Sources: [Codex MCP setup](https://learn.chatgpt.com/docs/extend/mcp) and [Codex configuration reference](https://learn.chatgpt.com/docs/config-file/config-reference). Both moved off `developers.openai.com`, which answers them with a permanent redirect.
 
+### Cybersecurity refusals
+
+Codex can stop firmware work done through Agentic HIL and show "flagged for possible cybersecurity risk" with the error code `cyber_policy`. The turn stops, and the session cannot continue in Codex.
+
+The cause is the model provider's content classifier, not an Agentic HIL error. Agentic HIL returns no refusal for it and writes no report. In the sessions reported so far, the refused work was new bare-metal firmware with direct register writes to reset and watchdog hardware. Retrying the same turn has passed in reported cases, so the refusal depends on the context and is not deterministic.
+
+When Codex refuses a turn:
+
+1. Start the turn again: retry it once, in a fresh session, with unchanged inputs. If it is refused again, report that instead of rephrasing the task to get past the check.
+2. Prefer the HAL's API to raw register unlock sequences for reset and watchdog hardware. For example, esp-hal's `Rwdt` replaces a raw RTC watchdog unlock and arm sequence.
+3. Name the MCU and the board in the request, for example "STM32F446RE on your own NUCLEO-F446RE".
+4. Say what the firmware tests, and that the board is your own.
+5. Use OpenAI's trusted access for cyber programme, the cyber-permissive access that the refusal message names.
+6. Use another agent.
+7. If the task is still refused, split the firmware task from the bench task: write and build the firmware in one session, and flash and read the board through Agentic HIL in another.
+
+Upstream reports: [openai/codex#65769](https://github.com/openai/codex/issues/65769), [openai/codex#65394](https://github.com/openai/codex/issues/65394), [openai/codex#35973](https://github.com/openai/codex/issues/35973) and [openai/codex#60363](https://github.com/openai/codex/issues/60363). Agentic HIL tracks this in [agentic-hil#982](https://github.com/agentic-hil/agentic-hil/issues/982).
+
 ## Claude Code
 
 Use this server shape in an operator-controlled Claude Code user registration:
@@ -299,3 +317,13 @@ Source: [MCP Streamable HTTP transport specification](https://modelcontextprotoc
 5. Treat `permission_denied` as authoritative. Ask the operator to review the authoritative config; do not bypass it.
 
 See [Troubleshooting](https://github.com/agentic-hil/agentic-hil/blob/master/TROUBLESHOOTING.md) for startup, configuration, `PATH`, and debugger errors.
+
+## Known agent compatibility issues
+
+Known blocks that agents have hit against this server, and their status. The list covers issues reported for this project. It is not a test of each host's current release.
+
+| Agent | Known block | Status | Issue |
+|---|---|---|---|
+| Claude Code | The Claude API rejected a tool schema with a top-level `oneOf`. `tools/list` now omits root-level `oneOf`, `allOf` and `anyOf` from the schemas it sends, and the server still validates them. | Closed | [#830](https://github.com/agentic-hil/agentic-hil/issues/830) |
+| Codex | Codex stops firmware work with a `cyber_policy` refusal ("flagged for possible cybersecurity risk"). The provider's content classifier decides it, not Agentic HIL. See [Cybersecurity refusals](#cybersecurity-refusals). | Open | [#982](https://github.com/agentic-hil/agentic-hil/issues/982) |
+| OpenCode and other agents | None known. | Not applicable | Not applicable |

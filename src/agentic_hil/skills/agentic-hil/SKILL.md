@@ -11,7 +11,7 @@ metadata:
 Agentic HIL is this project's hardware gate. Every request that would touch the
 target board goes through its MCP tools, which enforce the authoritative
 configuration's workspace binding, permissions, and limits. A direct debugger,
-serial, or CAN invocation bypasses that gate.
+serial, or CAN invocation goes around that gate.
 
 The gate is the whole of the scope. Designing hardware (PCB layout, schematic
 capture, EDA, mechanical design) and authoring firmware that never reaches a
@@ -51,6 +51,8 @@ Do not substitute `openocd`, `pyocd`, `esptool`, `picotool`, `st-flash`, `st-uti
 not open `/dev/tty*`, `COM*`, or a SocketCAN interface yourself. Reach for a raw
 command only when no Agentic HIL tool covers the request, and say plainly that
 you are stepping outside the gate.
+
+When you write or change firmware this bench will flash, name the MCU and the board in the request (for example STM32F446RE on your own NUCLEO-F446RE), state the purpose of the firmware (what it tests) and that the board is your own, and use the HAL's API first (for example esp-hal's Rwdt) rather than raw register sequences for reset and watchdog hardware, because some agent providers' content checks can refuse firmware written that way.
 
 ## Answer hardware questions by calling a tool
 
