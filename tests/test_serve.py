@@ -8,12 +8,16 @@ import os
 import re
 import secrets
 import stat
+import subprocess
+import sys
+import threading
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from copy import deepcopy
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import Mock
 
 import pytest
@@ -195,6 +199,80 @@ def test_reissue_keeps_existing_policy_and_a_failed_write_keeps_the_old_file(
         assert failed not in failed_output.out + failed_output.err
         assert failed not in users_path.read_text(encoding="utf-8")
 
+
+# The second issue of the overlap test, run in a process of its own so that what it
+# waits on is the lock held across processes, not one inside the test's process.
+SECOND_ISSUER = """
+import sys
+from agentic_hil import cli
+print("issuing", file=sys.stderr, flush=True)
+sys.exit(cli.entrypoint(["server", "token", "add", sys.argv[1]]))
+"""
+
+
+def test_two_overlapping_issues_for_different_users_keep_both_digests(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1058: two issues for different users that overlap between one's read and its write both stay in the users file.
+
+    The first issue, in this process, is held right after it has read the users
+    file. The second, in another process, starts while it is held. Under the users
+    file's lock the second waits until the first has written and builds on what the
+    first saved; without the lock both would read the same file, and the later
+    write would drop the other user's digest."""
+    shared = job_bench(tmp_path, monkeypatch)
+    monkeypatch.chdir(shared.workspace)
+    users_path = serverusers.users_file_path(shared.config)
+    read_done = threading.Event()
+    release = threading.Event()
+    real_load = serverusers._load
+    issued: list[tuple[str, bool]] = []
+    failures: list[BaseException] = []
+
+    def held_load(path: Path) -> dict[str, Any]:
+        document = real_load(path)
+        if threading.current_thread() is holder and not read_done.is_set():
+            read_done.set()
+            release.wait(60)
+        return document
+
+    def first_issue() -> None:
+        try:
+            issued.append(serverusers.add_token(shared.config, "alice"))
+        except BaseException as error:  # reported by the assertions below
+            failures.append(error)
+
+    monkeypatch.setattr(serverusers, "_load", held_load)
+    holder = threading.Thread(target=first_issue, daemon=True)
+    holder.start()
+    second: subprocess.Popen[str] | None = None
+    try:
+        assert read_done.wait(60), "the first issue never read the users file"
+        second = subprocess.Popen(
+            [sys.executable, "-c", SECOND_ISSUER, "bob"], cwd=shared.workspace,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        assert second.stderr is not None
+        assert second.stderr.readline().strip() == "issuing"
+        # Time for the second issue to reach the users file. Under the lock it waits
+        # there for the first; without it, it reads and writes now.
+        with suppress(subprocess.TimeoutExpired):
+            second.wait(timeout=2)
+    finally:
+        release.set()
+        holder.join(60)
+    out, err = second.communicate(timeout=120)
+
+    assert not holder.is_alive()
+    assert not failures, failures
+    assert second.returncode == 0, out + err
+    saved = yaml.safe_load(users_path.read_text(encoding="utf-8"))
+    assert set(saved["users"]) == {"alice", "bob"}, saved
+    alice_token, replaced = issued[0]
+    assert not replaced
+    assert saved["users"]["alice"]["token_sha256"] == hashlib.sha256(alice_token.encode("utf-8")).hexdigest()
+    bob_digest = saved["users"]["bob"]["token_sha256"]
+    assert [
+        candidate for candidate in issued_tokens_in(out + err) if hashlib.sha256(candidate.encode("utf-8")).hexdigest() == bob_digest
+    ], out + err
 
 def test_serve_refuses_without_server_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     path = isolated_config(tmp_path, monkeypatch)
