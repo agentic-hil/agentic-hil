@@ -25,6 +25,7 @@ import yaml
 from bench_job_fakes import job_bench
 from conftest import write_authoritative_config
 from httpserver_fakes import ScriptedJobService, patch_seam, request, running_http, short_settings, write_users_file
+from support import scaled_time_bound
 
 from agentic_hil import bench, cli, httpserver, serverusers
 from agentic_hil.config import ConfigError
@@ -231,7 +232,7 @@ def test_two_overlapping_issues_for_different_users_keep_both_digests(tmp_path: 
         document = real_load(path)
         if threading.current_thread() is holder and not read_done.is_set():
             read_done.set()
-            release.wait(60)
+            release.wait(scaled_time_bound(60))
         return document
 
     def first_issue() -> None:
@@ -245,7 +246,7 @@ def test_two_overlapping_issues_for_different_users_keep_both_digests(tmp_path: 
     holder.start()
     second: subprocess.Popen[str] | None = None
     try:
-        assert read_done.wait(60), "the first issue never read the users file"
+        assert read_done.wait(scaled_time_bound(60)), "the first issue never read the users file"
         second = subprocess.Popen(
             [sys.executable, "-c", SECOND_ISSUER, "bob"], cwd=shared.workspace,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
@@ -255,11 +256,11 @@ def test_two_overlapping_issues_for_different_users_keep_both_digests(tmp_path: 
         # Time for the second issue to reach the users file. Under the lock it waits
         # there for the first; without it, it reads and writes now.
         with suppress(subprocess.TimeoutExpired):
-            second.wait(timeout=2)
+            second.wait(timeout=scaled_time_bound(2))
     finally:
         release.set()
-        holder.join(60)
-    out, err = second.communicate(timeout=120)
+        holder.join(scaled_time_bound(60))
+    out, err = second.communicate(timeout=scaled_time_bound(120))
 
     assert not holder.is_alive()
     assert not failures, failures
