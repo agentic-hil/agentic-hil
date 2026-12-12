@@ -19,6 +19,8 @@ import defmt_fixtures
 import pytest
 import yaml
 
+from agentic_hil import bench as product_bench
+
 pytest_plugins = ["pytester", "suite_ledger", "tdqs_model_selection"]
 
 DEFMT_BUILD_GROUP = "defmt-firmware-build"
@@ -408,9 +410,69 @@ def _untracked_files(git: str, environment: dict[str, str]) -> frozenset[str]:
     return frozenset(name for name in listed.stdout.decode("utf-8", errors="replace").split("\0") if name)
 
 
+# The machine device-lock directory comes out of a run as it went in (#1081). Its files are the bench's real holds, and
+# a test that leaves one there has held a board another run may be waiting for. It is listed when the controller
+# process starts and again when it finishes, as the working tree is (#544). A name that appeared in between fails a run
+# that passed, and the report gives the label of the holder record beside it. Nothing is deleted. Workers and sessions a
+# test starts are not listed, for the reasons the tree check gives.
+MACHINE_LOCKS_AT_START = pytest.StashKey[frozenset[str]]()
+MACHINE_LOCKS_NOT_CHECKED = pytest.StashKey[str]()
+
+
+def _names_in_machine_directory() -> frozenset[str]:
+    with os.scandir(PRODUCT_MACHINE_DEVICE_LOCK_ROOT) as entries:
+        return frozenset(entry.name for entry in entries)
+
+
+def _machine_lock_holder(name: str) -> str:
+    """The label of the holder record beside a lock file, for the report."""
+    digest = name.split(".", 1)[0]
+    try:
+        record = json.loads((PRODUCT_MACHINE_DEVICE_LOCK_ROOT / f"{digest}.holder.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "no readable holder record"
+    owner = record.get("owner") if isinstance(record, dict) else None
+    label = owner.get("label") if isinstance(owner, dict) else None
+    return str(label) if label else "a holder with no label"
+
+
+def _list_machine_device_locks_at_start(config: pytest.Config) -> None:
+    if hasattr(config, "workerinput") or "PYTEST_CURRENT_TEST" in os.environ:
+        return
+    try:
+        if not PRODUCT_MACHINE_DEVICE_LOCK_ROOT.is_dir():
+            return
+        names = _names_in_machine_directory()
+    except OSError as error:
+        config.stash[MACHINE_LOCKS_NOT_CHECKED] = str(error)
+        return
+    config.stash[MACHINE_LOCKS_AT_START] = names
+
+
+def _machine_lock_summary_at_end(config: pytest.Config) -> tuple[list[str], list[str]]:
+    """What the run says about the machine device-lock directory, and the names a test left in it (they fail a passing run)."""
+    if MACHINE_LOCKS_NOT_CHECKED in config.stash:
+        reason = config.stash[MACHINE_LOCKS_NOT_CHECKED]
+        return [f"The machine device-lock directory {PRODUCT_MACHINE_DEVICE_LOCK_ROOT} was not checked: {reason}"], []
+    if MACHINE_LOCKS_AT_START not in config.stash:
+        return [], []
+    before = config.stash[MACHINE_LOCKS_AT_START]
+    try:
+        after = _names_in_machine_directory()
+    except OSError as error:
+        return [f"The machine device-lock directory {PRODUCT_MACHINE_DEVICE_LOCK_ROOT} was not checked when the run finished: {error}"], []
+    left = sorted(after - before)
+    lines = [f"The machine device-lock directory {PRODUCT_MACHINE_DEVICE_LOCK_ROOT}: {len(before)} files before the run, {len(after)} after."]
+    if left:
+        lines.append("New since the run started, and left in the machine device-lock directory, with the label of each holder record:")
+        lines.extend(f"  {name} (held by {_machine_lock_holder(name)})" for name in left)
+    return lines, left
+
+
 @pytest.hookimpl(tryfirst=True)
 def pytest_sessionstart(session: pytest.Session) -> None:
     """List the tree before any test runs, and before xdist starts a worker that could write into it."""
+    _list_machine_device_locks_at_start(session.config)
     if hasattr(session.config, "workerinput") or "PYTEST_CURRENT_TEST" in os.environ or not (ROOT / ".git").exists():
         return
     git = shutil.which("git")
@@ -472,7 +534,14 @@ def pytest_sessionfinish(session: pytest.Session) -> Generator[None, object, obj
             reporter.write_line(f"New since the run started, untracked, not ignored, and left in place in {ROOT}:")
             for name in new:
                 reporter.write_line(f"  {name}")
-    if new and session.exitstatus == pytest.ExitCode.OK:
+    machine_lines, machine_left = _machine_lock_summary_at_end(config)
+    if reporter is not None and machine_lines:
+        reporter.write_line("")
+        if machine_left:
+            reporter.write_sep("=", "a test left files in the machine device-lock directory", red=True)
+        for line in machine_lines:
+            reporter.write_line(line)
+    if (new or machine_left) and session.exitstatus == pytest.ExitCode.OK:
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
     return result
 
@@ -542,6 +611,8 @@ def isolated_config_environment(
     # the same everywhere and is nobody's terminal.
     isolation.setenv("COLUMNS", "88")
     isolation.setenv("LINES", "24")
+    # The machine device-lock root goes on this instance too, so a test's `monkeypatch.undo()` cannot give it back (#1081).
+    _no_host_machine_device_locks(isolation)
     isolation.delenv("AGENTIC_HIL_CONFIG", raising=False)
     return config_root
 
@@ -673,29 +744,51 @@ def _no_host_stlink_server(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("agentic_hil.backends.stlink.STLINK_SERVER_PORT", port)
 
 
-@pytest.fixture(autouse=True)
-def _no_host_machine_device_locks(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The product finds no machine device-lock directory on the machine running the suite.
+# The root the suite hands its own process and every child it starts. It names no directory, so a lock taken under it
+# goes to the account's home, which each test sandboxes (#1081).
+SUITE_MACHINE_DEVICE_LOCK_ROOT = Path("/nonexistent-agentic-hil-suite/device-locks")
+MACHINE_DEVICE_LOCK_ROOT_VARIABLE = "AGENTIC_HIL_TEST_MACHINE_DEVICE_LOCK_ROOT"
+CHILD_SITE = ROOT / "tests" / "child_site"
+# The product's machine directory as this module found it, before any fixture or test can move it.
+PRODUCT_MACHINE_DEVICE_LOCK_ROOT = Path(product_bench.MACHINE_DEVICE_LOCK_ROOT)
+
+
+def _no_host_machine_device_locks(isolation: pytest.MonkeyPatch) -> None:
+    """The product finds no machine device-lock directory in any process the suite runs (#1077, #1081).
 
     On Linux, `/var/lib/agentic-hil/device-locks` takes every account's device
-    locks where an administrator created it (#777). On a bench that has one,
-    every test's locks would otherwise be taken there beside the bench's real
-    holds, and a test that looks for its locks under its sandboxed home would
-    fail there alone. In this process only: a child the suite starts on such a
-    machine finds the real directory, which is the one it would have to
-    serialise against anyway. Two kinds of child are the exception, and each is
-    given this value through AGENTIC_HIL_TEST_MACHINE_DEVICE_LOCK_ROOT, so it
-    takes its locks where the test that started it looks (#1077). The first is a
-    child started with WORKER_SITECUSTOMIZE on its PYTHONPATH: the detached
-    worker and the other children of a `bench_workspace` test, such as the fake
-    debugger processes, and the doctor child that `doctor_command` starts. The
-    second is the lease-holder child of `_held_in_child` in
-    tests/test_concurrent_bench_jobs.py, which reads the variable in its
-    `__main__` block without that bootstrap. The server-job workers that
-    `_install_worker_fakes` prepares keep a root of their own under their signal
-    directory, and this value does not reach them. A test about the machine
-    directory patches this name itself, after this one."""
-    monkeypatch.setattr("agentic_hil.bench.MACHINE_DEVICE_LOCK_ROOT", Path("/nonexistent-agentic-hil-suite/device-locks"))
+    locks where an administrator created it (#777). On a bench that has one, a
+    lock the suite took there would sit beside the bench's real holds, and a
+    test that looks for its locks under its sandboxed home would not see a hold
+    a child had taken there. So the root the product reads is pointed, in the
+    test process and in every child it starts, at a path that does not exist,
+    and the product then resolves to the account's home, which each test
+    sandboxes. The rule has four parts:
+
+    - The redirect is set on the isolation's own MonkeyPatch, the one that
+      `isolated_config_environment` owns, so `monkeypatch.undo()` in a test body
+      cannot revert it.
+    - Every child the suite starts inherits AGENTIC_HIL_TEST_MACHINE_DEVICE_LOCK_ROOT,
+      and tests/child_site on PYTHONPATH applies it lazily, once agentic_hil.bench
+      has been imported, so the child takes its locks where the test that started
+      it looks.
+    - A child whose PYTHONPATH a test replaces cannot reach tests/child_site, so
+      its own bootstrap applies the variable: `_install_child_fakes` in
+      tests/test_server_jobs.py does this for every child built on it, and the
+      `__main__` block of the `_held_in_child` child in
+      tests/test_concurrent_bench_jobs.py does it for that one.
+    - The bench tier (tests/bench) removes the variable on purpose, so its
+      commands keep the machine-wide locks a board needs. The session fails a run
+      that leaves a file in the machine directory, and names the file by the
+      label of its holder record.
+
+    A test about the machine directory patches the product's name itself, after
+    this helper, through its own `monkeypatch`.
+    """
+    isolation.setattr(product_bench, "MACHINE_DEVICE_LOCK_ROOT", SUITE_MACHINE_DEVICE_LOCK_ROOT)
+    isolation.setenv(MACHINE_DEVICE_LOCK_ROOT_VARIABLE, str(SUITE_MACHINE_DEVICE_LOCK_ROOT))
+    inherited = os.environ.get("PYTHONPATH", "")
+    isolation.setenv("PYTHONPATH", os.pathsep.join(part for part in (str(CHILD_SITE), inherited) if part))
 
 
 @pytest.fixture(autouse=True)
