@@ -144,6 +144,44 @@ def _clean_up_sandbox_root() -> Iterator[None]:
     shutil.rmtree(SANDBOX_ROOT, ignore_errors=True)
 
 
+def stop_multiprocessing_resource_tracker() -> None:
+    """Stop the resource tracker this process started, and wait until it has exited.
+
+    Spawning a process, or creating a lock or an event for one, makes the
+    interpreter start a resource tracker: a helper that exits only once this
+    process has closed its end of its pipe, which happens after the session has
+    ended. So it outlives the command that ran the suite by a moment, and a gate
+    that waits for every process of that command's group to end finds it (#1077).
+    Stopped here, at the end of the session, it is gone before the process exits.
+    A session that never started one has nothing to stop. The module's state is
+    read with lookups that tolerate its absence, and Windows keeps none of it, so
+    an interpreter that arranges its tracker differently is left as it is."""
+    from multiprocessing import resource_tracker
+
+    tracker = getattr(resource_tracker, "_resource_tracker", None)
+    if tracker is None or os.name == "nt":
+        return
+    with getattr(tracker, "_lock", None) or threading.Lock():
+        fd = getattr(tracker, "_fd", None)
+        pid = getattr(tracker, "_pid", None)
+        if fd is None or pid is None:
+            return
+        tracker._fd = None
+        tracker._pid = None
+        os.close(fd)
+        with suppress(ChildProcessError):
+            os.waitpid(pid, 0)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _stop_the_resource_tracker_before_the_session_ends() -> Iterator[None]:
+    """Stop the resource tracker a spawn-context test started, before the process exits.
+
+    See stop_multiprocessing_resource_tracker for why it has to be gone by then."""
+    yield
+    stop_multiprocessing_resource_tracker()
+
+
 def sweep_stale_sandbox_roots(now: float | None = None) -> list[Path]:
     """Remove sandbox roots no session has touched in STALE_SANDBOX_AGE_S.
 
@@ -645,8 +683,18 @@ def _no_host_machine_device_locks(monkeypatch: pytest.MonkeyPatch) -> None:
     holds, and a test that looks for its locks under its sandboxed home would
     fail there alone. In this process only: a child the suite starts on such a
     machine finds the real directory, which is the one it would have to
-    serialise against anyway. A test about the machine directory patches this
-    name itself, after this one."""
+    serialise against anyway. Two kinds of child are the exception, and each is
+    given this value through AGENTIC_HIL_TEST_MACHINE_DEVICE_LOCK_ROOT, so it
+    takes its locks where the test that started it looks (#1077). The first is a
+    child started with WORKER_SITECUSTOMIZE on its PYTHONPATH: the detached
+    worker and the other children of a `bench_workspace` test, such as the fake
+    debugger processes, and the doctor child that `doctor_command` starts. The
+    second is the lease-holder child of `_held_in_child` in
+    tests/test_concurrent_bench_jobs.py, which reads the variable in its
+    `__main__` block without that bootstrap. The server-job workers that
+    `_install_worker_fakes` prepares keep a root of their own under their signal
+    directory, and this value does not reach them. A test about the machine
+    directory patches this name itself, after this one."""
     monkeypatch.setattr("agentic_hil.bench.MACHINE_DEVICE_LOCK_ROOT", Path("/nonexistent-agentic-hil-suite/device-locks"))
 
 
