@@ -1885,3 +1885,41 @@ def test_a_meaning_that_says_each_refusal_carries_its_fields_another_way_passes(
 
     rows = ((restated,) for restated in sorted(MCP_RESTATED))
     assert_table(rows, check_row)
+
+
+def test_the_catalogue_uses_neutral_engineering_terms() -> None:
+    """No error-catalogue entry says what a classifier reads as offensive security.
+
+    Every text an entry carries reaches an agent in a refusal or a reference
+    resource: its meaning, its ordered steps, its wrong fixes and its command-line
+    steps. The test reads src/agentic_hil/knowledge.py as source and takes the
+    ERROR_CATALOGUE literal from it. It collects every string in the entries and,
+    for each module-level name an entry uses, every string in that name's value,
+    so a shared constant cannot carry a term into an entry unseen. The strings are
+    held, unformatted, to the terms the skill is held to, so a placeholder cannot
+    hide a word.
+    """
+    tree = ast.parse((Path(__file__).resolve().parents[1] / "src" / "agentic_hil" / "knowledge.py").read_text(encoding="utf-8"))
+    module_values: dict[str, ast.expr] = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    module_values[target.id] = node.value
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
+            module_values[node.target.id] = node.value
+    catalogue = module_values.get("ERROR_CATALOGUE")
+    assert isinstance(catalogue, ast.Dict), "src/agentic_hil/knowledge.py has no ERROR_CATALOGUE literal"
+    texts: list[str] = []
+    pending: list[ast.AST] = list(catalogue.values)
+    followed: set[str] = set()
+    while pending:
+        for part in ast.walk(pending.pop()):
+            if isinstance(part, ast.Constant) and isinstance(part.value, str):
+                texts.append(part.value)
+            elif isinstance(part, ast.Name) and part.id in module_values and part.id not in followed:
+                followed.add(part.id)
+                pending.append(module_values[part.id])
+    forbidden = ("bypass", "attack", "exploit", "memory dump", "dump memory")
+    if any(term in text.lower() for text in texts for term in forbidden):
+        raise AssertionError("the error catalogue still uses offensive-security wording")

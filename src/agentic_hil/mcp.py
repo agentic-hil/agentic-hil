@@ -39,7 +39,7 @@ SERVER_INSTRUCTIONS = (
     "them, before reaching for a shell.\n"
     "Never substitute openocd, pyocd, esptool, st-flash, st-info, st-util, JLinkExe, gdb, screen, minicom, picocom, cansend, "
     "candump, a Makefile target that runs one of them, or direct access to /dev/tty*, COM* or a SocketCAN interface: "
-    "they bypass the policy these tools enforce, and the operator cannot audit them.\n"
+    "they go around the policy these tools enforce, and the operator cannot audit them.\n"
     "A permission_denied result is the answer: report the denied permission and stop. Never edit the authoritative "
     "configuration to grant yourself a permission (it belongs to the operator), and never carry out the action "
     "another way.\n"
