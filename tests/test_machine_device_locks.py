@@ -9,6 +9,7 @@ refused rather than kept in a home where no other account looks.
 from __future__ import annotations
 
 import ast
+import json
 import os
 import signal
 import stat
@@ -20,17 +21,30 @@ from pathlib import Path
 import pytest
 import yaml
 from support import scaled_time_bound
+from test_can_broker import reaped_brokers, shared_config  # noqa: F401  (fixture)
 from test_device_access import a_bench_bound_to_the_recorded_probe_and_port
 
 from agentic_hil import bench as bench_module
 from agentic_hil.backends import stlink_server
 from agentic_hil.bench import BenchMutex, DeviceBusyError, device_lock_root, resource_digest
+from agentic_hil.can import CanBusService
+from agentic_hil.canbroker import (
+    ParticipantError,
+    attach_participant,
+    authkey_path,
+    broker_log_path,
+    bus_lock_key,
+    descriptor_path,
+    read_descriptor,
+)
 from agentic_hil.cli import DOCTOR_DEVICE_LOCKS_FINDING, DOCTOR_FINDINGS_SETUP_KEEPS, doctor
 from agentic_hil.config import ConfigError
 from agentic_hil.knowledge import remediation_fields
 
 BOARD = "physical:shared-bench-board"
 UNUSABLE = "device_lock_root_unusable"
+MACHINE_DEVICE_LOCK_ROOT_VARIABLE = "AGENTIC_HIL_TEST_MACHINE_DEVICE_LOCK_ROOT"
+MACHINE_DIRECTORY = "/var/lib/agentic-hil/device-locks"
 
 ON_LINUX = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the machine directory is a Linux feature; elsewhere the home directory stays")
 NOT_ROOT = pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="root may enter a directory whatever its mode says")
@@ -407,4 +421,109 @@ def test_the_suites_device_lock_rule_is_stated_in_the_conftest_docstring() -> No
     if any(text not in docstring for text in required) or "_install_worker_fakes" in docstring:
         raise AssertionError(
             "the docstring of _no_host_machine_device_locks does not state the suite's device-lock rule"
+        )
+
+
+@ON_LINUX
+@pytest.mark.usefixtures("reaped_brokers")
+@pytest.mark.parametrize("root", [pytest.param("machine", id="machine"), pytest.param("home", id="home")])
+def test_a_can_session_attaches_and_its_broker_publishes_beside_the_bus_lock(
+    root: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    machine_root: Path,
+) -> None:
+    """A CAN session starts its broker beside the bus lock it holds, under the machine directory or the home one (#1080).
+
+    Under the machine directory the broker runs as an account that cannot create a
+    directory in the machine directory's parent, which belongs to the administrator,
+    so the broker publishes into the lock root itself.
+    """
+    lock_root = home_locks()
+    if root == "machine":
+        lock_root = machine_root
+        shared(machine_root)
+        monkeypatch.setenv(MACHINE_DEVICE_LOCK_ROOT_VARIABLE, str(machine_root))
+        os.chmod(machine_root.parent, 0o555)
+    previous_umask = os.umask(0o077)
+    try:
+        assert device_lock_root() == lock_root
+        config = shared_config(tmp_path, monkeypatch)
+        bus_key = bus_lock_key(config, "bench")
+        service = CanBusService(config)
+        try:
+            opened = service.session_start("bench", False, "alpha")
+            assert opened["ok"] is True, opened
+            assert f"{resource_digest(bus_key)}.lock" in lock_files(lock_root), lock_files(lock_root)
+            descriptor = descriptor_path(bus_key, lock_root)
+            if descriptor.parent != lock_root:
+                raise AssertionError("the CAN broker did not publish beside its bus lock")
+            broker = read_descriptor(bus_key, lock_root)
+            assert broker is not None and broker.pid > 0, broker
+            holder = json.loads((lock_root / f"{resource_digest(bus_key)}.holder.json").read_text(encoding="utf-8"))
+            assert holder["owner"]["pid"] == broker.pid, "the process holding the bus lock is the broker that published itself"
+            assert mode_of(authkey_path(bus_key, lock_root)) == 0o600
+            if root == "machine":
+                assert mode_of(broker_log_path(bus_key, lock_root)) == 0o660
+        finally:
+            service.close()
+    finally:
+        if root == "machine":
+            os.chmod(machine_root.parent, 0o755)
+        os.umask(previous_umask)
+
+
+@ON_LINUX
+@pytest.mark.usefixtures("reaped_brokers")
+def test_a_bus_held_by_another_accounts_broker_is_refused_as_busy_naming_it(
+    machine_root: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A run of another account is refused as busy on a bus whose broker another account started, and named (#1080).
+
+    The other account is simulated in this process: the one attach that is its runs
+    while the effective uid answers for a different account. The broker and its
+    holder record stay this account's, as they would be on a shared machine.
+    """
+    shared(machine_root)
+    monkeypatch.setenv(MACHINE_DEVICE_LOCK_ROOT_VARIABLE, str(machine_root))
+    config = shared_config(tmp_path, monkeypatch)
+    alpha = attach_participant(config, "bench", "alpha")
+    try:
+        other_account = os.geteuid() + 1
+        with monkeypatch.context() as patched:
+            patched.setattr(os, "geteuid", lambda: other_account)
+            try:
+                beta = attach_participant(config, "bench", "beta")
+            except ParticipantError as error:
+                refusal = error.result
+            else:
+                beta.detach()
+                raise AssertionError("a bus held by another account's CAN broker was joined instead of refused")
+        assert refusal["error_type"] == "device_busy", refusal
+        assert refusal["held_by_another_account"] is True, refusal
+        assert refusal["holder"]["pid"] == alpha.broker_pid, refusal
+        assert "another account" in refusal["summary"], refusal["summary"]
+    finally:
+        alpha.detach()
+
+
+def paragraph_says_where_brokers_publish(text: str) -> bool:
+    """Whether a paragraph of a document says a CAN broker publishes its files in the machine directory."""
+    return any(
+        "broker" in paragraph.lower() and "publish" in paragraph.lower() and MACHINE_DIRECTORY in paragraph
+        for paragraph in text.split("\n\n")
+    )
+
+
+def test_the_bench_battery_guide_and_the_setup_text_say_where_can_brokers_publish() -> None:
+    """The bench battery guide and the troubleshooting setup text say where a CAN broker publishes its files (#1080)."""
+    repository = Path(__file__).resolve().parents[1]
+    # Every declared source is read before any is judged: a test that stops at the first
+    # document it finds short leaves the others unread.
+    texts = [(repository / relative).read_text(encoding="utf-8") for relative in ("TROUBLESHOOTING.md", "docs/bench-battery.md")]
+    if not all(paragraph_says_where_brokers_publish(text) for text in texts):
+        raise AssertionError(
+            "the bench-battery guide and the machine directory setup text do not say where CAN brokers publish"
         )

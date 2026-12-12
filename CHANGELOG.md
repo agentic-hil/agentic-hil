@@ -26,6 +26,7 @@ The format is based on Keep a Changelog, and this project follows Semantic Versi
 
 ### Fixed
 
+- Start a CAN broker on a Linux machine with the machine-wide device-lock directory. Brokers now publish their files in the device-lock directory itself, beside the bus lock they hold, so they no longer need `/var/lib/agentic-hil/can-brokers`, which an unprivileged bench account cannot create. A bus held by another account is refused as `device_busy`, naming the holder, instead of as a permission error. (#1080)
 - Keep device holds visible in the bench server's HTTP and MCP reads from job dispatch until the scheduler records the end, including for jobs on shared CAN buses. (#937)
 - Required CI checks that the release Python on Linux x86_64 can download wheels matching the hashes in `requirements/sbom.txt`. This catches dependency updates that fold the rpds-py split before publishing to PyPI. (#929)
 - `server_upgrade` on a server the Claude Code plugin started installs nothing and answers `upgrade_through_plugin_update`: the plugin runs the copy bundled in its own folder, which changes only when the plugin itself is updated. The earlier answer downloaded a release into the plugin's private environment and reported a restart that never loaded it. (#1021)
