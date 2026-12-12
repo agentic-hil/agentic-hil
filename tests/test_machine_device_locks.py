@@ -424,6 +424,35 @@ def test_the_suites_device_lock_rule_is_stated_in_the_conftest_docstring() -> No
         )
 
 
+def test_a_child_started_outside_the_checkout_imports_the_test_processs_agentic_hil(tmp_path: Path) -> None:
+    """A child the suite starts from another working directory imports agentic_hil from this process's source (#1086).
+
+    With `PYTHONPATH=src` inherited, the entry resolves against the directory the suite started in, not the child's.
+    """
+    from conftest import absolute_python_path
+
+    import agentic_hil
+
+    repository = Path(__file__).resolve().parents[1]
+    outside = tmp_path / "outside-the-checkout"
+    outside.mkdir()
+    probe = [sys.executable, "-c", "import agentic_hil; print(agentic_hil.__file__)"]
+
+    def child_import(environment: dict[str, str]) -> Path:
+        result = subprocess.run(
+            probe, cwd=outside, env=environment, capture_output=True, text=True,
+            timeout=scaled_time_bound(60), check=False,
+        )
+        assert result.returncode == 0, result.stderr
+        return Path(result.stdout.strip()).resolve()
+
+    relative = {**os.environ, "PYTHONPATH": absolute_python_path("src", repository)}
+    if child_import(relative) != (repository / "src" / "agentic_hil" / "__init__.py").resolve():
+        raise AssertionError("a child started outside the checkout did not import agentic_hil from the source tree")
+    if child_import(dict(os.environ)) != Path(agentic_hil.__file__).resolve():
+        raise AssertionError("a child the suite starts imported a different agentic_hil than the test process")
+
+
 @ON_LINUX
 @pytest.mark.usefixtures("reaped_brokers")
 @pytest.mark.parametrize("root", [pytest.param("machine", id="machine"), pytest.param("home", id="home")])
