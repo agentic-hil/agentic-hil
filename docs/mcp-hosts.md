@@ -185,6 +185,8 @@ enabled = true
 
 The configured `cwd` enables automatic config discovery. Only when an absolute-path override is required, start Codex with `AGENTIC_HIL_CONFIG` set and add `env_vars = ["AGENTIC_HIL_CONFIG"]` to the table: Codex starts a stdio server with a default set of variables such as `PATH` and `HOME` and the ones `env_vars` names, so an override it merely inherited never reaches the server. Project-scoped configuration is unnecessary for this registration.
 
+Non-interactive Codex needs one more key in that table. Under `codex exec -a never`, Codex refuses every Agentic HIL tool call that needs an approval, flashing among them, so the session ends without touching the board. Add `default_tools_approval_mode = "approve"` to the `[mcp_servers.agentic-hil]` table for that use. Codex then runs Agentic HIL tools without asking, so the bench permissions in the Agentic HIL configuration are the only gate. Interactive Codex keeps asking while the key is absent and does not need it. The key applies to every Codex session that reads this table, so weigh that before adding it to a table that interactive sessions also use.
+
 Sources: [Codex MCP setup](https://learn.chatgpt.com/docs/extend/mcp) and [Codex configuration reference](https://learn.chatgpt.com/docs/config-file/config-reference). Both moved off `developers.openai.com`, which answers them with a permanent redirect.
 
 ### Cybersecurity refusals
