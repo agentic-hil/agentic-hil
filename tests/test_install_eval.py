@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import stat
@@ -17,10 +18,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from conftest import write_authoritative_config
 from parameter_rows import check_parameter_rows, parameter_rows
 from support import scaled_time_bound
 
-from evals.install import bench_openocd, guard, refresh_login, scrub_credentials
+import agentic_hil
+from evals.install import bench_openocd, guard, refresh_login, scrub_credentials, verifier
 from evals.install import runner as install_runner
 from evals.install.adapters import adapter_for, build_agent_command
 from evals.install.config import CredentialFile, Job, load_case, load_matrix
@@ -2505,3 +2508,106 @@ def test_independent_success_predicate(tmp_path: Path) -> None:
         ({"hardware_state": "unknown"}, False),
     ], multiple=True, ids=['patch0-True', 'patch1-False', 'patch2-False', 'patch3-False', 'patch4-False', 'patch5-False', 'patch6-False', 'patch7-False', 'patch8-False'])
     check_parameter_rows(tmp_path, rows, check_row)
+
+
+def _contract_target(expected_version: str) -> dict[str, Any]:
+    """The shipped tool contract as a target revision states it, with its digest."""
+    names = install_runner.expected_mcp_tools(REPOSITORY_ROOT)
+    return {
+        "expected_version": expected_version,
+        "expected_mcp_tools": names,
+        "expected_mcp_tools_digest": hashlib.sha256(("\n".join(names) + "\n").encode("utf-8")).hexdigest(),
+    }
+
+
+def _listed_tool(name: str, *, annotated: bool = True) -> dict[str, Any]:
+    entry: dict[str, Any] = {"name": name, "description": name, "inputSchema": {"type": "object"}}
+    if annotated:
+        entry["annotations"] = {"title": name}
+    return entry
+
+
+def _inherited_environment(config: Path | None = None, *, config_home: Path | None = None) -> dict[str, str]:
+    """`trusted_environment` as this host has it, for a stand-in server that needs nothing from the container."""
+    return dict(os.environ)
+
+
+def test_the_tool_list_check_accepts_the_part_of_the_contract_a_configured_server_lists(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The real server of this tree, configured the way an install configures it: no CAN
+    # bus and no power supply, so the tools those need are not listed.
+    workspace = tmp_path / "workspace"
+    write_authoritative_config(workspace, monkeypatch)
+    target = _contract_target(agentic_hil.__version__)
+    contract = set(target["expected_mcp_tools"])
+    source = str(REPOSITORY_ROOT / "src")
+
+    def configured_environment(config: Path | None = None, *, config_home: Path | None = None) -> dict[str, str]:
+        # The child starts in the workspace, where a relative `src` does not resolve, so
+        # the absolute one goes first. The inherited PYTHONPATH keeps tests/child_site.
+        environment = dict(os.environ)
+        inherited = environment.get("PYTHONPATH", "")
+        environment["PYTHONPATH"] = os.pathsep.join(part for part in (source, inherited) if part)
+        return environment
+
+    listed: list[set[str]] = []
+    real_mcp_probe = verifier.mcp_probe
+
+    def recording_mcp_probe(
+        arguments: list[str], cwd: Path, config_home: Path | None = None
+    ) -> tuple[dict[str, Any], set[str], list[str]]:
+        initialized, names, unannotated = real_mcp_probe(arguments, cwd, config_home)
+        listed.append(names)
+        return initialized, names, unannotated
+
+    monkeypatch.setattr(verifier, "trusted_command", lambda arguments: [sys.executable, "-m", "agentic_hil", *arguments])
+    monkeypatch.setattr(verifier, "trusted_environment", configured_environment)
+    monkeypatch.setattr(verifier, "RESPONSE_TIMEOUT_SECONDS", scaled_time_bound(60.0))
+    monkeypatch.setattr(verifier, "mcp_probe", recording_mcp_probe)
+
+    ok, detail = verifier.mcp_tool_list_succeeds(target, workspace, None)
+
+    assert ok, detail
+    assert listed, "the check never asked the server for its tools"
+    # A strict subset: a server that listed the whole contract would prove nothing about a configured one.
+    assert listed[-1] and listed[-1] < contract, sorted(listed[-1])
+
+
+@pytest.mark.parametrize("defect", ["outside_name", "empty", "unannotated"])
+def test_the_tool_list_check_rejects_what_the_contract_does_not_allow(
+    defect: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A stand-in server, so each row changes one thing about the list and nothing else.
+    target = _contract_target("0.0.0-fake")
+    contract = target["expected_mcp_tools"]
+    if defect == "outside_name":
+        tools = [_listed_tool(name) for name in contract] + [_listed_tool("tool_outside_the_contract")]
+    elif defect == "empty":
+        tools = []
+    else:
+        # The configured subset, with probe_target arriving without annotations.
+        tools = [
+            _listed_tool(name, annotated=name != "probe_target")
+            for name in contract
+            if not name.startswith("can_")
+        ]
+    manifest = tmp_path / "tools.json"
+    manifest.write_text(json.dumps(tools), encoding="utf-8")
+    stand_in = REPOSITORY_ROOT / "tests" / "fixtures" / "fake_mcp_server.py"
+    # The stand-in takes its tool list from its first argument. The probe's "mcp-stdio"
+    # must not reach it, or the stand-in would read it as the server's name.
+    monkeypatch.setattr(
+        verifier, "trusted_command", lambda arguments: [sys.executable, str(stand_in), str(manifest)]
+    )
+    monkeypatch.setattr(verifier, "trusted_environment", _inherited_environment)
+
+    ok, detail = verifier.mcp_tool_list_succeeds(target, tmp_path, None)
+
+    assert not ok, detail
+    expected_in_detail = {
+        "outside_name": "tool_outside_the_contract",
+        "empty": "tools=0",
+        "unannotated": "tools without annotations=['probe_target']",
+    }[defect]
+    assert expected_in_detail in detail, detail
