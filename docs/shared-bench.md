@@ -23,6 +23,9 @@ version: 4
 server:
   job_root: /var/lib/agentic-hil/jobs
   listen: 0.0.0.0:8765
+  tls:
+    cert_file: /etc/agentic-hil/bench.pem
+    key_file: /etc/agentic-hil/bench.key
   allowed_networks: [192.168.1.0/24]
   hostnames: [bench.example]
 ```
@@ -41,6 +44,16 @@ as `192.168.1.20:8765`, or on `0.0.0.0`, which is every IPv4 address of the
 machine. `listen` takes an IPv4 address and nothing else: a name would be
 resolved to whatever it resolves to at startup, so a name or an IPv6 address is
 refused when the server starts.
+
+A listener on any address other than loopback serves TLS, and `server.tls` names
+its certificate and key: `cert_file`, a PEM certificate or chain, and `key_file`,
+its PEM private key without a passphrase. The server loads both with Python's
+standard `ssl` module before it opens the job service or binds the port. Without
+them, or when they cannot be read or do not belong together, `agentic-hil serve`
+refuses to start and says why (`server_tls_required` or `server_tls_unusable`).
+Loopback may use `server.tls` too. The certificate has to name the address clients
+reach the bench by: an IPv4 address in its subject alternative names, such as
+`192.168.1.20`, or a DNS name.
 
 Three checks decide who is answered, and each reads what the connection itself
 says rather than anything a request claims about itself:
@@ -68,6 +81,27 @@ how long a job waits for its artifacts, `max_job_runtime_s` for one run, how lon
 a job may wait in the queue, and how many jobs one submitter may have waiting or
 running. All server settings are read at startup, so a change to them takes a
 restart.
+
+### Behind a reverse proxy
+
+A reverse proxy can end TLS instead of the bench. Keep `listen` on 127.0.0.1, name
+the proxy's public address in `server.public_url` with `https://`, and list its
+name in `hostnames`:
+
+```yaml
+server:
+  listen: 127.0.0.1:8765
+  public_url: https://bench.example
+  hostnames: [bench.example]
+```
+
+The proxy forwards the request's `Host` header without a port, so the name passes
+the Host rule, and the links the bench writes, the upload command and the report
+links, use `public_url`. Every request the proxy forwards arrives from 127.0.0.1,
+so `allowed_networks` no longer tells submitters apart, and a drain or recover
+request reaches the bench from any client the proxy serves. The proxy therefore
+has to limit who reaches it, the way a firewall would, and must not forward
+`/v1/devices/<name>/drain` or `/v1/devices/<name>/recover`.
 
 ## The queue
 
@@ -120,10 +154,14 @@ only to a client connected from 127.0.0.1, that is from the bench machine
 itself over loopback:
 
 ```bash
-curl -X POST http://127.0.0.1:8765/v1/devices/dut/drain
-curl -X POST -d '{"operator_statement": "Board power-cycled and checked by hand."}' \
-  http://127.0.0.1:8765/v1/devices/dut/recover
+curl --cacert bench-ca.pem -X POST https://127.0.0.1:8765/v1/devices/dut/drain
+curl --cacert bench-ca.pem -X POST -d '{"operator_statement": "Board power-cycled and checked by hand."}' \
+  https://127.0.0.1:8765/v1/devices/dut/recover
 ```
+
+On a listener with `server.tls`, these calls use `https://`, and the certificate
+has to name 127.0.0.1 for `curl` to check it. On a loopback listener without
+`server.tls`, use `http://` and leave out `--cacert`.
 
 A drain stops new jobs from starting on the device, so it can be taken off the
 bench once the job using it ends; jobs already queued for it stay in the queue.
@@ -146,13 +184,15 @@ Listen on `0.0.0.0` to keep both, and call them at 127.0.0.1 on the bench.
 
 A submission is one `POST /v1/jobs`: either the plan alone as
 `application/yaml`, or a multipart form with the plan in a part named `plan`
-and each artifact in a part named by the path the plan uses for it.
+and each artifact in a part named by the path the plan uses for it. The examples use the bench's TLS
+address: `--cacert` names the CA file that signed its certificate. A loopback
+listener without `server.tls` takes `http://` and no `--cacert`.
 
 ```bash
-curl -H "From: alice" \
+curl --cacert bench-ca.pem -H "From: alice" \
   -F plan=@testconfig.yaml \
   -F build/app.elf=@build/app.elf \
-  http://192.168.1.20:8765/v1/jobs
+  https://192.168.1.20:8765/v1/jobs
 ```
 
 The answer, `202 Accepted`, carries the `job_id` and the `job_token`. The token
@@ -172,10 +212,10 @@ The verbose report is the full report stored with the job. Retrieve it with
 the same job token and `GET /v1/jobs/<job_id>/report?verbose=1`.
 
 ```bash
-curl http://192.168.1.20:8765/v1/jobs/<job_id>
-curl -H "Authorization: Bearer <job_token>" http://192.168.1.20:8765/v1/jobs/<job_id>/report
-curl -H "Authorization: Bearer <job_token>" -o junit.xml http://192.168.1.20:8765/v1/jobs/<job_id>/junit
-curl -X DELETE -H "Authorization: Bearer <job_token>" http://192.168.1.20:8765/v1/jobs/<job_id>
+curl --cacert bench-ca.pem https://192.168.1.20:8765/v1/jobs/<job_id>
+curl --cacert bench-ca.pem -H "Authorization: Bearer <job_token>" https://192.168.1.20:8765/v1/jobs/<job_id>/report
+curl --cacert bench-ca.pem -H "Authorization: Bearer <job_token>" -o junit.xml https://192.168.1.20:8765/v1/jobs/<job_id>/junit
+curl --cacert bench-ca.pem -X DELETE -H "Authorization: Bearer <job_token>" https://192.168.1.20:8765/v1/jobs/<job_id>
 ```
 
 A status read with `If-None-Match` set to the status's `ETag` and
@@ -192,9 +232,15 @@ plan against the bench without queueing it.
 configure on the submitting machine:
 
 ```bash
-export AGENTIC_HIL_BENCH_URL=http://192.168.1.20:8765
+export AGENTIC_HIL_BENCH_URL=https://192.168.1.20:8765
 agentic-hil remote submit --plan testconfig.yaml --wait --junit-xml junit.xml
 ```
+
+An `https://` bench is verified: its certificate must name the address, and it
+must chain to the system trust store or to the CA file that
+`AGENTIC_HIL_BENCH_CA_FILE` names. Set that variable to the bench's CA file when
+the bench's certificate is not in the system trust store. Verification is never
+switched off.
 
 `submit` reads the plan, sends it with every artifact it names in one
 submission, and refuses before sending anything when one of them is missing
@@ -249,12 +295,15 @@ that could not finish inside it is refused at admission, and a run that passes
 it is stopped as `plan_runtime_exceeded`. The per-submitter limit bounds the
 queue only as far as names are honest, because a name is self-declared.
 
-The server speaks plain HTTP. Plans, artifacts and tokens cross the network
-unencrypted, and anybody on the path can read them or replay a token. Run a
-shared bench on a network you trust, and put a firewall in front of it:
-`allowed_networks` is the server refusing connections it has already accepted,
-not a firewall, and the host firewall is what should keep the port closed to
-everything outside the submitters' network.
+Off loopback the server speaks TLS, so a plan, an artifact or a token is not
+readable by anybody on the path. TLS is not authentication: anybody who can reach
+the port can still submit, and the certificate lets a client check the bench, not
+the bench check a client. A listener on loopback without `server.tls` is plain
+HTTP, and only the bench machine reaches it. Run a shared bench on a network you
+trust, and put a firewall in front of it: `allowed_networks` is the server
+refusing connections it has already accepted, not a firewall, and the host
+firewall is what should keep the port closed to everything outside the
+submitters' network.
 
 A CI runner on the bench machine itself needs one more rule. Loopback is always
 answered, and drain and recover are answered to loopback alone, so any account

@@ -32,6 +32,10 @@ class ServerSettings:
     prefer_wait_cap_s: float = 60.0
     sse_keepalive_s: float = 15.0
     retry_after_s: int = 1
+    # The `server.tls` files and `server.public_url` (#1057), None where the configuration names none.
+    tls_cert_file: str | None = None
+    tls_key_file: str | None = None
+    public_url: str | None = None
 
 
 @dataclass(frozen=True)
@@ -244,8 +248,10 @@ def load_server_settings(config: AgenticHILConfig) -> ServerSettings | None:
 
     Read off the block the configuration loader already validated, and nothing
     parsed a second time: the listen address and port, the names and origins a
-    request may carry, the networks a connection is answered from, and the
-    upload limits the transport enforces. The rest keep their defaults.
+    request may carry, the networks a connection is answered from, the upload
+    limits the transport enforces, and the TLS files and public URL. The
+    certificate files are read at startup by the listener, not here. The rest
+    keep their defaults.
     """
     server = getattr(config, "server", None)
     if server is None:
@@ -261,6 +267,9 @@ def load_server_settings(config: AgenticHILConfig) -> ServerSettings | None:
         allowed_networks=tuple(IPv4Network(network) for network in server.allowed_networks),
         max_upload_mb=server.limits.max_upload_mb,
         max_artifact_wait_s=float(server.limits.max_artifact_wait_s),
+        tls_cert_file=server.tls_cert_file,
+        tls_key_file=server.tls_key_file,
+        public_url=server.public_url,
     )
 
 

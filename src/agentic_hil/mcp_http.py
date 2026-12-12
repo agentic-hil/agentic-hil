@@ -328,9 +328,15 @@ def _known_session(handler: _JobRequestHandler, endpoint: McpEndpoint) -> tuple[
 
 
 def _base_url(handler: _JobRequestHandler) -> str:
-    """The guard-validated Host's name with the listener's own port, so a Host without a port still works."""
-    host = urlsplit("//" + (handler.headers.get("Host") or "")).hostname or handler.job_server.settings.host
-    return f"http://{host}:{handler.job_server.server_port}"
+    """The address the links name: server.public_url behind a proxy (#1057), else the guard-validated Host's name.
+
+    The Host branch keeps the listener's own port, so a Host without a port still works, and its scheme follows the listener."""
+    settings = handler.job_server.settings
+    if settings.public_url is not None:
+        return settings.public_url.rstrip("/")
+    host = urlsplit("//" + (handler.headers.get("Host") or "")).hostname or settings.host
+    scheme = "https" if handler.job_server.tls is not None else "http"
+    return f"{scheme}://{host}:{handler.job_server.server_port}"
 
 
 def _progress_token(message: JsonObject) -> str | int | None:

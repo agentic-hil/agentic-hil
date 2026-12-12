@@ -750,6 +750,22 @@ ERROR_CATALOGUE: dict[str, ErrorRemedy] = {
         ),
         do_not=("Do not reach a network the operator does not trust: `server.allowed_networks` bounds who is answered, and nothing in this release authenticates a caller.",),
     ),
+    "server_tls_required": ErrorRemedy(
+        meaning="The bench server listens on an address other than loopback, and its `server.tls` block names no certificate and key, so it refuses to start rather than serve jobs in plain HTTP to the network.",
+        remediation=(
+            "Add `server.tls` with `cert_file` and `key_file`, naming a PEM certificate and its private key that the clients of this bench trust, then start `agentic-hil serve` again.",
+            "Behind a reverse proxy that terminates TLS, keep `server.listen` on 127.0.0.1 and set `server.public_url` to the proxy's https:// address instead.",
+        ),
+        do_not=("Do not serve a network address in plain HTTP, and do not turn off certificate checks on a client to reach it.",),
+    ),
+    "server_tls_unusable": ErrorRemedy(
+        meaning="The certificate or key that `server.tls` names cannot be read, is not PEM, or does not belong to the certificate, so the bench server refuses to start. The refusal names both files and the reason.",
+        remediation=(
+            "Point `server.tls.cert_file` and `server.tls.key_file` at the PEM certificate and its private key, both readable by the account that runs `agentic-hil serve`, then start it again.",
+            "A key with a passphrase is refused, because the server never asks for one: give the bench a key without a passphrase that only the bench account can read.",
+        ),
+        do_not=("Do not point `server.tls` at a certificate and key that do not belong together, and do not leave the listener without TLS to get past the refusal.",),
+    ),
     "origin_refused": ErrorRemedy(
         meaning="The request carries an Origin that the server does not allow.",
         remediation=("Use a permitted client origin, or a command-line client that sends no Origin header.",),
@@ -820,8 +836,12 @@ ERROR_CATALOGUE: dict[str, ErrorRemedy] = {
         remediation=(
             "Check the address in `--bench` or `AGENTIC_HIL_BENCH_URL`, and that `agentic-hil serve` runs on the bench and listens where this machine can reach it.",
             "A bench that listens on 127.0.0.1 alone is reachable from the bench machine only; its operator sets `server.listen`, and `server.allowed_networks` must include this machine's network.",
+            "For an `https://` bench whose certificate check failed, check that the bench certificate names the host given in `--bench` or `AGENTIC_HIL_BENCH_URL`, and that it chains to the system trust store or to the readable file `AGENTIC_HIL_BENCH_CA_FILE` names.",
         ),
-        do_not=("Do not read an unreachable bench as a failed run; nothing was submitted, or the job runs on and its status says how.",),
+        do_not=(
+            "Do not read an unreachable bench as a failed run; nothing was submitted, or the job runs on and its status says how.",
+            "Do not switch off certificate or host name verification to reach an `https://` bench; fix the certificate, the address or the CA file.",
+        ),
     ),
     "remote_artifact_missing": ErrorRemedy(
         meaning="The plan names an artifact that is not a file inside the directory it is submitted from, so `agentic-hil remote submit` sent nothing.",

@@ -626,6 +626,9 @@ class ServerConfig:
     limits: ServerLimitsConfig = field(default_factory=ServerLimitsConfig)
     retention_days: int = 14
     allowed_networks: tuple[str, ...] = DEFAULT_ALLOWED_NETWORKS
+    tls_cert_file: str | None = None
+    tls_key_file: str | None = None
+    public_url: str | None = None
 
 
 @dataclass(frozen=True)

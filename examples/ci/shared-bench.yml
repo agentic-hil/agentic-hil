@@ -48,7 +48,7 @@ jobs:
     timeout-minutes: 60
 
     env:
-      # Where the bench listens, such as http://192.168.1.20:8765. Every
+      # Where the bench listens, such as https://192.168.1.20:8765. Every
       # `agentic-hil remote` command reads it, so no step repeats it.
       AGENTIC_HIL_BENCH_URL: ${{ vars.AGENTIC_HIL_BENCH_URL }}
 

@@ -121,6 +121,21 @@
         },
         "hostnames": {"type": "array", "items": {"type": "string"}, "default": [], "description": "Names a request's Host may carry besides the listen address, such as the bench's DNS name."},
         "allowed_origins": {"type": "array", "items": {"type": "string"}, "default": []},
+        "tls": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["cert_file", "key_file"],
+          "description": "The certificate and key the bench server serves TLS with, loaded at startup with the standard library. A listen address other than loopback needs them: without them, or with files that cannot be loaded or do not belong together, the server refuses to start. Clients of a TLS listener verify the certificate and the name they reach it by.",
+          "properties": {
+            "cert_file": {"type": "string", "minLength": 1, "description": "PEM certificate, or certificate chain, the server presents."},
+            "key_file": {"type": "string", "minLength": 1, "description": "PEM private key of cert_file. A key with a passphrase is refused; the server never asks for one."}
+          }
+        },
+        "public_url": {
+          "type": "string",
+          "pattern": "^https://[^/?#@\\s]+(/[^?#\\s]*)?$",
+          "description": "The https:// address clients reach this server at when a reverse proxy terminates TLS in front of a loopback listener. Links the server generates use this address, with any trailing slash removed. It carries no userinfo, query or fragment."
+        },
         "retention_days": {"type": "integer", "minimum": 1, "default": 14},
         "limits": {
           "type": "object",
