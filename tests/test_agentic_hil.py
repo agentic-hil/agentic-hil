@@ -6607,12 +6607,14 @@ def test_the_host_guide_explains_the_codex_cybersecurity_refusal() -> None:
 
 
 def test_the_host_guide_lists_known_agent_compatibility_issues() -> None:
-    """The known-issues table says which agent each block is for, and whether it is still open.
+    """The known-issues table says which agent each block is for, and what state its issue is in.
 
     Claude Code's block, a top-level oneOf that the Claude API rejected, is
-    closed (#830). Codex's cybersecurity refusal is open (#982). A row that lost
-    its issue number or its status answers the question the table exists for
-    wrongly, so each row is read on its own rather than the table as a whole.
+    closed (#830). Codex's cybersecurity refusal is closed and mitigated (#982):
+    GitHub has closed the issue, and the server change that names the configured
+    MCU and board is the mitigation. A row that calls #982 open sends a reader to
+    an issue the page describes as collecting reports, so each row is read on its
+    own rather than the table as a whole.
     """
     rows = [line for line in _host_guide_section("Known agent compatibility issues").splitlines() if line.startswith("|")]
     claude = [row for row in rows if "Claude Code" in row and re.search(r"(?:#|/issues/)830\b", row)]
@@ -6620,10 +6622,36 @@ def test_the_host_guide_lists_known_agent_compatibility_issues() -> None:
     problems = []
     if len(claude) != 1 or not re.search(r"\bclosed\b", claude[0], re.IGNORECASE):
         problems.append("Claude Code row for #830 marked closed")
-    if len(codex) != 1 or not re.search(r"\bopen\b", codex[0], re.IGNORECASE):
-        problems.append("Codex row for #982 marked open")
+    if (
+        len(codex) != 1
+        or not re.search(r"\bclosed\b", codex[0], re.IGNORECASE)
+        or not re.search(r"\bmitigated\b", codex[0], re.IGNORECASE)
+        or re.search(r"\bopen\b", codex[0], re.IGNORECASE)
+    ):
+        problems.append("Codex row for #982 marked closed and mitigated")
     if problems:
-        raise AssertionError("docs/mcp-hosts.md does not list the known agent compatibility issues #830 and #982")
+        raise AssertionError("docs/mcp-hosts.md does not list #830 as closed and #982 as closed and mitigated")
+
+
+def test_the_codex_refusal_section_gives_982_as_closed_and_mitigated() -> None:
+    """The paragraph that lists the upstream reports also says agentic-hil#982 is closed and mitigated.
+
+    The sentence after the upstream links is the only place the Codex section
+    names the Agentic HIL issue as a status, so it has to give the same state as
+    the table row: the issue is closed, and the server change mitigates the
+    refusal. It must not say the issue is open, because a reader who follows
+    the link would find a closed issue described as tracking work.
+    """
+    section = _host_guide_section("OpenAI Codex").partition("\n### Cybersecurity refusals\n")[2]
+    paragraphs = [paragraph for paragraph in section.split("\n\n") if "Upstream reports:" in paragraph]
+    paragraph = paragraphs[0] if paragraphs else ""
+    if (
+        "https://github.com/agentic-hil/agentic-hil/issues/982" not in paragraph
+        or not re.search(r"\bclosed\b", paragraph, re.IGNORECASE)
+        or not re.search(r"\bmitigated\b", paragraph, re.IGNORECASE)
+        or re.search(r"\bopen\b", paragraph, re.IGNORECASE)
+    ):
+        raise AssertionError("the paragraph after the upstream reports in docs/mcp-hosts.md does not give agentic-hil#982 as closed and mitigated")
 
 
 def test_the_host_guide_describes_the_project_file_mcp_config_writes(monkeypatch: pytest.MonkeyPatch) -> None:
