@@ -171,6 +171,23 @@ def test_mcp_hosts_documents_the_bench_server_over_http() -> None:
     assert missing_from(entry, ("/mcp", "streamable http", "agentic-hil serve")) == []
 
 
+def test_configuration_and_mcp_hosts_document_credential_setup() -> None:
+    """#1058: the configuration page and the MCP hosts page say how a user gets a bearer token and how a client sends it."""
+    configuration = read("docs/configuration.md")
+    hosts = read("docs/mcp-hosts.md")
+    gaps = {
+        "docs/configuration.md": missing_from(configuration, ("server token add", "users.yaml")),
+        "docs/mcp-hosts.md": missing_from(hosts, ("server token add", "AGENTIC_HIL_BENCH_TOKEN", "Authorization: Bearer")),
+    }
+    gaps = {page: phrases for page, phrases in gaps.items() if phrases}
+    if gaps:
+        # The phrases each page lacks go to the captured output, so the failure names them without changing its message.
+        print(f"phrases missing from the credential setup: {gaps}")
+        raise AssertionError("docs/configuration.md and docs/mcp-hosts.md do not document credential setup")
+    if "there is no authentication" in words(hosts):
+        raise AssertionError("docs/mcp-hosts.md still says the bench has no authentication")
+
+
 def test_mcp_hosts_says_when_non_interactive_codex_needs_the_approval_mode() -> None:
     """Non-interactive Codex needs the approval mode for the bench tools, and the page says what it allows.
 

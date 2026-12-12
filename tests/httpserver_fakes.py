@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import ssl
@@ -19,9 +20,10 @@ from threading import Event, Lock, Thread
 from typing import Any
 
 import pytest
+import yaml
 from support import scaled_time_bound
 
-from agentic_hil import httpserver
+from agentic_hil import httpserver, serverusers
 from agentic_hil.httpapi import (
     ByteRange,
     DeviceActivity,
@@ -32,6 +34,7 @@ from agentic_hil.httpapi import (
     LogRead,
     QueueSnapshot,
     ServerSettings,
+    UserCredentials,
 )
 from agentic_hil.types import JsonObject
 
@@ -45,6 +48,11 @@ MCP_PATH = "/mcp"
 MCP_PROTOCOL_VERSION = "2025-06-18"
 MCP_CLIENT_NAME = "fixture-mcp-host"
 MCP_HEADERS = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+# The bench user every fixture request is sent as, and that user's token (#1058). Tests that
+# need a different credential name it in their own headers.
+USER = "fixture-user"
+USER_TOKEN = "fixture-user-token"
+UNKNOWN_CREDENTIAL = "fixture-unknown-credential"
 
 
 @dataclass(frozen=True)
@@ -278,31 +286,89 @@ class Response:
         return value
 
 
+class FixtureUsers:
+    """The users a test names, in memory: the Bearer of USER_TOKEN is USER, and no other credential is anyone."""
+
+    def __init__(self, tokens: Mapping[str, str] | None = None) -> None:
+        self.tokens = dict(tokens or {USER: USER_TOKEN})
+
+    def authenticate(self, authorization_values: list[str]) -> str | None:
+        if len(authorization_values) != 1:
+            return None
+        for name, token in self.tokens.items():
+            if authorization_values[0] == f"Bearer {token}":
+                return name
+        return None
+
+
+def write_users_file(path: Path, tokens: Mapping[str, str], **extra: Any) -> Path:
+    """Write a users file the way `agentic-hil server token add` leaves it: each token only as its SHA-256 digest (#1058).
+
+    Keys beside `users` are kept as given. The file is owner-only, as the bench writes it."""
+    users = {name: {"token_sha256": hashlib.sha256(token.encode("utf-8")).hexdigest()} for name, token in tokens.items()}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump({"users": users, **extra}), encoding="utf-8")
+    path.chmod(0o600)
+    return path
+
+
+def fixture_users(path: Path) -> serverusers.UsersFile:
+    """The users file at `path`, holding USER and its USER_TOKEN, and the object the bench reads it through."""
+    write_users_file(path, {USER: USER_TOKEN})
+    return serverusers.UsersFile(path)
+
+
+def _with_credential(headers: Mapping[str, str | None] | None) -> dict[str, str]:
+    """The headers to send: the fixture user's Bearer unless the test names another Authorization.
+
+    A header given as None is left out, so a test can send a request with no credential at all."""
+    combined: dict[str, str] = {"Authorization": f"Bearer {USER_TOKEN}"}
+    for name, value in (headers or {}).items():
+        for existing in [key for key in combined if key.lower() == name.lower()]:
+            del combined[existing]
+        if value is not None:
+            combined[name] = value
+    return combined
+
+
 def request(
     server: ThreadingHTTPServer, method: str, path: str, *,
-    body: bytes | None = None, headers: Mapping[str, str] | None = None,
+    body: bytes | None = None, headers: Mapping[str, str | None] | None = None,
     withhold_body: bool = False, context: ssl.SSLContext | None = None,
 ) -> Response:
-    """One request on loopback: plain HTTP, or HTTPS verified by `context` when one is given."""
+    """One request on loopback: plain HTTP, or HTTPS verified by `context` when one is given.
+
+    The fixture user's Bearer is sent unless `headers` names another Authorization, or names None for it.
+    A handler thread's exception is raised here, in the test, rather than the closed connection it leaves."""
+    combined = _with_credential(headers)
     connection: HTTPConnection
     if context is None:
         connection = HTTPConnection("127.0.0.1", server.server_port, timeout=scaled_time_bound(10))
     else:
         connection = HTTPSConnection("127.0.0.1", server.server_port, timeout=scaled_time_bound(10), context=context)
+    result: Response | None = None
+    failure: BaseException | None = None
     try:
         if withhold_body:
             connection.putrequest(method, path, skip_host=True)
-            combined = {"Host": f"127.0.0.1:{server.server_port}", **(headers or {})}
-            combined["Content-Length"] = str(len(body or b""))
-            for name, value in combined.items():
+            framed = {"Host": f"127.0.0.1:{server.server_port}", **combined}
+            framed["Content-Length"] = str(len(body or b""))
+            for name, value in framed.items():
                 connection.putheader(name, value)
             connection.endheaders()
         else:
-            connection.request(method, path, body=body, headers=dict(headers or {}))
+            connection.request(method, path, body=body, headers=combined)
         response = connection.getresponse()
-        return Response(response.status, {key.lower(): value for key, value in response.getheaders()}, response.read())
+        result = Response(response.status, {key.lower(): value for key, value in response.getheaders()}, response.read())
+    except (OSError, HTTPException) as error:
+        failure = error
     finally:
         connection.close()
+    raise_handler_error(server)
+    if failure is not None:
+        raise failure
+    assert result is not None
+    return result
 
 
 @contextmanager
@@ -365,10 +431,12 @@ def raise_handler_error(server: ThreadingHTTPServer) -> None:
 def running_http(
     service: ScriptedJobService, settings: ServerSettings | None = None, *,
     bench_reads: ScriptedMcpBenchReads | None = None, bench: Any = None, tls: ssl.SSLContext | None = None,
+    users: UserCredentials | None = None,
 ) -> Iterator[ThreadingHTTPServer]:
     # Deliberately called here, when a test enters the context, never in setup.
     extra: dict[str, Any] = {} if bench_reads is None else {"bench_reads": bench_reads}
-    server = httpserver.create_http_server(settings or short_settings(), service, bench=bench, tls=tls, **extra)
+    credentials = FixtureUsers() if users is None else users
+    server = httpserver.create_http_server(settings or short_settings(), service, bench=bench, tls=tls, users=credentials, **extra)
     record_handler_errors(server)
     worker = Thread(target=lambda: server.serve_forever(poll_interval=0.01), daemon=True)
     worker.start()
@@ -472,29 +540,15 @@ def mcp_request(
 ) -> Response:
     """One request to /mcp, with the session and protocol headers once there is a session.
 
-    A header given as None is left out. What a handler thread raised is raised
-    here, in the test, rather than the closed connection it leaves behind."""
-    combined: dict[str, str] = dict(MCP_HEADERS) if message is not None else {"Accept": MCP_HEADERS["Accept"]}
+    A header given as None is passed to `request`, which leaves it out: the
+    fixture user's Bearer goes unless a test names None for Authorization."""
+    combined: dict[str, str | None] = dict(MCP_HEADERS) if message is not None else {"Accept": MCP_HEADERS["Accept"]}
     if session is not None:
         combined["Mcp-Session-Id"] = session
         combined["MCP-Protocol-Version"] = MCP_PROTOCOL_VERSION
-    for name, value in (headers or {}).items():
-        if value is None:
-            combined.pop(name, None)
-        else:
-            combined[name] = value
+    combined.update(headers or {})
     body = None if message is None else json.dumps(message).encode("utf-8")
-    response: Response | None = None
-    failure: BaseException | None = None
-    try:
-        response = request(server, method, MCP_PATH, body=body, headers=combined, context=context)
-    except (OSError, HTTPException) as error:
-        failure = error
-    raise_handler_error(server)
-    if failure is not None:
-        raise failure
-    assert response is not None
-    return response
+    return request(server, method, MCP_PATH, body=body, headers=combined, context=context)
 
 
 def mcp_initialize(

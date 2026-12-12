@@ -66,11 +66,13 @@ wants other machines to submit names one of the bench's IPv4 addresses or
 is never wherever a name happened to resolve. [Shared bench](shared-bench.md)
 is the operator's guide.
 
-There is no authentication in this release. Anybody who reaches the port can
-submit a plan and read the queue, the job list, the inventory and the
-self-declared submitter names. What the boundary rests on instead is that a
-submission carries nothing but a plan and its artifacts, read by the bench under
-its own policy:
+Every request is authenticated before any route answers it: it carries the
+`Authorization: Bearer` token of a bench user, and a request without a token the
+bench holds is refused as `unauthorized`. Within what a user may do, a holder of a
+token can submit a plan and read the queue, the job list, the inventory and the
+self-declared submitter names. Beyond that the boundary rests on the rest of this
+list: a submission carries nothing but a plan and its artifacts, read by the bench
+under its own policy.
 
 - **Who is answered.** A connection whose socket peer is outside
   `allowed_networks` (the private ranges by default, loopback always) is closed
@@ -80,6 +82,15 @@ its own policy:
   a browser on the network out. A request carrying an `Origin` outside
   `allowed_origins`, empty by default, is refused before its body is read, and
   no answer carries a CORS header. None of these reads a forwarding header.
+- **Who is a user.** A bench user's token is issued once by `agentic-hil server
+  token add`, and the bench keeps only its SHA-256 digest, in an owner-only users
+  file outside every workspace and job directory. Each request's token is compared
+  against every digest with `hmac.compare_digest`, the file is read on every
+  request, and a file other accounts can read, or one that is not a users document,
+  admits nobody. An MCP session answers only the user who opened it. The token is
+  printed once by `server token add`, after the digest is saved, from that command's
+  own document rather than through the output redaction, which would hide the very
+  value it shows.
 - **What a job may do.** The plan is admitted against the bench's
   authoritative configuration exactly as a local run is, uploads are stored as
   bytes and never built, imported or executed, and the worker derives its
@@ -96,7 +107,8 @@ its own policy:
 What this does not protect against is named rather than implied. A listener off
 loopback speaks TLS, so a plan, an artifact or a token on the wire is not readable
 by anybody on the path, but TLS is not authentication: a submitter name is a
-claim, and anybody who can reach the port can still submit. Behind a reverse
+claim, and a token is the only thing that admits a request, so a leaked token is a
+user's submissions until that user is issued a new one. Behind a reverse
 proxy every request arrives from loopback, so the proxy has to limit who reaches
 it. And every account on the bench machine reaches loopback, so a CI runner
 sharing that machine needs a per-account firewall rule to keep it from the admin
@@ -145,7 +157,7 @@ A reader who scopes database and Kubernetes access to the credential expects the
 
 ## Cryptography Scope
 
-Agentic HIL does not implement authentication, password storage, encryption protocols, key agreement, or custom cryptographic primitives. It uses the Python standard library (`hashlib`) for SHA-256 artifact metadata, and (`secrets`, `hashlib`, `hmac`) for the bench server's job tokens: random, stored as their SHA-256 and compared in constant time. Release integrity is handled by PyPI delivery over HTTPS, GitHub Actions OIDC trusted publishing, and GitHub artifact attestations.
+Agentic HIL does not implement password storage, encryption protocols, key agreement, or custom cryptographic primitives, and it has no login system. It uses the Python standard library (`hashlib`) for SHA-256 artifact metadata, and (`secrets`, `hashlib`, `hmac`) for the bench server's credentials: a bench user's token and each job's token are random, stored as their SHA-256, and the comparison is constant-time (`hmac.compare_digest`). Release integrity is handled by PyPI delivery over HTTPS, GitHub Actions OIDC trusted publishing, and GitHub artifact attestations.
 
 ## Secure Development Practices
 

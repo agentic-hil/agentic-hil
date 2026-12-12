@@ -24,7 +24,7 @@ from httpserver_fakes import (
     service_error,
 )
 
-from agentic_hil.httpapi import JobStatus, QueueSnapshot
+from agentic_hil.httpapi import JOB_TOKEN_HEADER, JobStatus, QueueSnapshot
 from agentic_hil.knowledge import TEST_CONFIG_SCHEMA_RESOURCE, errors_document
 from agentic_hil.types import JsonObject
 
@@ -216,7 +216,7 @@ def test_another_submitters_job_shows_metadata_only() -> None:
             assert refused.json()["error_type"] == "job_token_missing", suffix
             assert service.calls == before, suffix
         wrong = service_error("job_token_invalid")
-        own_token = {"Authorization": "Bearer token-of-my-own-job"}
+        own_token = {JOB_TOKEN_HEADER: "token-of-my-own-job"}
         for suffix, method in (("report", "report"), ("logs/0", "log"), ("evidence", "evidence")):
             service.script(method, wrong)
             refused = answer(server, "GET", f"{job}/{suffix}", headers=own_token)

@@ -654,7 +654,8 @@ def blocks(function: ast.FunctionDef) -> Iterator[list[ast.stmt]]:
 # the 61st. The bench server's job service and its remote client (#891) add
 # `agentic_hil.benchjobs` and `agentic_hil.remote`, the 62nd and the 63rd.
 # Picotool (#917) adds a module before its first refusal is implemented.
-SCANNED_MODULE_COUNT = 65
+# The bench's users (#1058) add `agentic_hil.serverusers`, the 66th.
+SCANNED_MODULE_COUNT = 66
 # The power supply tools (#733) add seven, the 220th to the 226th: the six
 # `power_supply_*` refusals (`limit_exceeded`, `identity_unknown`,
 # `identity_mismatch`, `no_reply`, `readback_mismatch`, `protection_not_armed`)
@@ -684,7 +685,8 @@ SCANNED_MODULE_COUNT = 65
 # the 262nd type.
 # The bench listener's TLS refusals (#1057) add `server_tls_required` and `server_tls_unusable`,
 # both written from `agentic_hil.httpserver`: the 263rd and the 264th.
-COLLECTED_TYPE_COUNT = 264
+# The bench's bearer check (#1058) adds `unauthorized`, the 265th.
+COLLECTED_TYPE_COUNT = 265
 # A producer is a type together with a function that writes it. A type many
 # functions write, such as `invalid_argument`, keeps its place among the types
 # when one of those functions drops out of the scan, so the type count alone
@@ -788,7 +790,9 @@ COLLECTED_TYPE_COUNT = 264
 # writes the new type.
 # The same TLS refusals (#1057) add three producers of their two new types, all in
 # `agentic_hil.httpserver`, so the producer count moves by three.
-PRODUCER_COUNT = 778
+# The bench's users (#1058) add three producers, in `agentic_hil.serverusers` and
+# `agentic_hil.httpserver`, so the producer count moves by three more.
+PRODUCER_COUNT = 781
 
 
 def pin_problems(inventory: Inventory) -> list[str]:
