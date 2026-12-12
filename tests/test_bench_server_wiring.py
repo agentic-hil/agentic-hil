@@ -148,8 +148,8 @@ def test_an_issued_token_carries_a_job_through_its_whole_lifecycle(
 
 
 def test_mypy_checks_the_new_bench_server_modules() -> None:
-    """The job service and the remote client are type-checked with the rest of the server."""
+    """The job service, the remote client and the users file that compares token digests (#1058) are type-checked with the rest of the server."""
     configuration = (REPO / "pyproject.toml").read_text(encoding="utf-8")
     checked = configuration.split("[tool.mypy]", 1)[1].split("\n[", 1)[0]
-    for module in ("src/agentic_hil/benchjobs.py", "src/agentic_hil/remote.py"):
+    for module in ("src/agentic_hil/benchjobs.py", "src/agentic_hil/remote.py", "src/agentic_hil/serverusers.py"):
         assert f'"{module}"' in checked, module
