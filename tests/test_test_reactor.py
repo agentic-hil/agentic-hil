@@ -6006,7 +6006,7 @@ class SessionlessReadService(SymbolService):
                 "symbol": str((arguments or {}).get("symbol")),
                 "size_bytes": len(self.data),
                 "output": {"path": str((arguments or {}).get("output_path"))},
-                "summary": "Symbol memory dumped as Intel HEX.",
+                "summary": "Symbol memory written to an Intel HEX file.",
             }
         return result
 

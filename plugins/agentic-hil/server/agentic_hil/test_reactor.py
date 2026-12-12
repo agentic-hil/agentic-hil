@@ -3089,7 +3089,7 @@ class DebuggerRunner(StepDevice):
                     location,
                     step,
                     "output_path",
-                    str(output.get("summary", "Memory dump output path is invalid.")),
+                    str(output.get("summary", "The Intel HEX output path is invalid.")),
                     {"validation": output},
                 )
         return None

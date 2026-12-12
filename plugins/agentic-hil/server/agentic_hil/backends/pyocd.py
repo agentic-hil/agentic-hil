@@ -724,7 +724,7 @@ class PyOCDBackend:
                 # contact is not either.
                 result.update({"ok": False, "error_type": "output_write_failed", "summary": "Intel HEX output file could not be written.", "backend_error": str(error), "target_contacted": True})
                 return self._write_action_report(result)
-            result["summary"] = "Symbol memory dumped as Intel HEX."
+            result["summary"] = "Symbol memory written to an Intel HEX file."
         return self._write_action_report(result)
 
     def sessionless_debug_tools(self) -> frozenset[str]:

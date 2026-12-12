@@ -7583,6 +7583,25 @@ def test_both_skills_use_neutral_engineering_terms() -> None:
         raise AssertionError("the skill still uses offensive-security wording")
 
 
+def test_the_server_instructions_use_neutral_engineering_terms() -> None:
+    """The text initialize sends says nothing a classifier reads as offensive security.
+
+    SERVER_INSTRUCTIONS goes into the system prompt of every session this server
+    is registered in, so it is held to the terms the skill is held to. The test
+    reads src/agentic_hil/mcp.py as source and takes the SERVER_INSTRUCTIONS
+    literal from it, so the wording check makes no call into the product.
+    """
+    tree = ast.parse((Path(__file__).resolve().parents[1] / "src" / "agentic_hil" / "mcp.py").read_text(encoding="utf-8"))
+    instructions = ""
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(isinstance(target, ast.Name) and target.id == "SERVER_INSTRUCTIONS" for target in node.targets):
+            instructions = "".join(part.value for part in ast.walk(node.value) if isinstance(part, ast.Constant) and isinstance(part.value, str))
+    assert instructions, "src/agentic_hil/mcp.py has no SERVER_INSTRUCTIONS literal"
+    forbidden = ("bypass", "attack", "exploit", "memory dump", "dump memory")
+    if any(term in instructions.lower() for term in forbidden):
+        raise AssertionError("the server instructions still use offensive-security wording")
+
+
 def test_setup_asks_the_agent_to_refuse_writing_the_policy_files(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

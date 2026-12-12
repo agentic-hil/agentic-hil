@@ -741,7 +741,7 @@ ERROR_CATALOGUE: dict[str, ErrorRemedy] = {
         remediation=(
             "Add a server block naming `job_root` to the version 4 configuration of the machine the hardware is plugged into, then start `agentic-hil serve` again.",
         ),
-        do_not=("Do not submit configuration or permissions over HTTP or bypass configuration validation.",),
+        do_not=("Do not submit configuration or permissions over HTTP or go around configuration validation.",),
     ),
     "server_listen_refused": ErrorRemedy(
         meaning="The bench server listens on an IPv4 address, and the listen address it was given is a name or an IPv6 address.",
@@ -1747,7 +1747,7 @@ ERROR_CATALOGUE: dict[str, ErrorRemedy] = {
         meaning=(
             "`debug_continue`, or any other call that would resume a halted target, was refused because "
             "`permissions.allow_debug_execution` is false on this probe. A debug session may still open and the "
-            "target may still be inspected while it sits halted: breakpoints, symbol reads, memory dumps and "
+            "target may still be inspected while it sits halted: breakpoints, symbol reads, reads of symbol memory into an Intel HEX file and "
             "`debug_halt` all read or hold the target rather than resume it, and none of them need this grant. Only "
             "letting the core run again does. Nothing was sent to the target and the session, if one is open, is "
             "unchanged."
@@ -3058,7 +3058,7 @@ ERROR_CATALOGUE: dict[str, ErrorRemedy] = {
             "Do not retry the call in a loop hoping the session comes back. Nothing restarts a session but its start "
             "tool.",
             "Do not reach the device directly instead, with a serial terminal, a CAN tool or GDB of your own. That "
-            "bypasses the lock, the permissions and the log.",
+            "goes around the lock, the permissions and the log.",
         ),
     ),
     "serial_read_failed": ErrorRemedy(
@@ -5536,7 +5536,7 @@ ERROR_CATALOGUE: dict[str, ErrorRemedy] = {
             "Do not read this as no debug on this bench. Three of the twelve typed-debug tools work here, and they are "
             "the three that answer what is in memory.",
             "Do not reach for `openocd`, `gdb`, `ST-LINK_gdbserver`, `st-util` or a raw debugger command to get a "
-            "breakpoint anyway. That bypasses the policy this refusal comes from, takes the probe out from under the "
+            "breakpoint anyway. That goes around the policy this refusal comes from, takes the probe out from under the "
             "bench's own coordination, and leaves the operator with no record of what ran.",
             "Do not swap the probe. The in-circuit debugger is not what refused; the configuration around it is, and "
             "the same probe serves both ways out.",
@@ -5583,7 +5583,7 @@ ERROR_CATALOGUE: dict[str, ErrorRemedy] = {
             "Do not send mode `halt` and report the core as initialised. The reset-init script did not run, and a "
             "step that needed it reads registers and memory a board that was never set up holds.",
             "Do not reach for `pyocd commander`, `pyocd gdbserver`, `gdb` or a raw debugger command to run an "
-            "initialisation anyway. That bypasses the policy this refusal comes from and takes the probe out from "
+            "initialisation anyway. That goes around the policy this refusal comes from and takes the probe out from "
             "under the bench's own coordination.",
             "Do not swap the probe. The probe is not what refused; the backend the configuration names for it is.",
         ),
@@ -5621,7 +5621,7 @@ ERROR_CATALOGUE: dict[str, ErrorRemedy] = {
         do_not=(
             "Do not remove `probe_id` to get past this refusal. Without a selector OpenOCD opens whichever probe it "
             "finds first, which is the wrong-board risk `probe_id` exists to rule out.",
-            "Do not reach for `openocd` or a raw debugger command to select the probe by hand. That bypasses the "
+            "Do not reach for `openocd` or a raw debugger command to select the probe by hand. That goes around the "
             "policy this refusal comes from and takes the probe out from under the bench's own coordination.",
             "Do not inspect the hardware or run `agentic-hil recover` for this result. It is a refused call, not an "
             "unconfirmed target state.",
@@ -6503,7 +6503,7 @@ ERROR_CATALOGUE: dict[str, ErrorRemedy] = {
         ),
         do_not=(
             "Do not read an address by hand in place of the symbol. The value tools read only a name that resolves to "
-            "one object, so the guess would bypass the check that makes the read mean something.",
+            "one object, so the guess would skip the check that makes the read mean something.",
         ),
     ),
     "symbol_source_changed": ErrorRemedy(
@@ -6715,7 +6715,7 @@ ERROR_CATALOGUE: dict[str, ErrorRemedy] = {
             "the running server keeps the value it started with until it starts again.",
         ),
         do_not=(
-            "Do not run `gdb`, `arm-none-eabi-gdb` or `gdb-multiarch` yourself to get the answer anyway. That bypasses "
+            "Do not run `gdb`, `arm-none-eabi-gdb` or `gdb-multiarch` yourself to get the answer anyway. That goes around "
             "the policy this refusal comes from, takes the probe out from under this bench's coordination, and leaves "
             "the operator with no record of what ran.",
             "Do not point the key at a GDB inside the workspace. A configured executable has to live outside it, so a "
@@ -6744,7 +6744,7 @@ ERROR_CATALOGUE: dict[str, ErrorRemedy] = {
         do_not=(
             "Do not go hunting for a wrong path in the configuration. `debug.gdb_executable` names nothing here, and "
             "what the running server carries in its place is the record of that, not a path anybody wrote.",
-            "Do not run `gdb`, `arm-none-eabi-gdb` or `gdb-multiarch` yourself to get the answer anyway. That bypasses "
+            "Do not run `gdb`, `arm-none-eabi-gdb` or `gdb-multiarch` yourself to get the answer anyway. That goes around "
             "the policy this refusal comes from and leaves the operator with no record of what ran.",
             "Do not report the bench as unusable. A probe with no GDB behind it still flashes, resets and probes; what "
             "stops here is the typed debug session and the symbol reads, and saying which of them was needed is what "
@@ -6775,7 +6775,7 @@ ERROR_CATALOGUE: dict[str, ErrorRemedy] = {
             "Do not correct a path in the configuration. `debug.gdb_executable` names nothing here; the path that went "
             "missing was autodetected, not written, so there is no wrong value to fix and nothing `project_config_set` "
             "would be repairing.",
-            "Do not run `gdb`, `arm-none-eabi-gdb` or `gdb-multiarch` yourself to get the answer anyway. That bypasses "
+            "Do not run `gdb`, `arm-none-eabi-gdb` or `gdb-multiarch` yourself to get the answer anyway. That goes around "
             "the policy this refusal comes from and leaves the operator with no record of what ran.",
             "Do not report the bench as unusable. A probe with no GDB behind it still flashes, resets and probes; what "
             "stops here is the typed debug session and the symbol reads.",
