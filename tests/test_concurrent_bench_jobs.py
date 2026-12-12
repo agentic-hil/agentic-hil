@@ -35,6 +35,7 @@ from test_server_jobs import (
     _write_document,
 )
 
+from agentic_hil import bench as product_bench
 from agentic_hil.bench import BenchMutex
 from agentic_hil.config import bind_debugger, load_authoritative_config
 from agentic_hil.coordination import (
@@ -148,6 +149,9 @@ def _held_in_child(tmp_path, bench, resources, *, mode="bench", job_id="holder")
     directory.mkdir()
     environment = os.environ.copy()
     environment["PYTHONPATH"] = os.pathsep.join(map(str, (REPO / "tests", REPO / "src", REPO)))
+    # The holder takes its locks where this process looks for them, not in the machine device-lock directory that a
+    # child would otherwise find on a bench that has one (#1077).
+    environment["AGENTIC_HIL_TEST_MACHINE_DEVICE_LOCK_ROOT"] = str(product_bench.MACHINE_DEVICE_LOCK_ROOT)
     args = [mode, bench.config_path, bench.work_dir, job_id, resources, str(directory)]
     with _process(["-m", Path(__file__).stem, json.dumps(args)], bench.work_dir, environment, directory) as child:
         if not _wait_for_signal(directory / "ready", child):
@@ -537,4 +541,6 @@ def _check_concurrency_documentation():
 
 if __name__ == "__main__":
     mode, config_path, workspace, job_id, resources, directory = json.loads(sys.argv[1])
+    # The root the test process uses, handed over by _held_in_child (#1077).
+    product_bench.MACHINE_DEVICE_LOCK_ROOT = Path(os.environ["AGENTIC_HIL_TEST_MACHINE_DEVICE_LOCK_ROOT"])
     _lease_child(mode, config_path, workspace, job_id, resources, Path(directory))

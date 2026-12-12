@@ -545,3 +545,26 @@ def unredacted_serials(recording: dict) -> list[str]:
             if match.group(1).strip() != REDACTED_VALUE:
                 findings.append(f"{label}: {match.group(0)}")
     return findings
+
+
+# What the interpreter of a child runs before `-m agentic_hil`, when this text is
+# written as sitecustomize.py on the child's PYTHONPATH. Two helpers do that:
+# `bench_workspace` in tests/test_run_lifecycle.py, for the children a test using
+# that workspace starts (the detached worker among them), and `doctor_command` in
+# tests/test_picotool_backend.py, for the doctor child. It gives the child the
+# machine device-lock root of the test process that started it, read from
+# AGENTIC_HIL_TEST_MACHINE_DEVICE_LOCK_ROOT, so both resolve their locks in the
+# same place (#1077). It prints nothing and imports nothing from tests/: the same
+# PYTHONPATH reaches every child the test starts, the fake debugger processes
+# among them.
+WORKER_SITECUSTOMIZE = """\
+import os
+
+_root = os.environ.get("AGENTIC_HIL_TEST_MACHINE_DEVICE_LOCK_ROOT")
+if _root is not None:
+    import pathlib
+
+    from agentic_hil import bench
+
+    bench.MACHINE_DEVICE_LOCK_ROOT = pathlib.Path(_root)
+"""
