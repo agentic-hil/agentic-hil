@@ -26,7 +26,7 @@ from fixtures.fake_picotool import TRANSCRIPTS, info_diagnostic
 from fixtures.fake_picotool import main as fake_picotool_main
 from httpserver_fakes import ScriptedJobService, answer, running_reads, short_settings
 from parameter_rows import check_parameter_rows, parameter_rows
-from support import WORKER_SITECUSTOMIZE, process_is_running, scaled_time_bound
+from support import process_is_running, scaled_time_bound
 from test_config_write import bench, changes, service
 
 from agentic_hil import bench as bench_module
@@ -1069,14 +1069,9 @@ def authoritative_picotool(pico, *, family=None, extra_debuggers=""):
 
 
 def doctor_command(workspace):
-    # Doctor runs the picotool backend, which takes its lock in the child's device-lock root. The child is given this
-    # process's root, through the same sitecustomize bench_workspace gives the workers it starts (#1077).
-    site = workspace.parent / "doctor-site"
-    site.mkdir(exist_ok=True)
-    (site / "sitecustomize.py").write_text(WORKER_SITECUSTOMIZE, encoding="utf-8")
+    # Doctor runs the picotool backend, which takes its lock in the child's device-lock root. The child inherits the
+    # root the suite hands every child it starts (#1081).
     environment = os.environ.copy()
-    environment["AGENTIC_HIL_TEST_MACHINE_DEVICE_LOCK_ROOT"] = str(bench_module.MACHINE_DEVICE_LOCK_ROOT)
-    environment["PYTHONPATH"] = os.pathsep.join(part for part in (str(site), environment.get("PYTHONPATH", "")) if part)
     result = subprocess.run(
         [sys.executable, "-m", "agentic_hil", "doctor", "--json"], cwd=workspace, env=environment,
         capture_output=True, encoding="utf-8", timeout=scaled_time_bound(120), check=False,

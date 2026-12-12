@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 from conftest import FAKE_OPENOCD, write_authoritative_config, write_config
-from support import WORKER_SITECUSTOMIZE, scaled_time_bound
+from support import scaled_time_bound
 from test_test_reactor import RecordingService, write_test_config
 
 from agentic_hil.config import ConfigError, load_authoritative_config, load_config
@@ -62,11 +62,9 @@ def bench_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, plan_text: 
     device-lock root from the machine rather than from this process. On a machine
     with the machine device-lock directory (#777) the test would then take its
     holds under its sandboxed home while the worker took its locks in /var/lib,
-    and the two would never see each other (#1077). So every child this test
-    starts is given this process's root, through an environment variable and a
-    sitecustomize written under the test's own directory, never the repository's."""
-    from agentic_hil import bench
-
+    and the two would never see each other (#1077). Every child the suite starts
+    inherits this process's root from the environment the suite sets for each
+    test (#1081), so this helper gives its workers nothing of their own."""
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     probe = tmp_path / "fake_openocd.py"
@@ -76,12 +74,6 @@ def bench_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, plan_text: 
     plan = workspace / ".agentic-hil" / "testconfig.yaml"
     plan.parent.mkdir(parents=True, exist_ok=True)
     plan.write_text(plan_text, encoding="utf-8")
-    site = tmp_path / "worker-site"
-    site.mkdir(exist_ok=True)
-    (site / "sitecustomize.py").write_text(WORKER_SITECUSTOMIZE, encoding="utf-8")
-    monkeypatch.setenv("AGENTIC_HIL_TEST_MACHINE_DEVICE_LOCK_ROOT", str(bench.MACHINE_DEVICE_LOCK_ROOT))
-    inherited = os.environ.get("PYTHONPATH", "")
-    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(part for part in (str(site), inherited) if part))
     return workspace, plan
 
 

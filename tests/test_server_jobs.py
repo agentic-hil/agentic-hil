@@ -181,7 +181,13 @@ def _install_child_fakes():
     import agentic_hil.report as report
     import agentic_hil.test_reactor as reactor
     import agentic_hil.tools as tools
+    from agentic_hil import bench
 
+    # This bootstrap replaces PYTHONPATH, so tests/child_site does not reach these children. They take the device-lock
+    # root of the test process that started them from the variable the suite sets for every test (#1081).
+    machine_root = os.environ.get("AGENTIC_HIL_TEST_MACHINE_DEVICE_LOCK_ROOT")
+    if machine_root:
+        bench.MACHINE_DEVICE_LOCK_ROOT = Path(machine_root)
     tools.create_debugger_backend = _Backend
     # These plans have no wait steps. Freeze just the reactor's elapsed clock,
     # leaving coordination/process liveness and real timeout clocks untouched.

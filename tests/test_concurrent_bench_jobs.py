@@ -149,9 +149,8 @@ def _held_in_child(tmp_path, bench, resources, *, mode="bench", job_id="holder")
     directory.mkdir()
     environment = os.environ.copy()
     environment["PYTHONPATH"] = os.pathsep.join(map(str, (REPO / "tests", REPO / "src", REPO)))
-    # The holder takes its locks where this process looks for them, not in the machine device-lock directory that a
-    # child would otherwise find on a bench that has one (#1077).
-    environment["AGENTIC_HIL_TEST_MACHINE_DEVICE_LOCK_ROOT"] = str(product_bench.MACHINE_DEVICE_LOCK_ROOT)
+    # The holder takes its locks where this process looks for them. The variable the suite sets for every test is
+    # inherited, and this child's `__main__` block applies it, since its PYTHONPATH carries no tests/child_site (#1081).
     args = [mode, bench.config_path, bench.work_dir, job_id, resources, str(directory)]
     with _process(["-m", Path(__file__).stem, json.dumps(args)], bench.work_dir, environment, directory) as child:
         if not _wait_for_signal(directory / "ready", child):
@@ -310,11 +309,8 @@ def _install_worker_fakes():
     import serial
     from serial.tools import list_ports
 
-    from agentic_hil import bench
-
+    # The device-lock root is the one the suite hands this process, which _install_child_fakes applies (#1081).
     _install_child_fakes()
-    # Keep these subprocesses in the same isolated device-lock scope as pytest.
-    bench.MACHINE_DEVICE_LOCK_ROOT = Path(os.environ["CONCURRENT_JOB_SIGNALS"]) / "unused-machine-locks"
     serial.Serial = _WorkerSerial
     ports = [FakePortInfo(*port) for port in json.loads(os.environ["CONCURRENT_JOB_PORTS"])]
     list_ports.comports = lambda: ports
@@ -541,6 +537,6 @@ def _check_concurrency_documentation():
 
 if __name__ == "__main__":
     mode, config_path, workspace, job_id, resources, directory = json.loads(sys.argv[1])
-    # The root the test process uses, handed over by _held_in_child (#1077).
+    # The root the test process uses, inherited from the environment the suite sets for every test (#1081).
     product_bench.MACHINE_DEVICE_LOCK_ROOT = Path(os.environ["AGENTIC_HIL_TEST_MACHINE_DEVICE_LOCK_ROOT"])
     _lease_child(mode, config_path, workspace, job_id, resources, Path(directory))

@@ -8,6 +8,7 @@ refused rather than kept in a home where no other account looks.
 """
 from __future__ import annotations
 
+import ast
 import os
 import signal
 import stat
@@ -365,3 +366,45 @@ def test_doctor_without_a_configuration_is_unchanged_over_a_usable_lock_director
 def test_setup_keeps_the_file_over_the_finding() -> None:
     """The finding is about this account and this machine, never about the document."""
     assert DOCTOR_DEVICE_LOCKS_FINDING in DOCTOR_FINDINGS_SETUP_KEEPS
+
+
+def test_monkeypatch_undo_keeps_the_device_lock_root_the_suite_hands_its_children(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A test's `monkeypatch.undo()` leaves the device-lock root the suite hands its children where it is (#1081).
+
+    A child started with AGENTIC_HIL_TEST_MACHINE_DEVICE_LOCK_ROOT takes its locks where this process looks,
+    so the variable has to name the root in force and keep naming it after the undo.
+    """
+    root_before = bench_module.MACHINE_DEVICE_LOCK_ROOT
+    variable_before = os.environ.get("AGENTIC_HIL_TEST_MACHINE_DEVICE_LOCK_ROOT")
+
+    monkeypatch.undo()
+
+    root_after = bench_module.MACHINE_DEVICE_LOCK_ROOT
+    variable_after = os.environ.get("AGENTIC_HIL_TEST_MACHINE_DEVICE_LOCK_ROOT")
+    if variable_before != str(root_before) or root_after != root_before or variable_after != variable_before:
+        raise AssertionError(
+            "monkeypatch.undo() moved the device-lock root away from the one the suite hands its children"
+        )
+
+
+def test_the_suites_device_lock_rule_is_stated_in_the_conftest_docstring() -> None:
+    """The docstring of `_no_host_machine_device_locks` states the device-lock rule the suite follows (#1081).
+
+    The file is read and parsed, not imported, so this test does not depend on the support it describes.
+    """
+    tree = ast.parse((Path(__file__).resolve().parent / "conftest.py").read_text(encoding="utf-8"))
+    docstring = ""
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and node.name == "_no_host_machine_device_locks":
+            docstring = ast.get_docstring(node) or ""
+    required = (
+        "AGENTIC_HIL_TEST_MACHINE_DEVICE_LOCK_ROOT",
+        "tests/child_site",
+        "_install_child_fakes",
+        "monkeypatch.undo()",
+        "tests/bench",
+    )
+    if any(text not in docstring for text in required) or "_install_worker_fakes" in docstring:
+        raise AssertionError(
+            "the docstring of _no_host_machine_device_locks does not state the suite's device-lock rule"
+        )

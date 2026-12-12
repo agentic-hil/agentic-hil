@@ -315,6 +315,18 @@ def isolated_environment(config_root: Path, state_root: Path, **overrides: str) 
     return environment
 
 
+@pytest.fixture(autouse=True)
+def _bench_children_keep_the_machine_device_locks(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A bench command takes its device locks where a real run does, in the machine directory when there is one (#1081).
+
+    The suite hands every child it starts the root of its own process, which is a sandboxed path that holds nothing.
+    On a bench the machine-wide holds are what keep a command off a board another run is using, so the variable the
+    suite sets is taken out of this test's environment, and each command goes back to the root the product picks.
+    tests/child_site stays on the path, and without the variable it does nothing.
+    """
+    monkeypatch.delenv("AGENTIC_HIL_TEST_MACHINE_DEVICE_LOCK_ROOT", raising=False)
+
+
 def not_the_checkout(module_file: str) -> str | None:
     """Why the ``agentic_hil`` a child resolved is not this tree, or None where it is."""
     try:
