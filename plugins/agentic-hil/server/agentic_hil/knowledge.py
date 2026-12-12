@@ -836,8 +836,12 @@ ERROR_CATALOGUE: dict[str, ErrorRemedy] = {
         remediation=(
             "Check the address in `--bench` or `AGENTIC_HIL_BENCH_URL`, and that `agentic-hil serve` runs on the bench and listens where this machine can reach it.",
             "A bench that listens on 127.0.0.1 alone is reachable from the bench machine only; its operator sets `server.listen`, and `server.allowed_networks` must include this machine's network.",
+            "For an `https://` bench whose certificate check failed, check that the bench certificate names the host given in `--bench` or `AGENTIC_HIL_BENCH_URL`, and that it chains to the system trust store or to the readable file `AGENTIC_HIL_BENCH_CA_FILE` names.",
         ),
-        do_not=("Do not read an unreachable bench as a failed run; nothing was submitted, or the job runs on and its status says how.",),
+        do_not=(
+            "Do not read an unreachable bench as a failed run; nothing was submitted, or the job runs on and its status says how.",
+            "Do not switch off certificate or host name verification to reach an `https://` bench; fix the certificate, the address or the CA file.",
+        ),
     ),
     "remote_artifact_missing": ErrorRemedy(
         meaning="The plan names an artifact that is not a file inside the directory it is submitted from, so `agentic-hil remote submit` sent nothing.",
