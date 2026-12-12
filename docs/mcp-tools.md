@@ -1,7 +1,9 @@
 # MCP Tools
 
-The complete tool surface Agentic HIL exposes over MCP, what each group does,
-and how a run is put together from it. Host registration syntax is in
+The whole catalogue of tools Agentic HIL can offer over MCP, what each group
+does, and how a run is put together from it. A server with a configuration
+lists only the tools that configuration can use, as the last section of this
+page explains. Host registration syntax is in
 [MCP host configuration](mcp-hosts.md); the permissions each of these calls is
 judged by are in [the authoritative configuration](configuration.md).
 
@@ -48,3 +50,32 @@ Devices are named as `{"kind": "debugger" | "uart" | "can" | "power_supply", "id
 Every result is structured JSON (`ok`, `error_type`, `summary`, `likely_causes`, `report_path`, `log_path`), and each hardware action is validated against the authoritative configuration, executed with a timeout, and logged to `.agentic-hil/logs/`. Which calls a host should treat as read-only or destructive is published per tool in the MCP `annotations` object; see [Tool Annotations](mcp-hosts.md#tool-annotations).
 
 Agent-facing routing (which tool answers which request, and what to do with a refusal) lives in [AGENTS.md](https://github.com/agentic-hil/agentic-hil/blob/master/AGENTS.md).
+
+## What a configured server lists
+
+With no configuration, `tools/list` names every tool in the table above. With
+a configuration it names only the tools that configuration can use, and hides
+the rest. The CAN tools are hidden when `can_buses` is empty, and the power
+supply tools when `power_supplies` is empty. The debug session tools
+are hidden unless a debugger is bound, its backend opens debug sessions,
+probing is allowed and raw debugger commands are not. The three symbol tools
+are hidden with them, except where the bound probe reads symbols without a
+session, as stlink and pyocd do. A hidden tool still answers a call exactly as
+before: only the list changes.
+
+`probe_target`, `flash_firmware` and `reset_target` name the configured board
+and MCU. `target.name` is the board and `target.controller` is the MCU, and
+their descriptions use both while a debugger is bound and both values are real.
+An unset or placeholder value, or one that contains "unknown", keeps the generic
+wording, and so does a description that would go over 400 characters once named.
+
+The server advertises `tools.listChanged` in its `initialize` reply. When a
+configuration change alters the list, it sends `notifications/tools/list_changed`
+once, right after the reply to the call that made the change, or after the
+host's roots answer that names a configured folder. A host that has not yet
+asked for `tools/list` is not told. A running server sees a configuration
+change when the first configuration is created (`project_config_create`) and
+when `project_config_reload_description` re-reads `target`, `debuggers`,
+`com_ports` and `can_buses`; the notice follows only when that change leaves
+the list different. Permissions and `power_supplies` take effect only when the
+server restarts.
