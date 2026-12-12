@@ -774,7 +774,7 @@ class STLinkBackend:
                 result.update({"ok": False, "error_type": "output_write_failed", "summary": "STM32CubeProgrammer confirmed the read but did not leave a parseable Intel HEX file.", "target_contacted": True})
                 result.pop("success_confirmed", None)
                 return self._write_action_report(result)
-            result["summary"] = "Symbol memory dumped as Intel HEX."
+            result["summary"] = "Symbol memory written to an Intel HEX file."
         return self._write_action_report(result)
 
     def close(self) -> None:

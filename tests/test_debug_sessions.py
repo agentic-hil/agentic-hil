@@ -1728,7 +1728,7 @@ def test_stlink_dump_reads_target_memory_and_writes_intel_hex(tmp_path: Path) ->
     assert dumped["symbol"] == "CTC_array"
     assert dumped["address"] == hex(CTC_ARRAY_ADDRESS)
     assert dumped["size_bytes"] == CTC_ARRAY_SIZE
-    assert dumped["summary"] == "Symbol memory dumped as Intel HEX."
+    assert dumped["summary"] == "Symbol memory written to an Intel HEX file."
     # Which image answered the symbol, so an operator reading the result can
     # tell whether the address belongs to the build on the board.
     assert dumped["symbol_source"]["path"] == "build/app.elf"
@@ -2658,7 +2658,7 @@ def test_pyocd_dump_writes_the_intel_hex_pyocd_itself_cannot(tmp_path: Path) -> 
     assert dumped["symbol"] == "CTC_array"
     assert dumped["address"] == hex(CTC_ARRAY_ADDRESS)
     assert dumped["size_bytes"] == CTC_ARRAY_SIZE
-    assert dumped["summary"] == "Symbol memory dumped as Intel HEX."
+    assert dumped["summary"] == "Symbol memory written to an Intel HEX file."
     assert dumped["symbol_source"]["path"] == "build/app.elf"
     output = tmp_path / "build" / "new" / "nested" / "memory.hex"
     hex_lines = output.read_text(encoding="ascii").splitlines()
@@ -2901,7 +2901,7 @@ def test_openocd_dump_still_resolves_through_its_own_session(tmp_path: Path) -> 
     assert dumped["backend"] == "openocd"
     assert dumped["address"] == hex(CTC_ARRAY_ADDRESS)
     assert dumped["size_bytes"] == CTC_ARRAY_SIZE
-    assert dumped["summary"] == "Symbol memory dumped as Intel HEX."
+    assert dumped["summary"] == "Symbol memory written to an Intel HEX file."
     # The session answered, so no ELF of the service's travels in the result.
     assert "symbol_source" not in dumped
     assert (tmp_path / "build" / "memory.hex").read_text(encoding="ascii").splitlines()[0] == ":020000042000DA"
