@@ -523,6 +523,7 @@ def _is_shipped(relative: Path) -> bool:
 
 
 PLUGIN_SERVER_HEADING = "## This plugin starts the server"
+PLUGIN_SERVER_NAME = "plugin:agentic-hil:agentic-hil"
 README_PENDING_WORDS = ("pending", "install", "/mcp", "plugin:agentic-hil:agentic-hil", "connected")
 SKILL_PENDING_WORDS = ("pending", "install", "/mcp", "connected", "broken")
 
@@ -562,6 +563,50 @@ def test_the_plugin_skill_says_a_pending_server_is_installing_not_broken() -> No
             "the plugin skill does not tell the agent that a pending server in the first session is installing, "
             "not broken, and how to check that it connected"
         )
+
+
+def _names_the_scoped_server(text: str) -> bool:
+    """Whether the plugin-only section of this skill text names the server as Claude Code lists it."""
+    return PLUGIN_SERVER_NAME in _section(text, PLUGIN_SERVER_HEADING)
+
+
+def test_the_plugin_skill_names_the_server_as_claude_code_lists_it() -> None:
+    """The plugin-only section names the server as Claude Code lists it, `plugin:agentic-hil:agentic-hil`.
+
+    The registration check `claude mcp get agentic-hil` does not list a plugin server, so the
+    agent has to look for this name among the session's MCP servers. The pending-server
+    guidance in the same section tells it to check `/mcp` for that name; without the name the
+    guidance points at nothing.
+    """
+    text = PLUGIN_SKILL.read_text(encoding="utf-8")
+    if not _names_the_scoped_server(text):
+        raise AssertionError(
+            "the plugin skill's 'This plugin starts the server' section does not name the server as "
+            "Claude Code lists it, plugin:agentic-hil:agentic-hil"
+        )
+
+
+def test_the_scoped_name_check_fails_when_the_section_loses_the_name() -> None:
+    """The check fails when the section loses the name, and when the section's heading is gone.
+
+    The test above passes on the current text, so it shows only that the check passes there.
+    These two variants of the real skill text show that the same check fails in each way the
+    section can lose the name. A name moved out of the section, where a search of the whole
+    file would still find it, must still fail. A heading that is gone leaves the section empty.
+    """
+    text = PLUGIN_SKILL.read_text(encoding="utf-8")
+    section = _section(text, PLUGIN_SERVER_HEADING)
+    assert PLUGIN_SERVER_NAME in section, "the real plugin skill's section does not name the server"
+
+    moved = text.replace(
+        section, f"{PLUGIN_SERVER_NAME}\n\n" + section.replace(PLUGIN_SERVER_NAME, "agentic-hil"), 1
+    )
+    assert PLUGIN_SERVER_NAME in moved, "the variant lost the name it keeps outside the section"
+    assert not _names_the_scoped_server(moved), "the check still passes when the section no longer names the server"
+
+    headless = text.replace(PLUGIN_SERVER_HEADING, "## This plugin runs the server", 1)
+    assert PLUGIN_SERVER_NAME in headless, "the variant without the heading lost the name"
+    assert not _names_the_scoped_server(headless), "the check still passes when the section's heading is gone"
 
 
 def test_the_plugin_readme_states_what_the_first_start_needs_and_downloads() -> None:
