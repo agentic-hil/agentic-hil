@@ -751,6 +751,21 @@ MACHINE_DEVICE_LOCK_ROOT_VARIABLE = "AGENTIC_HIL_TEST_MACHINE_DEVICE_LOCK_ROOT"
 CHILD_SITE = ROOT / "tests" / "child_site"
 # The product's machine directory as this module found it, before any fixture or test can move it.
 PRODUCT_MACHINE_DEVICE_LOCK_ROOT = Path(product_bench.MACHINE_DEVICE_LOCK_ROOT)
+# The working directory the suite started in, against which this process resolved a relative PYTHONPATH entry.
+SESSION_CWD = Path.cwd()
+
+
+def absolute_python_path(value: str, base: Path) -> str:
+    """`value`, a PYTHONPATH, with every relative entry made absolute against `base` (#1086).
+
+    A child that runs from another working directory would resolve a relative entry
+    there, or not at all, and import agentic_hil from wherever the interpreter's own
+    install points rather than from the source tree the test process imports.
+    """
+    return os.pathsep.join(
+        part if not part or os.path.isabs(part) else os.path.normpath(os.path.join(base, part))
+        for part in value.split(os.pathsep)
+    )
 
 
 def _no_host_machine_device_locks(isolation: pytest.MonkeyPatch) -> None:
@@ -784,10 +799,14 @@ def _no_host_machine_device_locks(isolation: pytest.MonkeyPatch) -> None:
 
     A test about the machine directory patches the product's name itself, after
     this helper, through its own `monkeypatch`.
+
+    Every relative entry of the inherited PYTHONPATH is made absolute against the
+    directory the suite started in, so a child that runs from another working
+    directory imports agentic_hil from the same source tree as this process (#1086).
     """
     isolation.setattr(product_bench, "MACHINE_DEVICE_LOCK_ROOT", SUITE_MACHINE_DEVICE_LOCK_ROOT)
     isolation.setenv(MACHINE_DEVICE_LOCK_ROOT_VARIABLE, str(SUITE_MACHINE_DEVICE_LOCK_ROOT))
-    inherited = os.environ.get("PYTHONPATH", "")
+    inherited = absolute_python_path(os.environ.get("PYTHONPATH", ""), SESSION_CWD)
     isolation.setenv("PYTHONPATH", os.pathsep.join(part for part in (str(CHILD_SITE), inherited) if part))
 
 

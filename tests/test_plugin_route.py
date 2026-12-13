@@ -307,6 +307,26 @@ def test_the_plugin_skill_gives_no_uv_cache_reason_for_a_persistent_install() ->
     assert "persistent copy" in sentence and "pinned to this release" in sentence, sentence
 
 
+def test_the_plugin_skill_names_where_the_environment_lives_in_the_persistent_install_reason() -> None:
+    """The unattended-bench sentence gives the reason for a persistent install by where the plugin's environment lives.
+
+    The plugin keeps its server's private environment in the plugin's data directory, or in
+    `~/.cache/agentic-hil/plugin` when Claude Code names none, as the plugin README states. The
+    sentence that gives the reason for a persistent install names both locations, so a reader is
+    not given a reason that points at a place the plugin does not use.
+    """
+    text = PLUGIN_SKILL.read_text(encoding="utf-8")
+    section = " ".join(_section(text, "## This plugin starts the server").split())
+    start = section.find("unattended bench")
+    sentence = ""
+    if start != -1:
+        end = section.find(". ", start)
+        sentence = section[start : end if end != -1 else len(section)]
+
+    if "plugin's data directory" not in sentence or "~/.cache/agentic-hil/plugin" not in sentence:
+        raise AssertionError("the plugin skill's unattended-bench sentence does not name where the plugin's environment lives")
+
+
 PLUGIN_LAUNCHER_VARIABLE = "AGENTIC_HIL_LAUNCHER"
 PLUGIN_LAUNCHER = "claude-code-plugin"
 USER_REGISTRATION = {"type": "stdio", "command": "/opt/agentic-hil/bin/agentic-hil", "args": ["mcp-stdio"]}
@@ -503,6 +523,7 @@ def _is_shipped(relative: Path) -> bool:
 
 
 PLUGIN_SERVER_HEADING = "## This plugin starts the server"
+PLUGIN_SERVER_NAME = "plugin:agentic-hil:agentic-hil"
 README_PENDING_WORDS = ("pending", "install", "/mcp", "plugin:agentic-hil:agentic-hil", "connected")
 SKILL_PENDING_WORDS = ("pending", "install", "/mcp", "connected", "broken")
 
@@ -542,6 +563,50 @@ def test_the_plugin_skill_says_a_pending_server_is_installing_not_broken() -> No
             "the plugin skill does not tell the agent that a pending server in the first session is installing, "
             "not broken, and how to check that it connected"
         )
+
+
+def _names_the_scoped_server(text: str) -> bool:
+    """Whether the plugin-only section of this skill text names the server as Claude Code lists it."""
+    return PLUGIN_SERVER_NAME in _section(text, PLUGIN_SERVER_HEADING)
+
+
+def test_the_plugin_skill_names_the_server_as_claude_code_lists_it() -> None:
+    """The plugin-only section names the server as Claude Code lists it, `plugin:agentic-hil:agentic-hil`.
+
+    The registration check `claude mcp get agentic-hil` does not list a plugin server, so the
+    agent has to look for this name among the session's MCP servers. The pending-server
+    guidance in the same section tells it to check `/mcp` for that name; without the name the
+    guidance points at nothing.
+    """
+    text = PLUGIN_SKILL.read_text(encoding="utf-8")
+    if not _names_the_scoped_server(text):
+        raise AssertionError(
+            "the plugin skill's 'This plugin starts the server' section does not name the server as "
+            "Claude Code lists it, plugin:agentic-hil:agentic-hil"
+        )
+
+
+def test_the_scoped_name_check_fails_when_the_section_loses_the_name() -> None:
+    """The check fails when the section loses the name, and when the section's heading is gone.
+
+    The test above passes on the current text, so it shows only that the check passes there.
+    These two variants of the real skill text show that the same check fails in each way the
+    section can lose the name. A name moved out of the section, where a search of the whole
+    file would still find it, must still fail. A heading that is gone leaves the section empty.
+    """
+    text = PLUGIN_SKILL.read_text(encoding="utf-8")
+    section = _section(text, PLUGIN_SERVER_HEADING)
+    assert PLUGIN_SERVER_NAME in section, "the real plugin skill's section does not name the server"
+
+    moved = text.replace(
+        section, f"{PLUGIN_SERVER_NAME}\n\n" + section.replace(PLUGIN_SERVER_NAME, "agentic-hil"), 1
+    )
+    assert PLUGIN_SERVER_NAME in moved, "the variant lost the name it keeps outside the section"
+    assert not _names_the_scoped_server(moved), "the check still passes when the section no longer names the server"
+
+    headless = text.replace(PLUGIN_SERVER_HEADING, "## This plugin runs the server", 1)
+    assert PLUGIN_SERVER_NAME in headless, "the variant without the heading lost the name"
+    assert not _names_the_scoped_server(headless), "the check still passes when the section's heading is gone"
 
 
 def test_the_plugin_readme_states_what_the_first_start_needs_and_downloads() -> None:
@@ -681,6 +746,34 @@ def test_a_start_beside_an_environment_whose_interpreter_link_dangles_installs_i
     (environment / "bin").mkdir(parents=True)
     launch.interpreter(environment).symlink_to(tmp_path / "removed-base-python" / "bin" / "python")
 
+    status, commands = _start_with_stand_ins(launch, monkeypatch)
+
+    interpreter = launch.interpreter(environment)
+    venv_ran = any(command[2:4] == ["-m", "venv"] for command in commands)
+    served_from = [command[0] for command in commands if launch.SERVE in command]
+    if status not in (0, None) or not venv_ran or served_from != [str(interpreter)] or not interpreter.is_file():
+        raise AssertionError("a start beside an environment whose interpreter link dangles did not install it again and run the server from it")
+
+
+# Bounds on the child processes the partial-directory tests start. Every wait on a child goes through
+# `scaled_time_bound`, as CONTRIBUTING.md requires for every wall-clock bound.
+PARTIAL_CHILD_WAIT_S = 10.0
+RUNNING_CHILD_LIFETIME_S = 60
+
+
+def _partial_beside(environment: Path, pid: int) -> Path:
+    """The partial environment a start with this pid builds beside `environment`, named as the launcher names it."""
+    return environment.with_name(f"{environment.name}.partial-{pid}")
+
+
+def _start_with_stand_ins(launch, monkeypatch: pytest.MonkeyPatch) -> tuple[object, list[list[str]]]:
+    """Run `launch.bootstrap` with its venv, pip and server calls stood in; return what it returned and every command it ran.
+
+    Nothing is downloaded or run. The venv stand-in creates the interpreter file where a real venv
+    would, the pip stand-in only records its command, and the server start is recorded where the
+    launcher makes it. On POSIX that is an exec, which never returns for real, so its stand-in
+    returns and `bootstrap` returns None. On Windows the server runs as a child that returns 0.
+    """
     commands: list[list[str]] = []
 
     def stand_in(command, **_options):
@@ -691,23 +784,108 @@ def test_a_start_beside_an_environment_whose_interpreter_link_dangles_installs_i
             python.write_text("", encoding="utf-8")
         return subprocess.CompletedProcess(command, 0)
 
-    class ServerStarted(Exception):
-        """Stands for the exec: on POSIX the launcher replaces itself with the server and never returns."""
-
     def exec_stand_in(path, command):
         commands.append([str(part) for part in command])
-        raise ServerStarted
 
     monkeypatch.setattr(launch.subprocess, "run", stand_in)
     monkeypatch.setattr(launch.os, "execv", exec_stand_in)
+    return launch.bootstrap([]), commands
 
+
+@pytest.mark.parametrize("state", ["absent", "ready"])
+def test_a_start_removes_the_partial_environment_of_an_ended_start_and_keeps_a_running_ones(
+    state: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A start removes the partial environment of a start that has ended, and leaves a running start's alone.
+
+    The start under test is the next one after both starts. It either builds the environment
+    (`absent`) or finds it ready (`ready`), so the sweep is shown on both paths. The running start
+    is a child process the test keeps alive; the ended start is a child that has exited and been
+    reaped. The running child is ended by its own handle in `finally`.
+    """
+    launch = _load_launcher()
+    monkeypatch.setenv("CLAUDE_PLUGIN_DATA", str(tmp_path / "plugin-data"))
+    environment = launch.environment_directory(hashlib.sha256(launch.LOCK.read_bytes()).hexdigest())
+    environment.parent.mkdir(parents=True)
+    if state == "ready":
+        ready_interpreter = launch.interpreter(environment)
+        ready_interpreter.parent.mkdir(parents=True)
+        ready_interpreter.write_text("", encoding="utf-8")
+
+    # The running child is started first, so its pid cannot be one the ended child has already had.
+    running_lifetime = scaled_time_bound(RUNNING_CHILD_LIFETIME_S)
+    running = subprocess.Popen([sys.executable, "-c", f"import time; time.sleep({running_lifetime})"])
     try:
-        status = launch.bootstrap([])
-    except ServerStarted:
-        status = 0
+        if not process_is_running(running.pid):
+            raise AssertionError("the child standing in for a running start had already ended")
+        running_partial = _partial_beside(environment, running.pid)
+        running_partial.mkdir()
+        (running_partial / "marker").write_text("a running start's partial environment", encoding="utf-8")
+
+        ended = subprocess.Popen([sys.executable, "-c", ""])
+        ended.wait(timeout=scaled_time_bound(PARTIAL_CHILD_WAIT_S))
+        if process_is_running(ended.pid):
+            raise AssertionError("the child standing in for an ended start was still running")
+        ended_partial = _partial_beside(environment, ended.pid)
+        ended_partial.mkdir()
+        (ended_partial / "marker").write_text("an ended start's partial environment", encoding="utf-8")
+
+        status, commands = _start_with_stand_ins(launch, monkeypatch)
+        interpreter = launch.interpreter(environment)
+        if status not in (0, None):
+            raise AssertionError("a start beside leftover partial environments did not run the server")
+        if [command[0] for command in commands if launch.SERVE in command] != [str(interpreter)]:
+            raise AssertionError("a start beside leftover partial environments did not serve from the environment's interpreter")
+        if not (running_partial / "marker").is_file():
+            raise AssertionError("a start removed the partial environment of a start that was still running")
+        if ended_partial.exists():
+            raise AssertionError("a start left the partial environment of an ended start beside its environment")
+    finally:
+        if running.poll() is None:
+            running.kill()
+        running.wait(timeout=scaled_time_bound(PARTIAL_CHILD_WAIT_S))
+
+
+def test_a_first_start_without_a_data_directory_builds_the_environment_and_serves_from_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A first start whose data directory does not exist yet builds the environment and serves from it.
+
+    The sweep runs before the first install and must not fail on a parent directory that is not
+    there yet. The environment is built as before: a venv under this start's own partial name, the
+    locked wheels installed with hashes required and binaries only, renamed into place, and the
+    server run from the environment's interpreter. No partial directory is left beside it.
+    """
+    launch = _load_launcher()
+    monkeypatch.setenv("CLAUDE_PLUGIN_DATA", str(tmp_path / "plugin-data"))
+    environment = launch.environment_directory(hashlib.sha256(launch.LOCK.read_bytes()).hexdigest())
+    own_partial = _partial_beside(environment, os.getpid())
+
+    status, commands = _start_with_stand_ins(launch, monkeypatch)
 
     interpreter = launch.interpreter(environment)
-    venv_ran = any(command[2:4] == ["-m", "venv"] for command in commands)
+    venv = [command for command in commands if command[2:4] == ["-m", "venv"]]
+    pip = [command for command in commands if command[2:4] == ["-m", "pip"]]
     served_from = [command[0] for command in commands if launch.SERVE in command]
-    if status != 0 or not venv_ran or served_from != [str(interpreter)] or not interpreter.is_file():
-        raise AssertionError("a start beside an environment whose interpreter link dangles did not install it again and run the server from it")
+    if status not in (0, None):
+        raise AssertionError("a first start without a data directory did not run the server")
+    if [command[:5] for command in venv] != [[sys.executable, "-I", "-m", "venv", str(own_partial)]]:
+        raise AssertionError("a first start did not build its venv beside the environment under its own partial name")
+    locked = pip[0] if len(pip) == 1 else []
+    installed_as_locked = bool(
+        locked
+        and locked[0] == str(launch.interpreter(own_partial))
+        and "--require-hashes" in locked
+        and "--only-binary" in locked
+        and locked[locked.index("--only-binary") + 1] == ":all:"
+        and locked[-2:] == ["-r", str(launch.LOCK)]
+    )
+    if not installed_as_locked:
+        raise AssertionError("a first start did not install the locked wheels with hashes required and binaries only")
+    if not interpreter.is_file():
+        raise AssertionError("a first start did not leave a working interpreter in the environment")
+    if served_from != [str(interpreter)]:
+        raise AssertionError("a first start did not serve from the environment's interpreter")
+    leftovers = [entry.name for entry in environment.parent.iterdir() if ".partial-" in entry.name]
+    if leftovers:
+        raise AssertionError("a first start left a partial environment beside its environment")

@@ -101,7 +101,7 @@ Plans name logical devices, and the bench configuration connects them to real ha
 
 ## Share a bench
 
-One board can serve a team. Run `agentic-hil serve` on the machine the board is plugged into, and the other machines of your network submit test plans to it over HTTP: with `agentic-hil remote submit --wait` from a shell or a CI job, with `curl`, or from an agent through the bench's MCP endpoint. The bench queues each plan as a job and runs it under its own configuration and permissions, so a submission carries a plan and its artifacts and nothing that could change what the bench allows. There is no authentication, so a shared bench belongs on a network you trust. [Set up a shared bench.](docs/shared-bench.md)
+One board can serve a team. Run `agentic-hil serve` on the machine the board is plugged into, and the other machines of your network submit test plans to it over HTTP: with `agentic-hil remote submit --wait` from a shell or a CI job, with `curl`, or from an agent through the bench's MCP endpoint. The bench queues each plan as a job and runs it under its own configuration and permissions, so a submission carries a plan and its artifacts and nothing that could change what the bench allows. Every request needs the token of a bench user, which `agentic-hil server token add` issues, so a shared bench still belongs on a network you trust. [Set up a shared bench.](docs/shared-bench.md)
 
 ## Set boundaries that hold
 

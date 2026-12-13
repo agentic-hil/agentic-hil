@@ -134,7 +134,11 @@ send it on: a battery result is a statement about one release on one machine.
   what keeps this run
   off a board another run is holding. If a nightly job or another operator has
   the board, the battery waits or is refused by name rather than meeting them on
-  the probe.
+  the probe. A CAN bus shared between runs has a broker, which publishes its
+  descriptor, its owner-only key and its log in that same directory, beside the
+  bus lock it holds. On a Linux bench with the machine directory, that is
+  `/var/lib/agentic-hil/device-locks`, and nothing else under
+  `/var/lib/agentic-hil` needs to be writable for it.
 - **Your project directory is used as it stands.** The product writes its reports
   and logs under `.agentic-hil` there, as it does for any run. The battery writes
   its own plans as `bench-battery-*.yaml` beside them and its own artifacts, the

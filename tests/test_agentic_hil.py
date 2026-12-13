@@ -108,7 +108,7 @@ from agentic_hil.mcp import (
 )
 from agentic_hil.process import ProcessImage, spawn_managed_process, terminate_process_tree
 from agentic_hil.report import logs_directory
-from agentic_hil.tools import AgenticHILToolService, UnprovisionedToolService
+from agentic_hil.tools import AgenticHILToolService, UnprovisionedToolService, listing_board_tool
 from agentic_hil.types import CURRENT_CONFIG_VERSION
 
 # One Nucleo's virtual COM port, exactly as pyserial reports it on a Linux host:
@@ -6607,12 +6607,14 @@ def test_the_host_guide_explains_the_codex_cybersecurity_refusal() -> None:
 
 
 def test_the_host_guide_lists_known_agent_compatibility_issues() -> None:
-    """The known-issues table says which agent each block is for, and whether it is still open.
+    """The known-issues table says which agent each block is for, and what state its issue is in.
 
     Claude Code's block, a top-level oneOf that the Claude API rejected, is
-    closed (#830). Codex's cybersecurity refusal is open (#982). A row that lost
-    its issue number or its status answers the question the table exists for
-    wrongly, so each row is read on its own rather than the table as a whole.
+    closed (#830). Codex's cybersecurity refusal is closed and mitigated (#982):
+    GitHub has closed the issue, and the server change that names the configured
+    MCU and board is the mitigation. A row that calls #982 open sends a reader to
+    an issue the page describes as collecting reports, so each row is read on its
+    own rather than the table as a whole.
     """
     rows = [line for line in _host_guide_section("Known agent compatibility issues").splitlines() if line.startswith("|")]
     claude = [row for row in rows if "Claude Code" in row and re.search(r"(?:#|/issues/)830\b", row)]
@@ -6620,10 +6622,36 @@ def test_the_host_guide_lists_known_agent_compatibility_issues() -> None:
     problems = []
     if len(claude) != 1 or not re.search(r"\bclosed\b", claude[0], re.IGNORECASE):
         problems.append("Claude Code row for #830 marked closed")
-    if len(codex) != 1 or not re.search(r"\bopen\b", codex[0], re.IGNORECASE):
-        problems.append("Codex row for #982 marked open")
+    if (
+        len(codex) != 1
+        or not re.search(r"\bclosed\b", codex[0], re.IGNORECASE)
+        or not re.search(r"\bmitigated\b", codex[0], re.IGNORECASE)
+        or re.search(r"\bopen\b", codex[0], re.IGNORECASE)
+    ):
+        problems.append("Codex row for #982 marked closed and mitigated")
     if problems:
-        raise AssertionError("docs/mcp-hosts.md does not list the known agent compatibility issues #830 and #982")
+        raise AssertionError("docs/mcp-hosts.md does not list #830 as closed and #982 as closed and mitigated")
+
+
+def test_the_codex_refusal_section_gives_982_as_closed_and_mitigated() -> None:
+    """The paragraph that lists the upstream reports also says agentic-hil#982 is closed and mitigated.
+
+    The sentence after the upstream links is the only place the Codex section
+    names the Agentic HIL issue as a status, so it has to give the same state as
+    the table row: the issue is closed, and the server change mitigates the
+    refusal. It must not say the issue is open, because a reader who follows
+    the link would find a closed issue described as tracking work.
+    """
+    section = _host_guide_section("OpenAI Codex").partition("\n### Cybersecurity refusals\n")[2]
+    paragraphs = [paragraph for paragraph in section.split("\n\n") if "Upstream reports:" in paragraph]
+    paragraph = paragraphs[0] if paragraphs else ""
+    if (
+        "https://github.com/agentic-hil/agentic-hil/issues/982" not in paragraph
+        or not re.search(r"\bclosed\b", paragraph, re.IGNORECASE)
+        or not re.search(r"\bmitigated\b", paragraph, re.IGNORECASE)
+        or re.search(r"\bopen\b", paragraph, re.IGNORECASE)
+    ):
+        raise AssertionError("the paragraph after the upstream reports in docs/mcp-hosts.md does not give agentic-hil#982 as closed and mitigated")
 
 
 def test_the_host_guide_describes_the_project_file_mcp_config_writes(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -9329,6 +9357,66 @@ def _with_extra_row(text: str, header: str, row: str) -> str:
     return "\n".join(lines)
 
 
+def _configured_listing_section(document: str) -> str:
+    """The text under the heading that says what a configured server lists, up to the next level-two heading.
+
+    Whitespace is collapsed, so a phrase that the page wraps still reads as one phrase. Empty when the document has
+    no such heading, so each check that reads it fails on its own message.
+    """
+    heading = re.search(r"(?m)^## What a configured server lists[ \t]*$", document)
+    if heading is None:
+        return ""
+    rest = document[heading.end() :]
+    following = re.search(r"(?m)^## ", rest)
+    body = rest if following is None else rest[: following.start()]
+    return " ".join(body.split())
+
+
+def test_mcp_tools_page_says_a_configured_server_hides_the_tools_it_cannot_use() -> None:
+    """The tools page says a configured server hides the CAN, power supply and debug tools its configuration cannot use.
+
+    It also stops calling the catalogue the complete surface that every server exposes.
+    """
+    document = _repository_document(TOOL_INVENTORY_DOCUMENT)
+    section = _configured_listing_section(document)
+    hides = (
+        bool(section)
+        and re.search(r"\bhid", section, re.IGNORECASE) is not None
+        and re.search(r"\bCAN\b", section) is not None
+        and "power supply" in section.lower()
+        and "debug" in section.lower()
+    )
+
+    if "The complete tool surface Agentic HIL exposes over MCP" in " ".join(document.split()) or not hides:
+        raise AssertionError(
+            "docs/mcp-tools.md does not say that a configured server hides the CAN, power supply and debug tools its "
+            "configuration cannot use"
+        )
+
+
+def test_mcp_tools_page_says_the_board_tools_name_the_configured_board() -> None:
+    """The three tools that act on the board say they name the configured board and MCU."""
+    section = _configured_listing_section(_repository_document(TOOL_INVENTORY_DOCUMENT))
+    named = all(f"`{tool}`" in section for tool in ("probe_target", "flash_firmware", "reset_target"))
+
+    if not section or not named or "board" not in section.lower() or "mcu" not in section.lower():
+        raise AssertionError(
+            "docs/mcp-tools.md does not say that probe_target, flash_firmware and reset_target name the configured "
+            "board and MCU"
+        )
+
+
+def test_mcp_tools_page_says_the_server_announces_list_changes() -> None:
+    """The page says the server advertises tools.listChanged and sends notifications/tools/list_changed."""
+    section = _configured_listing_section(_repository_document(TOOL_INVENTORY_DOCUMENT))
+
+    if not section or "`tools.listChanged`" not in section or "`notifications/tools/list_changed`" not in section:
+        raise AssertionError(
+            "docs/mcp-tools.md does not say that the server advertises tools.listChanged and sends "
+            "notifications/tools/list_changed"
+        )
+
+
 @pytest.mark.parametrize("agent", ["claude-code", "opencode"])
 def test_register_agent_mcp_never_repoints_an_operator_owned_absolute_command(
     agent: str,
@@ -11736,6 +11824,9 @@ BOARD_TOOL_PHRASES = {
     "flash_firmware": ("board firmware via a debugger or programmer", BOARD_NAME),
     "reset_target": ("the board through the in-circuit debugger or programmer", BOARD_NAME),
 }
+# What the board-naming test raises when the named listing differs from the catalogue
+# anywhere but in the descriptions of the three board tools.
+BOARD_LISTING_CHANGE = "tools/list changes more than the probe_target, flash_firmware and reset_target descriptions when it names the board"
 # A board name too long for the 400 characters of the three descriptions.
 LONG_BOARD_NAME = "nucleo-f446re-bench-rack-number-42"
 LONG_BOARD_CONTROLLER = "stm32f446re-variant-rev-b"
@@ -11826,7 +11917,8 @@ def test_a_tool_the_configuration_hides_still_answers_tools_call_as_before(tmp_p
 def test_tools_list_names_the_configured_board_and_mcu_in_the_board_tools(tmp_path: Path) -> None:
     catalogue = {tool["name"]: tool for tool in MCP_TOOLS}
     path = name_the_board(write_config(tmp_path / "bench", com_ports_yaml=ONE_PORT_YAML), "nucleo-f446re", "stm32f446re")
-    listed = {tool["name"]: tool for tool in listed_from_file(path)}
+    listing = listed_from_file(path)
+    listed = {tool["name"]: tool for tool in listing}
     expected = {}
     for name, (generic, named) in BOARD_TOOL_PHRASES.items():
         assert catalogue[name]["description"].count(generic) == 1, name
@@ -11837,6 +11929,18 @@ def test_tools_list_names_the_configured_board_and_mcu_in_the_board_tools(tmp_pa
         description = listed[name]["description"]
         assert description.count(BOARD_NAME) == 1, name
         assert len(description) <= 400, name
+    # Every listed definition is its catalogue entry in every key, except that the three board tools
+    # carry the named description. A board name in another tool, or any schema or annotation change, fails here.
+    differing = []
+    for tool in listing:
+        name = tool["name"]
+        definition = catalogue.get(name)
+        if name in expected and definition is not None:
+            definition = {**definition, "description": expected[name]}
+        if tool != definition:
+            differing.append(name)
+    if differing:
+        raise AssertionError(f"{BOARD_LISTING_CHANGE}: {', '.join(differing)}")
     # A placeholder target, and a board name too long for the 400 characters, keep the generic text.
     assert len(LONG_BOARD_NAME) + len(LONG_BOARD_CONTROLLER) > 51
     placeholder = {tool["name"]: tool for tool in listed_from_file(write_config(tmp_path / "placeholder", com_ports_yaml=ONE_PORT_YAML))}
@@ -11845,6 +11949,25 @@ def test_tools_list_names_the_configured_board_and_mcu_in_the_board_tools(tmp_pa
     for generic_listing in (placeholder, overlong):
         for name in BOARD_TOOL_PHRASES:
             assert generic_listing[name]["description"] == catalogue[name]["description"], name
+
+
+@pytest.mark.parametrize("plant", [pytest.param("leak", id="leak"), pytest.param("schema", id="schema")])
+def test_the_board_naming_test_fails_on_a_change_beyond_the_board_descriptions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, plant: str
+) -> None:
+    # Each plant changes one listed definition, in a copy, and leaves the three board descriptions alone,
+    # so only the whole-listing claim of the board-naming test can fail. The catalogue is never changed.
+    def planted(tool: dict, board: tuple[str, str]) -> dict:
+        definition = listing_board_tool(tool, board)
+        if plant == "leak" and tool["name"] == "com_read":
+            return {**definition, "description": f"{definition['description']} Board: {BOARD_NAME}."}
+        if plant == "schema" and tool["name"] == "probe_target":
+            return {**definition, "inputSchema": {**definition["inputSchema"], "properties": {"planted": {"type": "string"}}}}
+        return definition
+
+    monkeypatch.setattr("agentic_hil.tools.listing_board_tool", planted)
+    with pytest.raises(AssertionError, match=re.escape(BOARD_LISTING_CHANGE)):
+        test_tools_list_names_the_configured_board_and_mcu_in_the_board_tools(tmp_path / plant)
 
 
 def test_tools_list_size_is_measured_against_the_unconfigured_baseline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

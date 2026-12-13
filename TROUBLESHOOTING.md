@@ -442,6 +442,8 @@ sudo usermod -aG agentic-hil <account>
 
 Create it while no run holds a device, and log in again after `usermod`. `agentic-hil doctor` names which directory the locks are taken in under `device_locks`. A call refused with `device_lock_root_unusable` names that directory and what is wrong with it, most often an account that is not in the group yet or has not logged in again since; every device lock is refused until it is fixed, and no lock is taken in the home directory instead.
 
+A CAN bus that several runs share is brokered by one process, which publishes its descriptor, its owner-only key and its log in the device-lock directory itself, beside the bus lock it holds. On a machine set up as above that is `/var/lib/agentic-hil/device-locks`, and the broker needs nothing else under `/var/lib/agentic-hil` to be writable, so no step beyond the setup above is needed. Without the machine directory the same files go in `~/.agentic-hil/device-locks`. An account that finds a shared bus held by another account is refused with `device_busy`, `held_by_another_account` set to `true`, and the holder named; wait for that account's run to finish, as for any other `device_busy`.
+
 A holder reported with `holder_heartbeat_stale: true` is hung rather than busy; stop that process. A crashed one needs nothing at all: the operating system drops the lock when the process dies, and the next run reports what it reclaimed.
 
 `undeclared_device` is separate: a run reached for a device its test plan does not name. Add the device to the plan and rerun; the plan is what the mutex locks before the first step, so a device it does not name was never locked.

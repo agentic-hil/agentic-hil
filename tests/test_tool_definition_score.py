@@ -2043,6 +2043,18 @@ def test_the_document_names_the_pinned_model_and_command_line() -> None:
     assert set(re.findall(r"`(claude-[a-z0-9-]+)`", document)) == {record["model"]}
 
 
+def test_the_document_says_the_export_scores_a_server_with_no_configuration() -> None:
+    """The page that explains the scores says the export scores a server with no configuration, which is the whole
+    catalogue, and no longer says that the export asks a provisioned server."""
+    flat = " ".join(CALIBRATION_DOCUMENT.read_text(encoding="utf-8").split()).lower()
+
+    if "provisioned server" in flat or "with no configuration" not in flat or "whole catalogue" not in flat:
+        raise AssertionError(
+            "docs/tool-definition-score.md does not say that the export scores a server with no configuration, which is "
+            "the whole catalogue"
+        )
+
+
 # --- the prompts: fetched, extracted, verified, never committed ---------------
 
 STANDIN_TOOL_SYSTEM = "STAND-IN TOOL SYSTEM PROMPT\n\n## A heading inside the fence\nScore {name} on six dimensions."

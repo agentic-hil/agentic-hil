@@ -15,6 +15,7 @@ import pytest
 import yaml
 from bench_job_fakes import IMAGE_PATH, job_bench, plan
 from httpserver_fakes import (
+    fixture_users,
     mcp_call,
     mcp_initialize,
     raise_handler_error,
@@ -32,6 +33,7 @@ from agentic_hil.benchjobs import BenchJobService
 from agentic_hil.benchview import BenchView, McpBenchView, configured_device_keys
 from agentic_hil.config import ConfigError, bind_debugger, load_authoritative_config
 from agentic_hil.coordination import DEBUGGER_DISCOVERY_RESOURCE, HardwareCoordinator, com_resource, project_resource
+from agentic_hil.httpapi import JOB_TOKEN_HEADER
 from agentic_hil.scheduler import SchedulerSettings
 from agentic_hil.serverjobs import _job_config
 from agentic_hil.tools import AgenticHILToolService
@@ -115,7 +117,7 @@ class Bench:
 
     def withdraw(self, job: JsonObject) -> None:
         job_id = job["job_id"]
-        headers = {"Authorization": f"Bearer {job['job_token']}"}
+        headers = {JOB_TOKEN_HEADER: job["job_token"]}
         response = request(self.server, "DELETE", f"/v1/jobs/{job_id}", headers=headers)
         raise_handler_error(self.server)
         assert response.status == 202, response
@@ -174,7 +176,8 @@ def served_bench(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tu
 @pytest.fixture
 def bench(served_bench: tuple[McpBenchView, BenchJobService, ScriptedWorker]) -> Iterator[Bench]:
     mcp, service, worker = served_bench
-    with httpserver.create_http_server(service.settings, service, bench=mcp.view, bench_reads=mcp) as server:
+    users = fixture_users(Path(service.config.state_root) / "server" / "users.yaml")
+    with httpserver.create_http_server(service.settings, service, bench=mcp.view, bench_reads=mcp, users=users) as server:
         active = Bench(server, service, mcp.view, mcp, worker, device_lock_root(), configured_device_keys(service.config))
         service.scheduler.clock = lambda: active.now
         record_handler_errors(server)

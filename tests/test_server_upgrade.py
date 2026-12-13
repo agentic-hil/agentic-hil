@@ -26,6 +26,7 @@ same tests exercise both sides of the platform branch on either platform.
 
 from __future__ import annotations
 
+import dataclasses
 import io
 import json
 import re
@@ -686,25 +687,39 @@ def test_the_tool_offers_no_argument_that_could_choose_a_version(tmp_path: Path)
 def test_the_written_down_meaning_claims_a_restart_answer_only_where_there_is_one() -> None:
     """What the published texts may say about `restart_required`, pinned (#498).
 
-    Two refusals of this tool answer before the process table is read and one
-    more is refused by the host it runs on, and none of the three carries the
-    field any more. That is only safe while nothing a caller reads promises it
-    is there: a description or a catalogue entry that names a value for a
-    refusal would be read as the contract, and the result would be the one that
-    looked wrong. So the tool description does not name the field at all: the
-    successful call's own result carries it and asks for the restart, which the
-    swap test above holds. The catalogue entries for the three refusals state
-    no value for it either. They may still point at `restart_required_by` on
-    the *command line's* result, which is a different surface and does read the
-    table; what they may not do is claim anything about this refusal's own."""
+    Two refusals of this tool answer before the process table is read, one more
+    is refused by the host it runs on, and a fourth answers a server the Claude
+    Code plugin launched. None of the four carries the field any more. That is
+    only safe while nothing a caller reads promises it is there: a description or
+    a catalogue entry that names a value for a refusal would be read as the
+    contract, and the result would be the one that looked wrong. So the tool
+    description does not name the field at all: the successful call's own result
+    carries it and asks for the restart, which the swap test above holds. The
+    catalogue entries for the four refusals state no value for it either. They
+    may still point at `restart_required_by` on the *command line's* result, which
+    is a different surface and does read the table; what they may not do is claim
+    anything about this refusal's own. The plugin entry's steps, `remediation` and
+    `cli_remediation`, may not name `agentic-hil upgrade` or `server_upgrade`: a
+    step is something the caller does, and naming either tool would send it back
+    into the upgrade that was refused. Its meaning and `do_not` may name the tool,
+    because they say why the tool cannot help."""
     description = next(str(tool["description"]) for tool in MCP_TOOLS if tool["name"] == SERVER_UPGRADE)
 
     assert "restart_required" not in description, description
-    for scope in ("permission_denied:allow_upgrade", "upgrade_in_open_run", "upgrade_cli_only_on_host"):
+    for scope in (
+        "permission_denied:allow_upgrade",
+        "upgrade_in_open_run",
+        "upgrade_cli_only_on_host",
+        PLUGIN_UPDATE_ERROR,
+    ):
         remedy = ERROR_CATALOGUE[scope]
         written = " ".join((remedy.meaning, *remedy.remediation, *remedy.do_not, *remedy.cli_remediation))
         assert "restart_required:" not in written, scope
         assert "restart_required`" not in written, scope
+    plugin = ERROR_CATALOGUE[PLUGIN_UPDATE_ERROR]
+    for step in (*plugin.remediation, *plugin.cli_remediation):
+        assert "agentic-hil upgrade" not in step, PLUGIN_UPDATE_ERROR
+        assert "server_upgrade" not in step, PLUGIN_UPDATE_ERROR
 
 
 def test_the_upgrade_is_the_one_tool_that_reaches_the_open_world(tmp_path: Path) -> None:
@@ -822,6 +837,7 @@ PLUGIN_LAUNCH = ["mcp-stdio", "--claude-code-plugin"]
 PLUGIN_UPDATE_ERROR = "upgrade_through_plugin_update"
 PLUGIN_INSTALLED_MESSAGE = "server_upgrade on a server the plugin launched reached replace_installation"
 PLUGIN_NOT_REFUSED_MESSAGE = "server_upgrade on a server the plugin launched did not answer upgrade_through_plugin_update"
+PLUGIN_WORDING_UNCHECKED_MESSAGE = "the restart-text check passed an upgrade_through_plugin_update entry with forbidden wording"
 PLUGIN_UPDATE_SUMMARY = re.compile(r"only when the plugin (itself )?is updated")
 
 
@@ -970,3 +986,43 @@ def test_a_server_the_plugin_launched_in_a_workspace_with_no_configuration_answe
     has_no_restart_answer(result)
     assert "upgraded_on_disk" not in result, result
     assert not project_config_path(project).is_file(), "answering the plugin update must not write a configuration"
+
+
+@pytest.mark.parametrize(
+    ("field", "text"),
+    [
+        ("meaning", "restart_required: true"),
+        ("remediation", "Read `restart_required` on this result."),
+        ("do_not", "Do not ignore restart_required: true."),
+        ("cli_remediation", "Read `restart_required` on this result."),
+        ("remediation", "Ask the operator to run `agentic-hil upgrade` at a shell."),
+        ("cli_remediation", "Call `server_upgrade` again."),
+    ],
+    ids=[
+        "meaning_restart_required_colon",
+        "remediation_restart_required_backtick",
+        "do_not_restart_required_colon",
+        "cli_remediation_restart_required_backtick",
+        "remediation_names_agentic_hil_upgrade",
+        "cli_remediation_names_server_upgrade",
+    ],
+)
+def test_the_restart_text_check_fails_on_a_plugin_update_entry_with_forbidden_wording(
+    monkeypatch: pytest.MonkeyPatch, field: str, text: str
+) -> None:
+    """The restart-text check reads the plugin entry, so each forbidden form put into it makes the check fail.
+
+    Each case copies the shipped entry, adds one forbidden text to one of its four
+    fields, installs the copy in the catalogue and requires the check to raise. Without
+    these cases a check that quietly skipped the entry would still pass against the
+    shipped wording, which is the one thing it has to catch."""
+    shipped = ERROR_CATALOGUE[PLUGIN_UPDATE_ERROR]
+    value = getattr(shipped, field)
+    doctored_value = f"{value} {text}" if isinstance(value, str) else (*value, text)
+    monkeypatch.setitem(ERROR_CATALOGUE, PLUGIN_UPDATE_ERROR, dataclasses.replace(shipped, **{field: doctored_value}))
+
+    try:
+        test_the_written_down_meaning_claims_a_restart_answer_only_where_there_is_one()
+    except AssertionError:
+        return
+    raise AssertionError(PLUGIN_WORDING_UNCHECKED_MESSAGE)

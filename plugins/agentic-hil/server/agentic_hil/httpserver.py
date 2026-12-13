@@ -5,12 +5,14 @@ plan, artifact or result files, and never builds, imports or executes uploads.
 Long polls and event streams use their connection threads and bounded service
 reads. Bearer credentials and URL queries are never written to request logs.
 
-Who is answered is decided three times, each by what the connection itself
+Who is answered is decided by four checks, each by what the connection itself
 says rather than by anything a request claims: a peer outside
 `allowed_networks` is closed before a byte is read, a Host that names neither
 this listener nor a configured hostname is refused, and an Origin outside
-`allowed_origins` is refused before a body is read. No answer carries a CORS
-header, so a page in a browser can neither submit nor read.
+`allowed_origins` is refused before a body is read. The last is the bench user
+whose Bearer token the request carries, checked against the users file before
+any route answers (#1058). No answer carries a CORS header, so a page in a
+browser can neither submit nor read.
 """
 
 from __future__ import annotations
@@ -32,7 +34,16 @@ from typing import Any, cast
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from agentic_hil import bench, httpread, mcp_http
-from agentic_hil.httpapi import BenchReads, ByteRange, JobService, JobServiceError, McpBenchReads, ServerSettings
+from agentic_hil.httpapi import (
+    JOB_TOKEN_HEADER,
+    BenchReads,
+    ByteRange,
+    JobService,
+    JobServiceError,
+    McpBenchReads,
+    ServerSettings,
+    UserCredentials,
+)
 from agentic_hil.types import JsonObject
 
 # The listen address that means every IPv4 address of this machine.
@@ -161,12 +172,13 @@ def server_lock_warning() -> str | None:
 class _JobHTTPServer(ThreadingHTTPServer):
     def __init__(
         self, settings: ServerSettings, service: JobService, bench_reads: McpBenchReads | None = None,
-        *, bench: BenchReads | None = None, tls: ssl.SSLContext | None = None,
+        *, bench: BenchReads | None = None, tls: ssl.SSLContext | None = None, users: UserCredentials,
     ) -> None:
         self.settings = settings
         self.service = service
         self.bench = bench
         self.tls = tls
+        self.users = users
         self.mcp = mcp_http.McpEndpoint(settings, service, bench_reads)
         self.stopping = Event()
         super().__init__((settings.host, settings.port), _JobRequestHandler)
@@ -210,11 +222,13 @@ class _JobHTTPServer(ThreadingHTTPServer):
 def create_http_server(
     settings: ServerSettings, service: JobService, *,
     bench_reads: McpBenchReads | None = None, bench: BenchReads | None = None,
-    tls: ssl.SSLContext | None = None,
+    tls: ssl.SSLContext | None = None, users: UserCredentials,
 ) -> ThreadingHTTPServer:
-    """Construct the production IPv4 listener for the supplied service, over TLS when a context is given."""
+    """Construct the production IPv4 listener for the supplied service, over TLS when a context is given.
+
+    Every request must carry the bearer credential of a user in `users` (#1058)."""
     validate_listen_address(settings)
-    return _JobHTTPServer(settings, service, bench_reads, bench=bench, tls=tls)
+    return _JobHTTPServer(settings, service, bench_reads, bench=bench, tls=tls, users=users)
 
 
 _ERROR_STATUS = {
@@ -223,6 +237,7 @@ _ERROR_STATUS = {
     "host_refused": 403,
     "job_token_invalid": 403,
     "job_token_missing": 401,
+    "unauthorized": 401,
     "artifact_unreferenced": 409,
     "artifact_already_uploaded": 409,
     "max_queued_jobs_per_user": 429,
@@ -245,6 +260,9 @@ _ENDED_ERRORS = {"job_finished", "job_withdrawn", "job_expired", "plan_runtime_e
 
 
 class _JobRequestHandler(BaseHTTPRequestHandler):
+    # The user whose credential the request carried, set by _authenticate before any route runs (#1058).
+    user: str = ""
+
     # HTTP/1.0 closes each response, including streams of unknown final length.
     # It also lets a refused body remain unread without reusing that connection.
     def log_message(self, format: str, *args: object) -> None:
@@ -276,6 +294,7 @@ class _JobRequestHandler(BaseHTTPRequestHandler):
         self._headers_sent = False
         try:
             self._browser_guard()
+            self._authenticate()
             self._route()
         except JobServiceError as error:
             if not self._headers_sent:
@@ -295,6 +314,16 @@ class _JobRequestHandler(BaseHTTPRequestHandler):
         if len(hosts) != 1 or not host_allowed(hosts[0], settings, self.job_server.server_port, self._local_address()):
             raise JobServiceError("host_refused", "The request Host is not this listener or a configured hostname.")
 
+    def _authenticate(self) -> None:
+        """Refuse a request whose single Bearer credential is not a token of a user in the users file (#1058).
+
+        The user the credential names is kept on the handler, so what a request may see is decided by who sent it.
+        The refusal names neither the credential nor the users file."""
+        user = self.job_server.users.authenticate(self.headers.get_all("Authorization", []))
+        if user is None:
+            raise JobServiceError("unauthorized", "This resource needs the Authorization: Bearer token of a bench user.")
+        self.user = user
+
     def _local_address(self) -> str:
         """The address this connection arrived on, which a wildcard listener's Host may name."""
         try:
@@ -304,11 +333,12 @@ class _JobRequestHandler(BaseHTTPRequestHandler):
         return str(local[0]) if isinstance(local, tuple) and local else self.job_server.settings.host
 
     def _token(self) -> str:
-        values = self.headers.get_all("Authorization", [])
-        parts = values[0].split() if len(values) == 1 else []
-        if len(parts) != 2 or parts[0].lower() != "bearer":
-            raise JobServiceError("job_token_missing", "Authorization: Bearer is required for this job resource.")
-        return parts[1]
+        """The job's own token, which travels in its header beside the user's Bearer credential (#1058)."""
+        values = self.headers.get_all(JOB_TOKEN_HEADER, [])
+        token = values[0].strip() if len(values) == 1 else ""
+        if not token:
+            raise JobServiceError("job_token_missing", f"The {JOB_TOKEN_HEADER} header is required for this job resource.")
+        return token
 
     def _body(self) -> bytes:
         lengths = self.headers.get_all("Content-Length", [])

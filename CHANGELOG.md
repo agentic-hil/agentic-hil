@@ -19,16 +19,20 @@ The format is based on Keep a Changelog, and this project follows Semantic Versi
 - `com_session_stop` on POSIX now lets the reader consume pyserial's cancel wakeup before the port is closed, so closing a USB serial port that is about to disappear no longer leaves the reader running (`com_port_close_failed`). (#994)
 - Ship the Agentic HIL MCP server with the Claude Code plugin. The plugin starts a copy of the server bundled in the plugin, with its dependencies installed from hash-locked wheels on the first start, and stands down while a user-level registration already serves the tools. An offline plugin install gate runs the real Claude Code CLI in a fresh container, for a first install and for an install beside a user-level registration. (#1000, #1014)
 - Require TLS for a bench server listener off loopback. `server.tls` names the certificate and key, and `agentic-hil serve` refuses to start without them, or with files it cannot load, before it opens the job service or binds the port. `server.public_url` names the `https://` address links use behind a reverse proxy. `agentic-hil remote` accepts `https://` benches, verified against the system trust store or the CA that `AGENTIC_HIL_BENCH_CA_FILE` names. A configuration that listens off loopback without `server.tls` no longer starts. (#1057)
+- Authenticate every request to the shared bench. `agentic-hil server token add <user>` issues a bench user a bearer token and prints it once; the bench keeps only its SHA-256 digest, in an owner-only users file under the state root. Every REST and `/mcp` request needs `Authorization: Bearer` with a user's token, and one without it is refused as `unauthorized`. `agentic-hil remote` sends `AGENTIC_HIL_BENCH_TOKEN` on every request. An MCP session answers only the user who opened it. (#1058)
 
 ### Changed
 
+- A job's token travels in the `Agentic-HIL-Job-Token` header, beside the user's `Authorization: Bearer`, instead of in `Authorization`. A client that sent a job token as its bearer must send it in the new header. (#1058)
 - `tools/list` names only the tools the configured bench can use: no CAN or power supply tools without a CAN bus or power supply in the configuration, and debug session tools only while a debugger is bound and allowed to open sessions. `probe_target`, `flash_firmware` and `reset_target` name the configured board and MCU. The server advertises `tools.listChanged` and sends `notifications/tools/list_changed` when a configuration change alters the list. A server with no configuration still lists every tool. (#1056)
 
 ### Fixed
 
+- Start a CAN broker on a Linux machine with the machine-wide device-lock directory. Brokers now publish their files in the device-lock directory itself, beside the bus lock they hold, so they no longer need `/var/lib/agentic-hil/can-brokers`, which an unprivileged bench account cannot create. A bus held by another account is refused as `device_busy`, naming the holder, instead of as a permission error. (#1080)
 - Keep device holds visible in the bench server's HTTP and MCP reads from job dispatch until the scheduler records the end, including for jobs on shared CAN buses. (#937)
 - Required CI checks that the release Python on Linux x86_64 can download wheels matching the hashes in `requirements/sbom.txt`. This catches dependency updates that fold the rpds-py split before publishing to PyPI. (#929)
 - `server_upgrade` on a server the Claude Code plugin started installs nothing and answers `upgrade_through_plugin_update`: the plugin runs the copy bundled in its own folder, which changes only when the plugin itself is updated. The earlier answer downloaded a release into the plugin's private environment and reported a restart that never loaded it. (#1021)
+- The Claude Code plugin's launcher removes the partial server environments that earlier starts left beside its environment when their process ended before they could clean up, such as a first start that Claude Code stopped at its connect timeout. A partial environment whose process is still running is left alone. (#1101)
 
 ## [0.29.0] - 2026-11-25
 

@@ -748,7 +748,7 @@ ERROR_CATALOGUE: dict[str, ErrorRemedy] = {
         remediation=(
             "Set `server.listen` to an IPv4 address and a port: 127.0.0.1 for this machine alone, the address of one interface, or 0.0.0.0 for every interface; name the bench's DNS names in `server.hostnames`.",
         ),
-        do_not=("Do not reach a network the operator does not trust: `server.allowed_networks` bounds who is answered, and nothing in this release authenticates a caller.",),
+        do_not=("Do not reach a network the operator does not trust: `server.allowed_networks` bounds who is answered, and every answer still needs a bench user's token.",),
     ),
     "server_tls_required": ErrorRemedy(
         meaning="The bench server listens on an address other than loopback, and its `server.tls` block names no certificate and key, so it refuses to start rather than serve jobs in plain HTTP to the network.",
@@ -778,11 +778,20 @@ ERROR_CATALOGUE: dict[str, ErrorRemedy] = {
     ),
     "job_token_missing": ErrorRemedy(
         meaning="This job resource requires the token returned on submission.",
-        remediation=("Send that job's token in Authorization: Bearer for uploads, withdrawal and private results.",),
+        remediation=("Send that job's token in the Agentic-HIL-Job-Token header for uploads, withdrawal and private results, beside the user's Authorization: Bearer.",),
         do_not=("Do not place the token in a URL or query string.",),
     ),
+    "unauthorized": ErrorRemedy(
+        meaning="The request carries no Authorization: Bearer token of a bench user, or one the bench does not hold, so nothing on this resource is answered. Every request is answered this way while the bench's users file is one other accounts can read, or is not a users document.",
+        remediation=(
+            "Send the token the bench operator issued to you as Authorization: Bearer, from AGENTIC_HIL_BENCH_TOKEN where the client reads it.",
+            "Ask the bench operator to issue a new token if you have none; the bench keeps only a digest, so a lost token cannot be recovered.",
+            "On the bench machine, `agentic-hil server token add <user>` issues a token. If the users file, server/users.yaml under the state root, is readable by other accounts, run chmod 600 on it, then try again.",
+        ),
+        do_not=("Do not put the token in a URL, a query string or a command's arguments, and do not send a token that was issued to someone else.",),
+    ),
     "job_token_invalid": ErrorRemedy(
-        meaning="The supplied bearer token does not belong to this job.",
+        meaning="The job token in the Agentic-HIL-Job-Token header does not belong to this job.",
         remediation=("Use the job ID and token from the same submission response.",),
         do_not=("Do not use another submitter's job token or retry the same incorrect token.",),
     ),
