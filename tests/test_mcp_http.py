@@ -34,7 +34,11 @@ from httpserver_fakes import (
     MCP_PROTOCOL_VERSION,
     PLAN,
     TOKEN,
+    UNKNOWN_CREDENTIAL,
+    USER,
+    USER_TOKEN,
     Call,
+    FixtureUsers,
     ScriptedJobService,
     ScriptedMcpBenchReads,
     WaitReply,
@@ -57,7 +61,7 @@ from support import scaled_time_bound
 
 from agentic_hil import httpserver, mcp_http
 from agentic_hil.contracts import MCP_TOOLS
-from agentic_hil.httpapi import JobEvent, JobEvents, JobServiceError, JobStatus
+from agentic_hil.httpapi import JOB_TOKEN_HEADER, JobEvent, JobEvents, JobServiceError, JobStatus
 
 if sys.version_info >= (3, 11):
     import tomllib
@@ -138,6 +142,27 @@ def test_each_streamable_http_case_answers_its_status() -> None:
         session, _ = mcp_initialize(server)
         ping = rpc("ping", request_id=2)
 
+        # Every path refuses a missing or unknown credential before any session check, and a refused
+        # DELETE does not end the session (#1058). Each refusal is a 401 that names the Bearer scheme,
+        # carries error type `unauthorized`, and does not echo the credential.
+        for headers in ({"Authorization": None}, {"Authorization": f"Bearer {UNKNOWN_CREDENTIAL}"}):
+            for method, message, target in (
+                ("POST", ping, UNKNOWN_SESSION), ("POST", ping, session), ("GET", None, session), ("DELETE", None, session),
+            ):
+                refused = mcp_request(server, method, message=message, session=target, headers=headers)
+                assert (refused.status, refused.headers.get("www-authenticate"), refused.json().get("error_type")) == (
+                    401, "Bearer", "unauthorized",
+                ), (method, refused)
+                assert UNKNOWN_CREDENTIAL.encode("utf-8") not in refused.body, refused.body
+        # An initialize with no credential is refused before it opens a session.
+        opening = mcp_request(
+            server, "POST",
+            message=rpc("initialize", {"protocolVersion": MCP_PROTOCOL_VERSION, "capabilities": {}, "clientInfo": {"name": MCP_CLIENT_NAME, "version": "1.0"}}),
+            headers={"Authorization": None},
+        )
+        assert (opening.status, "mcp-session-id" in opening.headers, opening.json().get("error_type")) == (401, False, "unauthorized"), opening
+        assert mcp_request(server, "POST", message=ping, session=session).status == 200
+
         missing = mcp_request(server, "POST", message=ping)
         assert missing.status == 400
         assert missing.json()["jsonrpc"] == "2.0" and "error" in missing.json()
@@ -167,6 +192,32 @@ def test_each_streamable_http_case_answers_its_status() -> None:
         ended = mcp_request(server, "DELETE", session=session)
         assert ended.status == 204
         assert mcp_request(server, "POST", message=ping, session=session).status == 404
+    assert service.calls == []
+
+
+def test_an_mcp_session_answers_only_the_user_who_opened_it() -> None:
+    """#1058: a session answers the user who opened it; another user's request gets the 404 an unknown session gets."""
+    service = ScriptedJobService()
+    carol = {"Authorization": "Bearer fixture-carol-token"}
+    users = FixtureUsers({USER: USER_TOKEN, "carol": "fixture-carol-token"})
+    ping = rpc("ping", request_id=2)
+    with running_http(service, users=users) as server:
+        session, _ = mcp_initialize(server)
+        assert mcp_request(server, "POST", message=ping, session=session).status == 200
+
+        foreign = mcp_request(server, "POST", message=ping, session=session, headers=carol)
+        unknown = mcp_request(server, "POST", message=ping, session=UNKNOWN_SESSION)
+        assert foreign.status == unknown.status == 404, (foreign, unknown)
+        assert foreign.body == unknown.body
+
+        foreign_end = mcp_request(server, "DELETE", session=session, headers=carol)
+        unknown_end = mcp_request(server, "DELETE", session=UNKNOWN_SESSION)
+        assert foreign_end.status == unknown_end.status == 404, (foreign_end, unknown_end)
+        assert foreign_end.body == unknown_end.body
+
+        # Neither refusal touched the session its opener still holds.
+        assert mcp_request(server, "POST", message=ping, session=session).status == 200
+        assert mcp_request(server, "DELETE", session=session).status == 204
     assert service.calls == []
 
 
@@ -200,13 +251,27 @@ def test_check_run_upload_status_and_report_flow_in_one_session() -> None:
         assert {key: content[key] for key in accepted} == accepted
         (upload,) = content["uploads"]
         assert upload["path"] == "build/app.elf"
-        argv = shlex.split(upload["command"])
-        assert argv == ["curl", "-T", "build/app.elf", "-H", f"Authorization: Bearer {TOKEN}", f"{base}/artifacts/build/app.elf"]
+        command = upload["command"]
+        # The user's token is expanded by the shell from AGENTIC_HIL_BENCH_TOKEN, so it is in no argument list (#1058).
+        assert USER_TOKEN not in command
+        pipeline, pipe, curl = command.partition(" | ")
+        assert pipe and pipeline.endswith('"$AGENTIC_HIL_BENCH_TOKEN"'), command
+        # The left half writes the user's Bearer into a curl config that curl reads from stdin (`-K -`),
+        # so the token is expanded by the shell and passed in no argument list (#1058).
+        assert shlex.split(pipeline) == ["printf", 'header = "Authorization: Bearer %s"\\n', "$AGENTIC_HIL_BENCH_TOKEN"], pipeline
+        argv = shlex.split(curl)
+        assert argv == [
+            "curl", "-K", "-", "-T", "build/app.elf", "-H", f"{JOB_TOKEN_HEADER}: {TOKEN}", f"{base}/artifacts/build/app.elf",
+        ]
         assert TOKEN not in argv[-1]
 
-        # The command's own PUT, with the bytes `-T` names, against the same listener.
-        header, _, value = argv[4].partition(": ")
-        put = request(server, "PUT", urlsplit(argv[-1]).path, body=IMAGE, headers={header: value})
+        # The command's own PUT, with the bytes `-T` names, against the same listener. Its config
+        # line gives the user's Bearer, and its header gives the job token.
+        header, _, value = argv[6].partition(": ")
+        put = request(
+            server, "PUT", urlsplit(argv[-1]).path, body=IMAGE,
+            headers={header: value, "Authorization": f"Bearer {USER_TOKEN}"},
+        )
         assert put.status == 201
         assert service.calls[-1] == Call("upload_artifact", (JOB_ID, "build/app.elf", IMAGE), {"job_token": TOKEN})
 

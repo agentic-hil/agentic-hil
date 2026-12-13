@@ -82,6 +82,33 @@ a job may wait in the queue, and how many jobs one submitter may have waiting or
 running. All server settings are read at startup, so a change to them takes a
 restart.
 
+### Users and their tokens
+
+Every request carries the bearer token of a bench user, as
+`Authorization: Bearer <token>`. A request with no token, or with one the bench
+does not hold, is refused as `unauthorized` before any route answers it, and the
+refusal names no credential. The bench operator issues each user a token on the
+bench machine:
+
+```bash
+agentic-hil server token add alice
+```
+
+The token is printed once, and the bench keeps only its SHA-256 digest, in the
+users file `server/users.yaml` under the state root. The file is owner-only and
+lies outside every workspace and job directory. Give the token to the user, who
+keeps it as `AGENTIC_HIL_BENCH_TOKEN` where `agentic-hil remote` and the MCP host
+read it. Issuing a user a new token replaces that user's old one at once, and
+keeps the user's roles, devices and deny list and every other user as they were.
+The bench reads the file on every request, so no restart is needed. A file other
+accounts can read, or one that is not a users file, admits nobody: every request
+is answered `unauthorized`. `agentic-hil server token add` refuses to change such a
+file and reports it as `config_invalid`; for a file other accounts can read,
+`chmod 600` on it is the fix.
+
+A job's own token is a second credential, separate from the user's. It travels in
+the `Agentic-HIL-Job-Token` header, beside the user's `Authorization: Bearer`.
+
 ### Behind a reverse proxy
 
 A reverse proxy can end TLS instead of the bench. Keep `listen` on 127.0.0.1, name
@@ -137,8 +164,8 @@ Every job carries the name it was submitted under. `agentic-hil remote submit`
 sends `--user` when it is given and this machine's login name when it is not;
 a request without a `From` header, such as a bare `curl`, is queued as
 `anonymous`, and every anonymous job counts against the same per-submitter
-limit. The name is self-declared: nothing verifies it, anybody can send any
-name, and everyone who can reach the bench's port reads it in the queue, the job
+limit. The name is self-declared: nothing verifies it, anybody holding a token
+can send any name, and everyone the bench admits reads it in the queue, the job
 list and the job's report. It is a label for people sharing a bench, not an
 identity.
 
@@ -188,8 +215,12 @@ and each artifact in a part named by the path the plan uses for it. The examples
 address: `--cacert` names the CA file that signed its certificate. A loopback
 listener without `server.tls` takes `http://` and no `--cacert`.
 
+The examples read the user's token from `AGENTIC_HIL_BENCH_TOKEN`, the variable
+`agentic-hil remote` reads too. `curl -K -` takes the header from its standard input,
+so the user's token is in no command line.
+
 ```bash
-curl --cacert bench-ca.pem -H "From: alice" \
+printf 'header = "Authorization: Bearer %s"\n' "$AGENTIC_HIL_BENCH_TOKEN" | curl -K - --cacert bench-ca.pem -H "From: alice" \
   -F plan=@testconfig.yaml \
   -F build/app.elf=@build/app.elf \
   https://192.168.1.20:8765/v1/jobs
@@ -198,8 +229,9 @@ curl --cacert bench-ca.pem -H "From: alice" \
 The answer, `202 Accepted`, carries the `job_id` and the `job_token`. The token
 is shown once and the bench keeps only its digest, so keep it: reading the
 report, the JUnit file, the evidence bundle and the logs, uploading an artifact
-later and withdrawing the job all take it as `Authorization: Bearer`. A job's
-status needs no token.
+later and withdrawing the job all take it in the `Agentic-HIL-Job-Token` header.
+Every one of those requests also carries the user's `Authorization: Bearer`. A
+job's status needs the user's token and no job token.
 
 The compact job report is the default. It includes the job ID, plan name,
 plan and artifact SHA-256 digests, the overall verdict, and a link to the
@@ -212,10 +244,10 @@ The verbose report is the full report stored with the job. Retrieve it with
 the same job token and `GET /v1/jobs/<job_id>/report?verbose=1`.
 
 ```bash
-curl --cacert bench-ca.pem https://192.168.1.20:8765/v1/jobs/<job_id>
-curl --cacert bench-ca.pem -H "Authorization: Bearer <job_token>" https://192.168.1.20:8765/v1/jobs/<job_id>/report
-curl --cacert bench-ca.pem -H "Authorization: Bearer <job_token>" -o junit.xml https://192.168.1.20:8765/v1/jobs/<job_id>/junit
-curl --cacert bench-ca.pem -X DELETE -H "Authorization: Bearer <job_token>" https://192.168.1.20:8765/v1/jobs/<job_id>
+printf 'header = "Authorization: Bearer %s"\n' "$AGENTIC_HIL_BENCH_TOKEN" | curl -K - --cacert bench-ca.pem https://192.168.1.20:8765/v1/jobs/<job_id>
+printf 'header = "Authorization: Bearer %s"\n' "$AGENTIC_HIL_BENCH_TOKEN" | curl -K - --cacert bench-ca.pem -H "Agentic-HIL-Job-Token: <job_token>" https://192.168.1.20:8765/v1/jobs/<job_id>/report
+printf 'header = "Authorization: Bearer %s"\n' "$AGENTIC_HIL_BENCH_TOKEN" | curl -K - --cacert bench-ca.pem -H "Agentic-HIL-Job-Token: <job_token>" -o junit.xml https://192.168.1.20:8765/v1/jobs/<job_id>/junit
+printf 'header = "Authorization: Bearer %s"\n' "$AGENTIC_HIL_BENCH_TOKEN" | curl -K - --cacert bench-ca.pem -X DELETE -H "Agentic-HIL-Job-Token: <job_token>" https://192.168.1.20:8765/v1/jobs/<job_id>
 ```
 
 A status read with `If-None-Match` set to the status's `ETag` and
@@ -233,8 +265,12 @@ configure on the submitting machine:
 
 ```bash
 export AGENTIC_HIL_BENCH_URL=https://192.168.1.20:8765
+export AGENTIC_HIL_BENCH_TOKEN=<user_token>
 agentic-hil remote submit --plan testconfig.yaml --wait --junit-xml junit.xml
 ```
+
+`AGENTIC_HIL_BENCH_TOKEN` is the token the bench operator issued to you. `remote`
+sends it as the `Authorization: Bearer` of every request and never prints it.
 
 An `https://` bench is verified: its certificate must name the address, and it
 must chain to the system trust store or to the CA file that
@@ -257,8 +293,8 @@ directory the command ran in, readable by this account alone where the platform
 can say so, so `agentic-hil remote withdraw --job <job_id>` and
 `agentic-hil remote fetch --job <job_id> --into <directory>` from the same
 directory find it. `agentic-hil remote status --job <job_id>` and
-`agentic-hil remote queue` need no token. A bench that does not answer is
-`bench_unreachable`.
+`agentic-hil remote queue` need the user's token and no job token. A bench that does
+not answer is `bench_unreachable`.
 
 Add `--verbose` to `remote submit --wait` to print the full report or to
 `remote fetch` to save it in `report.json`. Both commands default to the
@@ -275,16 +311,22 @@ plan-only tools: check a plan, run it, follow it, read its report, and read the
 bench and its queue. [MCP hosts](mcp-hosts.md#the-bench-server-over-http) has
 the entry.
 
+The MCP host sends the user's token as `Authorization: Bearer` on every request to
+`/mcp`. A session answers only the user who opened it, and another user's request
+gets the same answer an unknown session gets.
+
 `test_reactor_report` returns the compact report by default. Pass
 `{"run":"<job_id>","verbose":true}` for the full report. Include `job_token`
 when reading from a different MCP session.
 
 ## What this release protects, and what it does not
 
-There is no authentication. Anybody who can reach the bench's port can submit
-a plan, and can read the queue, the job list, the device inventory and every
-submitter name in them. The `job_token` keeps a job's report, logs, evidence and
-withdrawal to whoever submitted it, and it is all that does.
+Every request is authenticated: a bench user's token admits it, and a request with
+no token, or one the bench does not hold, is refused as `unauthorized`. Any user the
+bench holds a token for can submit a plan, and can read the queue, the job list, the
+device inventory and every submitter name in them, so issue a token only to someone
+the bench trusts. The `job_token` keeps a job's report, logs, evidence and
+withdrawal to whoever submitted it, and it is all that does for a job.
 
 What a submission cannot do is reach past the plan. The bench's authoritative
 configuration decides which devices exist and what may be done to them, a plan
@@ -296,9 +338,10 @@ it is stopped as `plan_runtime_exceeded`. The per-submitter limit bounds the
 queue only as far as names are honest, because a name is self-declared.
 
 Off loopback the server speaks TLS, so a plan, an artifact or a token is not
-readable by anybody on the path. TLS is not authentication: anybody who can reach
-the port can still submit, and the certificate lets a client check the bench, not
-the bench check a client. A listener on loopback without `server.tls` is plain
+readable by anybody on the path. TLS is not authentication: the user's token is what
+admits a request, and the certificate lets a client check the bench, not the bench
+check a client. A token that leaks is a user's submissions until the operator
+issues that user a new one, which replaces the old. A listener on loopback without `server.tls` is plain
 HTTP, and only the bench machine reaches it. Run a shared bench on a network you
 trust, and put a firewall in front of it: `allowed_networks` is the server
 refusing connections it has already accepted, not a firewall, and the host

@@ -197,6 +197,7 @@ files = [
   "src/agentic_hil/remote.py",
   "src/agentic_hil/report.py",
   "src/agentic_hil/scheduler.py",
+  "src/agentic_hil/serverusers.py",
   "src/agentic_hil/stdio.py",
   "src/agentic_hil/tools.py",
   "src/agentic_hil/types.py",

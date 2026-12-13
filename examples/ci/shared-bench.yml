@@ -51,6 +51,9 @@ jobs:
       # Where the bench listens, such as https://192.168.1.20:8765. Every
       # `agentic-hil remote` command reads it, so no step repeats it.
       AGENTIC_HIL_BENCH_URL: ${{ vars.AGENTIC_HIL_BENCH_URL }}
+      # The bench user's token, issued by `agentic-hil server token add` on the bench. A secret, so the
+      # file never holds it; `remote` sends it as the Authorization of every request and never prints it.
+      AGENTIC_HIL_BENCH_TOKEN: ${{ secrets.AGENTIC_HIL_BENCH_TOKEN }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

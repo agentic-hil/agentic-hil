@@ -292,7 +292,22 @@ URL rather than a command:
 Name:      agentic-hil-bench
 Transport: Streamable HTTP
 URL:       https://<bench address>:8765/mcp
+Headers:   Authorization: Bearer <user token>
 ```
+
+Every request to `/mcp` carries the bearer token of a bench user, so the entry
+needs that header. The bench operator issues the token on the bench machine with
+`agentic-hil server token add <user>`, which prints it once. Keep it in the
+environment the host runs in as `AGENTIC_HIL_BENCH_TOKEN`, and write the header as
+`Authorization: Bearer <token>`. Where the host's settings expand environment
+variables in header values, the value can be `Authorization: Bearer ${AGENTIC_HIL_BENCH_TOKEN}`.
+Otherwise put the token itself in the host's settings, and keep that file out of
+version control. A request without the token, or with one the bench does not hold,
+is refused as `unauthorized`.
+
+The `agentic-hil remote` client reads the same `AGENTIC_HIL_BENCH_TOKEN`. A job's
+own token is separate: an upload command the bench answers sends it in the
+`Agentic-HIL-Job-Token` header, beside the user's token.
 
 That endpoint offers the plan-only tools and no others: check a plan, submit it
 as a job, follow the job, withdraw it and read its report, and read the bench's
@@ -305,8 +320,9 @@ upload, with the command the submission's answer gives.
 The listener's checks apply to `/mcp` as to every other path: the peer has to be
 on a network `allowed_networks` lists, the `Host` header has to name the
 listener or a configured hostname, and a browser `Origin` outside
-`allowed_origins` is refused. There is no authentication. Setting the bench up,
-and what it does and does not protect, is in [Shared bench](shared-bench.md).
+`allowed_origins` is refused, and the user's token is checked before the session.
+Setting the bench up, the users and their tokens, and what it does and does not
+protect, is in [Shared bench](shared-bench.md).
 
 Source: [MCP Streamable HTTP transport specification](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports#streamable-http).
 
