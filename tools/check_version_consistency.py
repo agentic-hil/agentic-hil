@@ -212,6 +212,7 @@ UNTRACKED_MENTIONS: dict[str, str] = {
     # that made it, the way a bench log names the programmer that printed it.
     # The recording is evidence about that release and must not follow this one.
     "tests/fixtures/protocol_startup_refusal_recording.json": "the recording names the release that made it",
+    "tests/fixtures/plugin_gate_stream.jsonl": "the recorded Claude Code stream names the plugin version it loaded",
     # This captured macOS wheel and its hash identify the exact installer run;
     # rewriting its version would make the recording false.
     "tests/fixtures/macos_installer_environment_recording.json": "the immutable macOS recording names the wheel version it captured",
