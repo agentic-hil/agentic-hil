@@ -7,8 +7,10 @@ standard library, because it runs before any dependency is installed.
 The first start creates a virtual environment in the plugin's data directory, or in a
 fixed directory under the user's home when Claude Code names none, and installs the
 dependencies in `server/requirements.txt`: exactly those wheels, each checked against
-its SHA-256 hash, and none built from source. Later starts reuse that environment. The
-server itself always comes from this plugin folder, never from the environment.
+its SHA-256 hash, and none built from source. Later starts reuse that environment. Every
+start also removes the partial environments that earlier starts left beside it, once their
+processes have ended, and leaves those of processes still running. The server itself always
+comes from this plugin folder, never from the environment.
 
 Standard output carries only the server's MCP messages. Progress goes to standard
 error, and a failed step ends with one JSON line on standard error that names the step.
@@ -30,6 +32,12 @@ THIS_FILE = Path(__file__).resolve()
 SERVER_DIRECTORY = THIS_FILE.parent
 LOCK = SERVER_DIRECTORY / "requirements.txt"
 SERVE = "--serve-bundled-server"
+_WINDOWS_SYNCHRONIZE = 0x00100000
+_WINDOWS_WAIT_OBJECT_0 = 0x00000000
+_WINDOWS_ERROR_INVALID_PARAMETER = 87
+# The largest pid that `os.kill` and a Windows DWORD both accept. A name that carries a larger
+# number is not a pid this launcher wrote, so the sweep leaves it alone rather than fail on it.
+_LARGEST_PID = 2**31 - 1
 
 
 def fail(step: str, summary: str) -> int:
@@ -57,7 +65,9 @@ def install(environment: Path) -> int | None:
     after pip succeeds. A start that is interrupted, or one that loses a race with another
     start, never leaves an environment that a later start would reuse. A directory already
     at the environment's name without a usable interpreter is set aside under this start's
-    own name and removed once the new environment is in its place.
+    own name and removed once the new environment is in its place. A partial directory that
+    a start leaves behind when its process ends without reaching the cleanup below is removed
+    by a later start; see `remove_ended_partials`.
     """
     partial = environment.with_name(f"{environment.name}.partial-{os.getpid()}")
     environment.parent.mkdir(parents=True, exist_ok=True)
@@ -114,6 +124,94 @@ def install(environment: Path) -> int | None:
     return None
 
 
+def remove_ended_partials(environment: Path) -> None:
+    """Remove each `<environment>.partial-<pid>` beside `environment` whose process has ended.
+
+    A start builds its environment in a partial directory named after its own pid, and only
+    its own cleanup removes that directory. A start that its host stops, as Claude Code does
+    to a first start that hits its connect timeout, never reaches that cleanup, and no later
+    start clears another pid's name. So every start clears the names of pids that are no longer
+    running. A directory whose pid is still running belongs to a start that is still installing,
+    and it is left alone, as is any name whose suffix is not a pid.
+
+    The sweep never fails the start. A parent directory that does not exist yet, as on a first
+    start, or cannot be read, has nothing to remove, and a directory that cannot be removed stays.
+    """
+    prefix = f"{environment.name}.partial-"
+    try:
+        entries = list(environment.parent.iterdir())
+    except OSError:
+        return
+    for entry in entries:
+        if not entry.name.startswith(prefix):
+            continue
+        suffix = entry.name[len(prefix) :]
+        # The length is checked before `int` reads it, because a very long run of digits is not a pid
+        # this launcher wrote and `int` refuses to convert one.
+        if not (suffix.isascii() and suffix.isdigit()) or len(suffix) > len(str(_LARGEST_PID)):
+            continue
+        pid = int(suffix)
+        if pid <= 0 or pid > _LARGEST_PID or process_is_running(pid):
+            continue
+        shutil.rmtree(entry, ignore_errors=True)
+
+
+def process_is_running(pid: int) -> bool:
+    """Whether `pid` is a live process on this machine, without disturbing it.
+
+    The rule `tools/run_lock.py` and `tests/support.py` settled, spelled out again here because
+    this file runs before any dependency is installed and cannot import from `tools/` or `tests/`.
+    What those copies must keep in step is the rule, not the code.
+
+    Every uncertain answer is `True`, deliberately: this decides whether a directory may be
+    removed out from under the start that owns it, so "I cannot tell" means "leave it alone".
+    """
+    if os.name == "nt":
+        return _windows_process_is_running(pid)
+    try:
+        # Signal 0 checks for the process without delivering anything.
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        # PermissionError says the process exists and belongs to somebody else; anything else
+        # is an answer this cannot read. Both mean "do not touch it".
+        return True
+    return True
+
+
+def _windows_process_is_running(pid: int) -> bool:
+    """The same question on Windows, where `os.kill(pid, 0)` would terminate the process.
+
+    `WaitForSingleObject` on the process handle asks without touching it: a live process is
+    unsignalled and an exited one is signalled at once. Exit codes are not consulted, because a
+    process that exited with 259 looks the same as a running one through `GetExitCodeProcess`.
+    """
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    open_process = kernel32.OpenProcess
+    open_process.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    open_process.restype = wintypes.HANDLE
+    wait_for_object = kernel32.WaitForSingleObject
+    wait_for_object.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    wait_for_object.restype = wintypes.DWORD
+    close_handle = kernel32.CloseHandle
+    close_handle.argtypes = [wintypes.HANDLE]
+    close_handle.restype = wintypes.BOOL
+
+    handle = open_process(_WINDOWS_SYNCHRONIZE, False, pid)
+    if not handle:
+        # Only "no such process" is a dead process. Access denied means it is alive and owned by
+        # somebody else, which is still alive.
+        return ctypes.get_last_error() != _WINDOWS_ERROR_INVALID_PARAMETER
+    try:
+        return wait_for_object(handle, 0) != _WINDOWS_WAIT_OBJECT_0
+    finally:
+        close_handle(handle)
+
+
 def bootstrap(argv: list[str]) -> int:
     if sys.version_info[:2] < MINIMUM_PYTHON:
         return fail("python", f"Python {MINIMUM_PYTHON[0]}.{MINIMUM_PYTHON[1]} or later is required, not {sys.version.split()[0]}")
@@ -122,6 +220,7 @@ def bootstrap(argv: list[str]) -> int:
     except OSError as error:
         return fail("lock", f"server/requirements.txt cannot be read: {error}")
     environment = environment_directory(digest)
+    remove_ended_partials(environment)
     if not interpreter(environment).is_file():
         status = install(environment)
         if status is not None:
