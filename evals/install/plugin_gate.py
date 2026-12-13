@@ -141,10 +141,22 @@ def request_blocks(request: dict) -> list[dict]:
 def scripted_turn(request: dict, tool: str) -> dict:
     """The one content block the model returns: a call to the tool while it is offered and unanswered, else text."""
     offered = {entry.get("name") for entry in request.get("tools") or [] if isinstance(entry, dict)}
-    answered = any(block.get("type") == "tool_result" for block in request_blocks(request))
-    if tool in offered and not answered:
-        return {"type": "tool_use", "id": f"toolu_{uuid.uuid4().hex}", "name": tool, "input": {}}
-    return {"type": "text", "text": "done"}
+    done = {"type": "text", "text": "done"}
+    if tool not in offered:
+        return done
+
+    target_call_ids: set[str] = set()
+    for block in request_blocks(request):
+        if block.get("type") == "tool_use" and block.get("name") == tool:
+            call_id = block.get("id")
+            if isinstance(call_id, str) and call_id:
+                target_call_ids.add(call_id)
+        elif block.get("type") == "tool_result":
+            result_id = block.get("tool_use_id")
+            if isinstance(result_id, str) and result_id in target_call_ids:
+                return done
+
+    return {"type": "tool_use", "id": f"toolu_{uuid.uuid4().hex}", "name": tool, "input": {}}
 
 
 def stop_reason(block: dict) -> str:
