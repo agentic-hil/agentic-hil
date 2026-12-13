@@ -31,8 +31,6 @@ else:  # pragma: no cover - exercised on 3.10 only
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 RUNTIME_IN = REPOSITORY_ROOT / "requirements" / "runtime.in"
 RUNTIME_TXT = REPOSITORY_ROOT / "requirements" / "runtime.txt"
-BUILD_IN = REPOSITORY_ROOT / "requirements" / "build.in"
-BUILD_TXT = REPOSITORY_ROOT / "requirements" / "build.txt"
 RELEASE_WORKFLOW = REPOSITORY_ROOT / ".github" / "workflows" / "workflow.yml"
 
 pytestmark = pytest.mark.skipif(
@@ -117,28 +115,32 @@ def _regeneration_commands(lines: list[str]) -> list[list[str]]:
         text = line.strip()
         if not text.startswith("#"):
             continue
-        words = text.lstrip("#").replace("`", " ").split()
+        command = text.lstrip("#").strip()
+        if command.startswith("`") and command.endswith("`"):
+            command = command[1:-1]
+        words = command.split()
         if words[:3] == ["uv", "pip", "compile"]:
             commands.append(words)
     return commands
 
 
-def test_the_build_input_quotes_the_regeneration_command_the_lock_records() -> None:
-    """The regeneration comment in requirements/build.in quotes the command build.txt records.
-
-    uv writes the command it ran into the header of the lock, and the comment in the
-    input is the command an editor copies. Without `--python-version 3.10`, uv takes
-    the interpreter running the command as the lowest supported Python, so a build
-    lock regenerated on Python 3.11 or later loses its Python 3.10 entries.
-    """
+@pytest.mark.parametrize("name", ["sbom", "build", "audit", "typecheck"])
+def test_regeneration_comment_matches_lock_header(name: str) -> None:
+    """Keep the command an editor copies in sync with the command uv recorded."""
+    input_path = REPOSITORY_ROOT / "requirements" / f"{name}.in"
+    lock_path = input_path.with_suffix(".txt")
     header: list[str] = []
-    for line in BUILD_TXT.read_text(encoding="utf-8").splitlines():
+    for line in lock_path.read_text(encoding="utf-8").splitlines():
         if not line.strip().startswith("#"):
             break
         header.append(line)
+
     recorded = _regeneration_commands(header)
-    if len(recorded) != 1:
-        raise AssertionError("requirements/build.txt does not record exactly one regeneration command in its header")
-    quoted = _regeneration_commands(BUILD_IN.read_text(encoding="utf-8").splitlines())
-    if quoted != recorded:
-        raise AssertionError("requirements/build.in does not quote the regeneration command recorded in requirements/build.txt")
+    assert len(recorded) == 1, (
+        f"{lock_path.relative_to(REPOSITORY_ROOT)} must record exactly one regeneration command in its header"
+    )
+    quoted = _regeneration_commands(input_path.read_text(encoding="utf-8").splitlines())
+    assert quoted == recorded, (
+        f"{input_path.relative_to(REPOSITORY_ROOT)} does not quote the regeneration command "
+        f"recorded in {lock_path.relative_to(REPOSITORY_ROOT)}"
+    )
