@@ -108,7 +108,7 @@ from agentic_hil.mcp import (
 )
 from agentic_hil.process import ProcessImage, spawn_managed_process, terminate_process_tree
 from agentic_hil.report import logs_directory
-from agentic_hil.tools import AgenticHILToolService, UnprovisionedToolService
+from agentic_hil.tools import AgenticHILToolService, UnprovisionedToolService, listing_board_tool
 from agentic_hil.types import CURRENT_CONFIG_VERSION
 
 # One Nucleo's virtual COM port, exactly as pyserial reports it on a Linux host:
@@ -11736,6 +11736,9 @@ BOARD_TOOL_PHRASES = {
     "flash_firmware": ("board firmware via a debugger or programmer", BOARD_NAME),
     "reset_target": ("the board through the in-circuit debugger or programmer", BOARD_NAME),
 }
+# What the board-naming test raises when the named listing differs from the catalogue
+# anywhere but in the descriptions of the three board tools.
+BOARD_LISTING_CHANGE = "tools/list changes more than the probe_target, flash_firmware and reset_target descriptions when it names the board"
 # A board name too long for the 400 characters of the three descriptions.
 LONG_BOARD_NAME = "nucleo-f446re-bench-rack-number-42"
 LONG_BOARD_CONTROLLER = "stm32f446re-variant-rev-b"
@@ -11826,7 +11829,8 @@ def test_a_tool_the_configuration_hides_still_answers_tools_call_as_before(tmp_p
 def test_tools_list_names_the_configured_board_and_mcu_in_the_board_tools(tmp_path: Path) -> None:
     catalogue = {tool["name"]: tool for tool in MCP_TOOLS}
     path = name_the_board(write_config(tmp_path / "bench", com_ports_yaml=ONE_PORT_YAML), "nucleo-f446re", "stm32f446re")
-    listed = {tool["name"]: tool for tool in listed_from_file(path)}
+    listing = listed_from_file(path)
+    listed = {tool["name"]: tool for tool in listing}
     expected = {}
     for name, (generic, named) in BOARD_TOOL_PHRASES.items():
         assert catalogue[name]["description"].count(generic) == 1, name
@@ -11837,6 +11841,18 @@ def test_tools_list_names_the_configured_board_and_mcu_in_the_board_tools(tmp_pa
         description = listed[name]["description"]
         assert description.count(BOARD_NAME) == 1, name
         assert len(description) <= 400, name
+    # Every listed definition is its catalogue entry in every key, except that the three board tools
+    # carry the named description. A board name in another tool, or any schema or annotation change, fails here.
+    differing = []
+    for tool in listing:
+        name = tool["name"]
+        definition = catalogue.get(name)
+        if name in expected and definition is not None:
+            definition = {**definition, "description": expected[name]}
+        if tool != definition:
+            differing.append(name)
+    if differing:
+        raise AssertionError(f"{BOARD_LISTING_CHANGE}: {', '.join(differing)}")
     # A placeholder target, and a board name too long for the 400 characters, keep the generic text.
     assert len(LONG_BOARD_NAME) + len(LONG_BOARD_CONTROLLER) > 51
     placeholder = {tool["name"]: tool for tool in listed_from_file(write_config(tmp_path / "placeholder", com_ports_yaml=ONE_PORT_YAML))}
@@ -11845,6 +11861,25 @@ def test_tools_list_names_the_configured_board_and_mcu_in_the_board_tools(tmp_pa
     for generic_listing in (placeholder, overlong):
         for name in BOARD_TOOL_PHRASES:
             assert generic_listing[name]["description"] == catalogue[name]["description"], name
+
+
+@pytest.mark.parametrize("plant", [pytest.param("leak", id="leak"), pytest.param("schema", id="schema")])
+def test_the_board_naming_test_fails_on_a_change_beyond_the_board_descriptions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, plant: str
+) -> None:
+    # Each plant changes one listed definition, in a copy, and leaves the three board descriptions alone,
+    # so only the whole-listing claim of the board-naming test can fail. The catalogue is never changed.
+    def planted(tool: dict, board: tuple[str, str]) -> dict:
+        definition = listing_board_tool(tool, board)
+        if plant == "leak" and tool["name"] == "com_read":
+            return {**definition, "description": f"{definition['description']} Board: {BOARD_NAME}."}
+        if plant == "schema" and tool["name"] == "probe_target":
+            return {**definition, "inputSchema": {**definition["inputSchema"], "properties": {"planted": {"type": "string"}}}}
+        return definition
+
+    monkeypatch.setattr("agentic_hil.tools.listing_board_tool", planted)
+    with pytest.raises(AssertionError, match=re.escape(BOARD_LISTING_CHANGE)):
+        test_tools_list_names_the_configured_board_and_mcu_in_the_board_tools(tmp_path / plant)
 
 
 def test_tools_list_size_is_measured_against_the_unconfigured_baseline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
