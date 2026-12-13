@@ -3495,7 +3495,7 @@ def replace_installation(*, tool: str) -> JsonObject:
 # therefore owes what the read found.
 
 
-def _upgrade_through_plugin_update() -> JsonObject:
+def upgrade_through_plugin_update() -> JsonObject:
     """The plugin's own server, which no package install can change.
 
     The Claude Code plugin runs the copy of the server bundled in its own folder,
@@ -3659,7 +3659,7 @@ def server_upgrade(config: AgenticHILConfig, bench: JsonObject, *, claude_code_p
     other gate, and nothing is read or installed for it.
     """
     if claude_code_plugin:
-        return _upgrade_through_plugin_update()
+        return upgrade_through_plugin_update()
     if not config.permissions.allow_upgrade:
         return _upgrade_permission_denied(config)
     if _host_locks_running_files():
