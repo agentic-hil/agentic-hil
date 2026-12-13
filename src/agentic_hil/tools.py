@@ -135,7 +135,7 @@ from agentic_hil.report import (
 )
 from agentic_hil.runlifecycle import request_run_stop, run_status
 from agentic_hil.types import AgenticHILConfig, DebuggerPermissions, JsonObject, fold_hardware_id
-from agentic_hil.upgrade import SERVER_UPGRADE, server_upgrade
+from agentic_hil.upgrade import SERVER_UPGRADE, server_upgrade, upgrade_through_plugin_update
 
 
 def _backend_kind(config: AgenticHILConfig | None) -> str | None:
@@ -4983,6 +4983,16 @@ class UnprovisionedToolService:
             if validation_error is not None:
                 return validation_error
             return unprovisioned_debugger_probes_list(self.workspace)
+        if name == SERVER_UPGRADE and self._claude_code_plugin:
+            # The plugin's answer is fixed by how the plugin started this process, not
+            # by a configuration, so it is given here too rather than sending the
+            # caller to `project_config_create` first.
+            if arguments is not None and not isinstance(arguments, dict):
+                return invalid_argument(name, "$", "type", "Tool arguments must be an object.")
+            validation_error = validate_tool_arguments(name, arguments if isinstance(arguments, dict) else {})
+            if validation_error is not None:
+                return validation_error
+            return upgrade_through_plugin_update()
         if name not in MCP_TOOL_NAMES:
             return {"ok": False, "tool": name, "error_type": "unknown_tool", "summary": "Unknown Agentic HIL tool.", **remediation_fields("unknown_tool")}
         return unprovisioned_tool_error(name, self.workspace)

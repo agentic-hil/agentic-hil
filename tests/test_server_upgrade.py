@@ -935,3 +935,38 @@ def test_a_server_the_plugin_launched_answers_with_the_plugin_update(
     assert PLUGIN_UPDATE_SUMMARY.search(str(result.get("summary", ""))), result
     has_no_restart_answer(result)
     assert "upgraded_on_disk" not in result, result
+
+
+def test_a_server_the_plugin_launched_in_a_workspace_with_no_configuration_answers_with_the_plugin_update(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A plugin-launched server with no configuration answers the plugin update, and writes and installs nothing.
+
+    The plugin's answer is fixed by how the plugin started the process, not by any
+    configuration, so a workspace that has none must not be sent to `project_config_create`
+    first. The start is the one the plugin makes (`mcp-stdio --claude-code-plugin`) in a
+    project directory with no configuration file, and the `tools/call` for `server_upgrade`
+    arrives with none.
+
+    Nothing is installed and the process table is not read: the one call that installs is
+    recorded and must not be reached, and the package manager and the process-table reader
+    fail the test if they are called. The answer carries no restart claim and no upgrade on
+    disk (#498), and the start leaves no configuration file behind."""
+    from agentic_hil.config import project_config_path
+
+    project = tmp_path / "project"
+    project.mkdir()
+    monkeypatch.chdir(project)
+    never_runs(monkeypatch)
+    never_reads_the_process_table(monkeypatch)
+    installed = replace_installation_recorded(monkeypatch)
+    result = server_upgrade_over_the_plugin_launch(monkeypatch)
+
+    if installed:
+        raise AssertionError(PLUGIN_INSTALLED_MESSAGE)
+    if result.get("error_type") != PLUGIN_UPDATE_ERROR:
+        raise AssertionError(PLUGIN_NOT_REFUSED_MESSAGE)
+    assert PLUGIN_UPDATE_SUMMARY.search(str(result.get("summary", ""))), result
+    has_no_restart_answer(result)
+    assert "upgraded_on_disk" not in result, result
+    assert not project_config_path(project).is_file(), "answering the plugin update must not write a configuration"
