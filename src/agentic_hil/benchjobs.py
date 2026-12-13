@@ -136,6 +136,10 @@ _SUMMARIES: Mapping[str, str] = {
     FAILED_TO_START: "The bench could not start a worker for the job, so nothing ran.",
 }
 _ARTIFACTS_EXPIRED = "The artifacts the plan names did not all arrive within max_artifact_wait_s, so the job never entered the queue."
+_PRINCIPAL_UNVERIFIED = (
+    "The job had no verified owner: it was queued before this bench recorded who submitted each job, so it "
+    "expired before any worker could start it under an assumed identity. Submit it again to run it as your user."
+)
 
 
 # -- The scheduler's seams, filled by serverjobs --------------------------------
@@ -294,7 +298,7 @@ def _unverified_expiry(data: JsonObject, now: float) -> None:
         "state": EXPIRED,
         "finished_at": now,
         "error_type": "principal_unverified",
-        "summary": "The job had no verified principal, so it expired before any worker could start it under an assumed identity.",
+        "summary": _PRINCIPAL_UNVERIFIED,
     })
 
 
@@ -405,6 +409,8 @@ def _summary(data: Mapping[str, Any]) -> str:
     state = str(data["state"])
     if state == EXPIRED and data.get("error_type") == "artifact_missing":
         return _ARTIFACTS_EXPIRED
+    if state == EXPIRED and data.get("error_type") == "principal_unverified":
+        return _PRINCIPAL_UNVERIFIED
     return _SUMMARIES.get(state, "The job is in a state this server does not describe.")
 
 

@@ -72,6 +72,11 @@ RIGHTS = {
 LEGACY_LABEL = "alice-cli"
 # What the scheduler writes on a job that waited for its artifacts past max_artifact_wait_s.
 ARTIFACTS_EXPIRED = "The artifacts the plan names did not all arrive within max_artifact_wait_s, so the job never entered the queue."
+# The summary a pending job without a verified principal gets when the restart expires it (#1115).
+PRINCIPAL_UNVERIFIED = (
+    "The job had no verified owner: it was queued before this bench recorded who submitted each job, so it "
+    "expired before any worker could start it under an assumed identity. Submit it again to run it as your user."
+)
 RECOVER_BODY = json.dumps({"operator_statement": "The bench operator checked the board.", "accept_config_change": False}).encode("utf-8")
 
 
@@ -373,6 +378,14 @@ def test_a_pending_job_without_a_verified_principal_never_dispatches(
             assert records[job_id]["error_type"] == "principal_unverified", records[job_id]
             assert records[job_id]["finished_at"] is not None, records[job_id]
         assert restarted.starts == [], restarted.starts
+
+        # Status and report name the missing verified owner, not the generic queue-deadline expiry (#1115).
+        ops = Caller(OPS, RIGHTS[OPS])
+        for job_id in (queued["job_id"], awaiting["job_id"]):
+            status = service.status(job_id, caller=ops).status
+            assert status["state"] == "expired" and status["summary"] == PRINCIPAL_UNVERIFIED, status
+            report = service.report(job_id, job_token=None, caller=ops)
+            assert report["error_type"] == "principal_unverified" and report["summary"] == PRINCIPAL_UNVERIFIED, report
 
         fresh = service.submit(plan(name="alice fresh", device="dut"), {}, idempotency_key=None, submitted_by=ALICE, caller=alice)
         wait_for_state(service, fresh["job_id"], {"finished"})
