@@ -497,6 +497,14 @@ and the user-level registration serves the tools. That is the intended result: u
 server's tools, do not report a failure, and do not try to make the plugin's server answer beside
 it. Do not send the user to the installation guide for this case.
 
+The plugin's server looks for that user-level registration in `.claude.json` in the directory
+`CLAUDE_CONFIG_DIR` names, or in `~/.claude.json` when that variable is not set, the same file
+Claude Code reads. It stands down only when the registration's `command` can be found, or when the
+registration names a `url`. When the registered command no longer exists, for example after its
+installation was removed, the plugin's server answers and its entry shows `Connected`, while the
+user-level entry fails. Use the plugin's server's tools then, and tell the user that their
+user-level registration names a command that no longer exists.
+
 A first start that outlasted Claude Code's connect timeout. The plugin entry shows
 `connection timed out after` followed by a number of milliseconds, and the log holds
 `connection timed out`. Claude Code stopped waiting before the first start finished installing the

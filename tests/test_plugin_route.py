@@ -329,7 +329,7 @@ def test_the_plugin_skill_names_where_the_environment_lives_in_the_persistent_in
 
 PLUGIN_LAUNCHER_VARIABLE = "AGENTIC_HIL_LAUNCHER"
 PLUGIN_LAUNCHER = "claude-code-plugin"
-USER_REGISTRATION = {"type": "stdio", "command": "/opt/agentic-hil/bin/agentic-hil", "args": ["mcp-stdio"]}
+USER_REGISTRATION = {"type": "stdio", "command": sys.executable, "args": ["-m", "agentic_hil", "mcp-stdio"]}
 INITIALIZE = (
     '{"jsonrpc": "2.0", "id": 1, "method": "initialize", '
     '"params": {"protocolVersion": "2025-06-18", "capabilities": {}, '
@@ -362,6 +362,7 @@ def _serve_one_handshake(
     argv: list[str],
     launcher: str | None,
     registration: dict | None,
+    claude_config_dir: Path | None = None,
 ) -> tuple[int, str, str]:
     """Run the server through its command line in this process on one initialize request; return its status and both streams.
 
@@ -372,8 +373,13 @@ def _serve_one_handshake(
     """
     from agentic_hil.cli import entrypoint
 
+    if claude_config_dir is None:
+        monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    else:
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude_config_dir))
     if registration is not None:
-        (Path.home() / ".claude.json").write_text(json.dumps({"mcpServers": {"agentic-hil": registration}}), encoding="utf-8")
+        registration_path = (claude_config_dir or Path.home()) / ".claude.json"
+        registration_path.write_text(json.dumps({"mcpServers": {"agentic-hil": registration}}), encoding="utf-8")
     project = tmp_path / "project"
     project.mkdir()
     monkeypatch.chdir(project)
@@ -424,7 +430,30 @@ def test_the_plugin_launched_server_stands_down_for_a_user_registration(tmp_path
     assert status == 0
     deferred = [document for document in _stderr_documents(stderr) if document.get("deferred") is True]
     assert deferred, stderr
-    assert ".claude.json" in json.dumps(deferred[0]), deferred[0]
+    assert deferred[0].get("registration") == str(Path.home() / ".claude.json"), deferred[0]
+
+
+def test_the_plugin_answers_beside_a_registration_with_a_missing_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    registration = {**USER_REGISTRATION, "command": str(tmp_path / "missing-agentic-hil")}
+    status, stdout, _ = _serve_one_handshake(tmp_path, monkeypatch, argv=PLUGIN_ARGV, launcher=None, registration=registration)
+
+    if status != 0 or not _answers_the_handshake(stdout):
+        raise AssertionError("plugin did not answer initialize beside a user registration with a missing command")
+
+
+def test_the_plugin_stands_down_for_a_user_registration_in_claude_config_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    claude_config_dir = Path.home() / "claude-config"
+    claude_config_dir.mkdir()
+    status, stdout, stderr = _serve_one_handshake(
+        tmp_path, monkeypatch, argv=PLUGIN_ARGV, launcher=None, registration=USER_REGISTRATION, claude_config_dir=claude_config_dir
+    )
+
+    registration_path = str(claude_config_dir / ".claude.json")
+    deferred = any(
+        document.get("deferred") is True and document.get("registration") == registration_path for document in _stderr_documents(stderr)
+    )
+    if status != 0 or stdout or not deferred:
+        raise AssertionError("plugin did not stand down for the usable user registration in CLAUDE_CONFIG_DIR")
 
 
 def test_without_the_plugin_marker_the_server_answers_beside_a_user_registration(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
