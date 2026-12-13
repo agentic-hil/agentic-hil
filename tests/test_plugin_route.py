@@ -623,6 +623,19 @@ def test_the_plugin_skill_routes_a_failed_server_by_its_cause(
         raise AssertionError(message)
 
 
+def test_the_plugin_skill_says_the_log_holds_the_launchers_line_escaped() -> None:
+    """Claude Code writes the server's stderr into the `debug` text of a JSON log line, so its quotes are escaped.
+
+    A search for `"deferred": true` as the cause paragraphs print it finds nothing in that file. Observed
+    on the bench host for PR #1100: the stand-down's log holds `\\"deferred\\": true`. The section has
+    to say so once, with the escaped form of both lines it tells the agent to look for.
+    """
+    text = PLUGIN_SKILL.read_text(encoding="utf-8")
+    section = " ".join(_section(text, PLUGIN_SERVER_HEADING).split())
+    for escaped in ('\\"deferred\\": true', '\\"step\\": \\"install\\"'):
+        if escaped not in section:
+            raise AssertionError(f"the plugin skill does not give the log's escaped form {escaped}")
+
 def test_the_plugin_skill_no_longer_sends_every_failed_server_to_the_python3_guidance() -> None:
     """The plugin-only section no longer sends every failed server to the python3 guidance.
 

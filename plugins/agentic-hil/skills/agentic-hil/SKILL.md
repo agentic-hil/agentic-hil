@@ -472,7 +472,11 @@ Before you report the plugin's server as failed, find out which cause it has. Ru
 `plugin:agentic-hil:agentic-hil`. A failed server shows `Failed to connect`, followed by
 Claude Code's reason. The server's log is under
 `~/.cache/claude-cli-nodejs/<project folder with / replaced by ->/mcp-logs-plugin-agentic-hil-agentic-hil/<timestamp>.jsonl`,
-and the file with the latest timestamp is the one to read. The display texts and the log path in
+and the file with the latest timestamp is the one to read. Each line of that file is a JSON object,
+and the server's stderr sits inside its `debug` text with every quote escaped: the launcher's
+`"deferred": true` reads `\"deferred\": true` there, and `"step": "install"` reads
+`\"step\": \"install\"`. Search for the escaped form, or for the bare word `deferred` or the step's
+name, not for the quoted text as this section prints it. The display texts and the log path in
 this section were observed with Claude Code 2.1 on Linux, with the default layout (`~/.claude.json`,
 no `CLAUDE_CONFIG_DIR`). The `step` names are the launcher's own. On another platform or version,
 check the texts and the path before you rely on them. Do not apply the checks of "Reach the tools through the MCP server" to a failed plugin server: they
