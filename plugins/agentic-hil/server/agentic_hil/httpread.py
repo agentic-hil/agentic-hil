@@ -1,14 +1,15 @@
-"""Open read endpoints and loopback-only admin endpoints of the bench server (#889).
+"""Open read endpoints and admin endpoints of the bench server (#889, #1060).
 
 The request handler hands every request here first. A request this module does
 not own is answered None, and the handler routes it as before.
 
 Anyone who reaches the listener may read the bench inventory and the metadata
-of every job. Nothing a job produced leaves through here: every job record
-passes one allowlist, `_PUBLIC_JOB_FIELDS`, and a job's report, logs and
-evidence stay behind its token on the handler's own routes. Draining and
-recovering a device are answered only to a socket peer on 127.0.0.1, and a
-header naming another address changes nothing.
+of the jobs a device has run. Nothing a job produced leaves through here: every
+job record passes one allowlist, `_PUBLIC_JOB_FIELDS`, and a job's verdict
+leaves only to its owner or an admin. A job's report, logs and evidence stay
+behind its token on the handler's own routes. Draining and recovering a device
+are answered only to a caller holding the admin role, from any admitted peer
+(#1060).
 """
 
 from __future__ import annotations
@@ -23,15 +24,22 @@ from importlib import resources
 from typing import Any
 from urllib.parse import SplitResult, parse_qs, unquote
 
-from agentic_hil.httpapi import INVENTORY_MAX_AGE_S, BenchReads, JobService, JobServiceError
+from agentic_hil import serverusers
+from agentic_hil.httpapi import INVENTORY_MAX_AGE_S, BenchReads, Caller, JobService, JobServiceError
 from agentic_hil.knowledge import TEST_CONFIG_SCHEMA_RESOURCE, errors_document
 from agentic_hil.types import JsonObject
 
 _ADMIN_ACTIONS = frozenset({"drain", "recover"})
-# What anyone may read of anyone's job. A record's content is never among it:
+# What a reader may see of a job's record. A record's content is never among it:
 # not its summary, which for `uart_expect` quotes the bytes the board sent, and
-# not its plan, artifacts, report, logs, evidence or token.
-_PUBLIC_JOB_FIELDS = frozenset({"job_id", "user", "plan_name", "plan_digest", "devices", "state", "duration_s", "ok", "error_type"})
+# not its plan, artifacts, report, logs, evidence or token. `ok` and `error_type`
+# are a job's verdict, which `_visible_job` withholds from a reader who neither
+# owns the job nor holds the admin role (#1060).
+_PUBLIC_JOB_FIELDS = frozenset({
+    "job_id", "user", "plan_name", "plan_digest", "devices", "state", "duration_s", "ok", "error_type", "principal",
+})
+# A job's verdict, which `_visible_job` leaves only to its owner or an admin (#1060).
+_VERDICT_FIELDS = frozenset({"ok", "error_type"})
 # What a waiting_for item may say beside the holding job's id.
 _WAITING_FIELDS = frozenset({"device", "reason", "position"})
 _JOB_FILTERS = ("state", "device", "user", "since")
@@ -74,17 +82,17 @@ def _owned(command: str, path: str) -> bool:
 
 
 def route(
-    command: str, parsed: SplitResult, headers: Message, peer: Any,
+    command: str, parsed: SplitResult, headers: Message, caller: Caller,
     service: JobService, bench: BenchReads | None, read_body: Callable[[], bytes],
 ) -> ReadResponse | None:
-    """Answer an open read or a loopback admin request, or None for every other request."""
+    """Answer an open read or an admin request, or None for every other request."""
     if not _owned(command, parsed.path):
         return None
     path = parsed.path
     segments = path.split("/")
     if command == "POST":
-        # Before the body: a refused peer's request is never read.
-        _require_loopback(peer)
+        # Before the body: a refused caller's request is never read.
+        _require_admin(caller)
         name = unquote(segments[3])
         if segments[4] == "drain":
             return _json(service.drain(name))
@@ -94,7 +102,9 @@ def route(
         return _json({"entries": [public_queue_entry(entry) for entry in service.queue().entries]})
     if path == "/v1/jobs":
         filters = _job_filters(parsed.query)
-        jobs = service.jobs(state=filters["state"], device=filters["device"], user=filters["user"], since=filters["since"])
+        jobs = service.jobs(
+            state=filters["state"], device=filters["device"], user=filters["user"], since=filters["since"], caller=caller,
+        )
         return _json({"jobs": [public_job_record(job) for job in jobs]})
     if path == "/v1/metrics":
         return ReadResponse(200, service.metrics().encode("utf-8"), _METRICS_TYPE)
@@ -103,21 +113,21 @@ def route(
     if path == "/v1/schema/plan":
         return ReadResponse(200, _plan_schema(), _SCHEMA_TYPE)
     reads = _require_bench(bench)
-    answer = _INVENTORY[path](reads) if path in _INVENTORY else _with_public_jobs(reads.device(unquote(segments[3])))
+    answer = _INVENTORY[path](reads) if path in _INVENTORY else _with_public_jobs(reads.device(unquote(segments[3])), caller)
     if path in _VALIDATED_PATHS:
         return _validated(answer, headers)
     return _json(answer)
 
 
-def _require_loopback(peer: Any) -> None:
-    """Admit the socket peer 127.0.0.1 and nobody else. A forwarding header is
-    something the peer says about itself, so it is never read here."""
-    address = peer[0] if isinstance(peer, tuple) and peer else None
-    if address != "127.0.0.1":
-        raise JobServiceError(
-            "admin_loopback_only",
-            "Draining and recovering a device are answered only to a client connected from 127.0.0.1 on the bench itself.",
-        )
+def _require_admin(caller: Caller) -> None:
+    """Admit a drain or a recover only to a caller holding the admin role, from any admitted peer (#1060)."""
+    if not caller.admin:
+        raise _admin_refusal()
+
+
+def _admin_refusal() -> JobServiceError:
+    """The refusal a caller without the admin role gets for a drain or a recover: the rights refusal (#1060)."""
+    return JobServiceError("forbidden_device", serverusers._FORBIDDEN_SUMMARY)
 
 
 def _require_bench(bench: BenchReads | None) -> BenchReads:
@@ -185,12 +195,20 @@ def _waiting(item: Mapping[str, Any]) -> JsonObject:
     return kept
 
 
-def _with_public_jobs(answer: JsonObject) -> JsonObject:
+def _with_public_jobs(answer: JsonObject, caller: Caller) -> JsonObject:
     if "recent_jobs" not in answer:
         return answer
     recent = answer["recent_jobs"]
-    jobs = [public_job_record(job) for job in recent if isinstance(job, Mapping)] if isinstance(recent, (list, tuple)) else []
+    jobs = [_visible_job(job, caller) for job in recent if isinstance(job, Mapping)] if isinstance(recent, (list, tuple)) else []
     return {**answer, "recent_jobs": jobs}
+
+
+def _visible_job(job: Mapping[str, Any], caller: Caller) -> JsonObject:
+    """A job as this reader may see it: its public fields, and its verdict only to its owner or an admin (#1060)."""
+    public = public_job_record(job)
+    if caller.admin or job.get("principal") == caller.principal:
+        return public
+    return {key: value for key, value in public.items() if key not in _VERDICT_FIELDS}
 
 
 def _encoded(body: JsonObject) -> bytes:

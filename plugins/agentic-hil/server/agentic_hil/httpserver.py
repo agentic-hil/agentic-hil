@@ -38,6 +38,7 @@ from agentic_hil.httpapi import (
     JOB_TOKEN_HEADER,
     BenchReads,
     ByteRange,
+    Caller,
     JobService,
     JobServiceError,
     McpBenchReads,
@@ -252,7 +253,6 @@ _ERROR_STATUS = {
     "unsupported_media_type": 415,
     "range_not_satisfiable": 416,
     "invalid_argument": 400,
-    "admin_loopback_only": 403,
     "device_not_found": 404,
     "bench_view_unavailable": 503,
     "forbidden_device": 403,
@@ -341,6 +341,12 @@ class _JobRequestHandler(BaseHTTPRequestHandler):
             raise JobServiceError("job_token_missing", f"The {JOB_TOKEN_HEADER} header is required for this job resource.")
         return token
 
+    def _read_token(self, caller: Caller) -> str | None:
+        """The job's token for one of its results: an admin reads a job's results with no token, anyone else must send it (#1060)."""
+        if caller.admin and not self.headers.get_all(JOB_TOKEN_HEADER, []):
+            return None
+        return self._token()
+
     def _body(self) -> bytes:
         lengths = self.headers.get_all("Content-Length", [])
         if len(lengths) != 1 or re.fullmatch(r"[0-9]+", lengths[0]) is None or self.headers.get("Transfer-Encoding") is not None:
@@ -402,7 +408,9 @@ class _JobRequestHandler(BaseHTTPRequestHandler):
 
     def _route(self) -> None:
         parsed = urlsplit(self.path)
-        answered = httpread.route(self.command, parsed, self.headers, self.client_address, self.job_server.service, self.job_server.bench, self._body)
+        # Built once per request, after the bearer credential named its user (#1060).
+        caller = Caller(self.user, self.job_server.users.rights(self.user))
+        answered = httpread.route(self.command, parsed, self.headers, caller, self.job_server.service, self.job_server.bench, self._body)
         if answered is not None:
             self._respond(answered.code, answered.body, answered.media_type, answered.headers)
             return
@@ -414,12 +422,11 @@ class _JobRequestHandler(BaseHTTPRequestHandler):
         if self.command == "POST" and path in ("/v1/jobs", "/v1/plans/check"):
             plan, artifacts = self._plan()
             submitted_by = self.headers.get("From")
-            rights = self.job_server.users.rights(self.user)
             if path == "/v1/plans/check":
-                self._json(200, service.check_plan(plan, artifacts, submitted_by=submitted_by, rights=rights))
+                self._json(200, service.check_plan(plan, artifacts, submitted_by=submitted_by, caller=caller))
             else:
                 result = service.submit(
-                    plan, artifacts, idempotency_key=self.headers.get("Idempotency-Key"), submitted_by=submitted_by, rights=rights,
+                    plan, artifacts, idempotency_key=self.headers.get("Idempotency-Key"), submitted_by=submitted_by, caller=caller,
                 )
                 self._json(202, result, {
                     "Location": "/v1/jobs/" + quote(str(result["job_id"]), safe=""),
@@ -432,11 +439,11 @@ class _JobRequestHandler(BaseHTTPRequestHandler):
         job_id = unquote(segments[3])
         suffix = segments[4:]
         if self.command == "GET" and not suffix:
-            self._status(job_id)
+            self._status(job_id, caller)
         elif self.command == "GET" and suffix == ["events"]:
-            self._events(job_id)
+            self._events(job_id, caller)
         elif self.command == "DELETE" and not suffix:
-            result = service.withdraw(job_id, job_token=self._token())
+            result = service.withdraw(job_id, job_token=self._token(), caller=caller)
             if result["started"]:
                 self._json(202, result)
             else:
@@ -448,32 +455,31 @@ class _JobRequestHandler(BaseHTTPRequestHandler):
             if media_type != "application/octet-stream":
                 raise JobServiceError("unsupported_media_type", "An artifact PUT takes application/octet-stream bytes.")
             self._digest(body)
-            rights = self.job_server.users.rights(self.user)
-            self._json(201, service.upload_artifact(job_id, unquote("/".join(suffix[1:])), body, job_token=token, rights=rights))
+            self._json(201, service.upload_artifact(job_id, unquote("/".join(suffix[1:])), body, job_token=token, caller=caller))
         elif self.command == "GET" and suffix == ["report"]:
             verbose = parse_qs(parsed.query).get("verbose") == ["1"]
-            self._json(200, service.report(job_id, job_token=self._token(), verbose=verbose))
+            self._json(200, service.report(job_id, job_token=self._read_token(caller), verbose=verbose, caller=caller))
         elif self.command == "GET" and suffix == ["junit"]:
-            self._respond(200, service.junit(job_id, job_token=self._token()), "application/xml")
+            self._respond(200, service.junit(job_id, job_token=self._read_token(caller), caller=caller), "application/xml")
         elif self.command == "GET" and suffix == ["evidence"]:
-            content = service.evidence(job_id, job_token=self._token())
+            content = service.evidence(job_id, job_token=self._read_token(caller), caller=caller)
             headers = {"Content-Disposition": "attachment; filename*=UTF-8''" + quote(content.filename, safe="")} if content.filename else {}
             self._respond(200, content.body, content.media_type, headers)
         elif self.command == "GET" and len(suffix) == 2 and suffix[0] == "logs" and suffix[1].isdigit():
-            self._log(job_id, int(suffix[1]), parse_qs(parsed.query).get("follow") == ["1"])
+            self._log(job_id, int(suffix[1]), parse_qs(parsed.query).get("follow") == ["1"], caller)
         else:
             raise JobServiceError("job_not_found", "The requested job resource does not exist.")
 
-    def _status(self, job_id: str) -> None:
+    def _status(self, job_id: str, caller: Caller) -> None:
         service = self.job_server.service
-        snapshot = service.status(job_id)
+        snapshot = service.status(job_id, caller=caller)
         etag = f'"{snapshot.revision}"'
         validators = [item.strip().removeprefix("W/") for item in self.headers.get("If-None-Match", "").split(",")]
         if etag in validators or "*" in validators:
             wait = re.search(r"(?:^|[,;])\s*wait\s*=\s*([0-9]+)(?=\s*(?:[,;]|$))", self.headers.get("Prefer", ""))
             changed = service.wait_for_revision(
                 job_id, after_revision=snapshot.revision,
-                timeout_s=min(float(wait[1]), self.job_server.settings.prefer_wait_cap_s),
+                timeout_s=min(float(wait[1]), self.job_server.settings.prefer_wait_cap_s), caller=caller,
             ) if wait else None
             if changed is None or changed.revision <= snapshot.revision:
                 self._respond(304, headers={"ETag": etag})
@@ -481,10 +487,12 @@ class _JobRequestHandler(BaseHTTPRequestHandler):
             snapshot = changed
         self._json(200, snapshot.status, {"ETag": f'"{snapshot.revision}"'})
 
-    def _events(self, job_id: str) -> None:
+    def _events(self, job_id: str, caller: Caller) -> None:
         cursor = self.headers.get("Last-Event-ID")
         while not self.job_server.stopping.is_set():
-            batch = self.job_server.service.events_after(job_id, last_event_id=cursor, timeout_s=self.job_server.settings.sse_keepalive_s)
+            batch = self.job_server.service.events_after(
+                job_id, last_event_id=cursor, timeout_s=self.job_server.settings.sse_keepalive_s, caller=caller,
+            )
             if not self._headers_sent:
                 self._start(200, "text/event-stream", {"Cache-Control": "no-cache"})
             for event in batch.events:
@@ -506,13 +514,13 @@ class _JobRequestHandler(BaseHTTPRequestHandler):
             raise JobServiceError("invalid_argument", "A log Range must specify one byte range.")
         return ByteRange(int(match[1]) if match[1] else None, int(match[2]) if match[2] else None)
 
-    def _log(self, job_id: str, n: int, follow: bool) -> None:
-        token = self._token()
+    def _log(self, job_id: str, n: int, follow: bool, caller: Caller) -> None:
+        token = self._read_token(caller)
         byte_range = self._range()
         while not self.job_server.stopping.is_set():
             result = self.job_server.service.log(
                 job_id, n, job_token=token, byte_range=byte_range, follow=follow,
-                timeout_s=self.job_server.settings.sse_keepalive_s if follow else 0.0,
+                timeout_s=self.job_server.settings.sse_keepalive_s if follow else 0.0, caller=caller,
             )
             if not self._headers_sent:
                 headers = {"Accept-Ranges": "bytes"}

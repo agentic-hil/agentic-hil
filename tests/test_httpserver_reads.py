@@ -13,9 +13,12 @@ import json
 from importlib import resources
 
 from httpserver_fakes import (
+    ADMIN_RIGHTS,
     JOB_ID,
     JOB_PATH,
+    USER,
     Call,
+    FixtureUsers,
     ScriptedBenchReads,
     ScriptedJobService,
     answer,
@@ -24,7 +27,7 @@ from httpserver_fakes import (
     service_error,
 )
 
-from agentic_hil.httpapi import JOB_TOKEN_HEADER, JobStatus, QueueSnapshot
+from agentic_hil.httpapi import JOB_TOKEN_HEADER, Caller, JobStatus, QueueSnapshot
 from agentic_hil.knowledge import TEST_CONFIG_SCHEMA_RESOURCE, errors_document
 from agentic_hil.types import JsonObject
 
@@ -107,7 +110,7 @@ def test_read_endpoints_answer_without_a_token_and_create_no_job() -> None:
     service.script("metrics", METRICS)
     schema = resources.files("agentic_hil").joinpath(TEST_CONFIG_SCHEMA_RESOURCE).read_bytes()
 
-    with running_reads(service, bench) as server:
+    with running_reads(service, bench, users=FixtureUsers(rights={USER: ADMIN_RIGHTS})) as server:
         for path, method, arguments in INVENTORY_ROUTES:
             before = len(bench.calls)
             response = answer(server, "GET", path)
@@ -126,11 +129,14 @@ def test_read_endpoints_answer_without_a_token_and_create_no_job() -> None:
         listed = answer(server, "GET", "/v1/jobs")
         assert listed.status == 200
         assert listed.json() == {"jobs": [OTHER_JOB]}
-        assert service.calls[-1] == Call("jobs", (), {"state": None, "device": None, "user": None, "since": None})
+        assert service.calls[-1] == Call("jobs", (), {
+            "state": None, "device": None, "user": None, "since": None, "caller": Caller(USER, ADMIN_RIGHTS),
+        })
         filtered = answer(server, "GET", "/v1/jobs?state=finished&device=dut&user=other%40example.invalid&since=2026-11-19T00%3A00%3A00Z")
         assert filtered.status == 200
         assert service.calls[-1] == Call("jobs", (), {
             "state": "finished", "device": "dut", "user": "other@example.invalid", "since": "2026-11-19T00:00:00Z",
+            "caller": Caller(USER, ADMIN_RIGHTS),
         })
         for query in ("state=finished&state=queued", "owner=other%40example.invalid"):
             before = list(service.calls)
@@ -190,7 +196,7 @@ def test_another_submitters_job_shows_metadata_only() -> None:
     service.script("queue", QueueSnapshot((queued,)))
     bench.script("device", {"name": "dut", "kind": "debugger", "state": "held", "recent_jobs": [record]})
 
-    with running_reads(service, bench) as server:
+    with running_reads(service, bench, users=FixtureUsers(rights={USER: ADMIN_RIGHTS})) as server:
         listed = answer(server, "GET", "/v1/jobs")
         assert listed.status == 200
         assert listed.json() == {"jobs": [OTHER_JOB]}
@@ -206,6 +212,7 @@ def test_another_submitters_job_shows_metadata_only() -> None:
         for response in (listed, waiting, device):
             assert content_in(response.body) == [], response.body
 
+    with running_reads(service, bench) as server:
         # That job's own results stay behind its token.
         job = f"/v1/jobs/{OTHER_JOB['job_id']}"
         for suffix in ("report", "logs/0", "evidence"):
@@ -233,7 +240,7 @@ def test_drain_reaches_the_seam_and_waiting_jobs_say_why() -> None:
     waiting = {**OTHER_JOB, "state": "queued", "queue_position": 1, "waiting_for": [{"device": "dut", "reason": "drained"}]}
     service.script("queue", QueueSnapshot((waiting,)))
 
-    with running_reads(service) as server:
+    with running_reads(service, users=FixtureUsers(rights={USER: ADMIN_RIGHTS})) as server:
         response = answer(server, "POST", "/v1/devices/dut/drain")
         assert response.status == 200
         assert response.json() == drained
@@ -250,18 +257,19 @@ def test_admin_endpoints_refuse_a_non_loopback_peer() -> None:
     statement = json.dumps({"operator_statement": STATEMENT}).encode("utf-8")
     forwarded = {**JSON, "X-Forwarded-For": "127.0.0.1"}
 
-    with running_reads(service) as server:
-        with foreign_peer(server):
-            for path, body in (
-                ("/v1/devices/dut/drain", None),
-                ("/v1/devices/dut/recover", statement),
-                ("/v1/devices/dut/recover", b"{not json"),
-            ):
-                refused = answer(server, "POST", path, body=body, headers=forwarded, withhold_body=body is not None)
-                assert refused.status == 403, (path, refused)
-                assert refused.json()["error_type"] == "admin_loopback_only", path
-            assert service.calls == []
+    with running_reads(service) as server, foreign_peer(server):
+        for path, body in (
+            ("/v1/devices/dut/drain", None),
+            ("/v1/devices/dut/recover", statement),
+            ("/v1/devices/dut/recover", b"{not json"),
+        ):
+            refused = answer(server, "POST", path, body=body, headers=forwarded, withhold_body=body is not None)
+            assert refused.status == 403, (path, refused)
+            assert refused.json()["error_type"] == "forbidden_device", path
+        assert service.calls == []
 
+    # The same endpoints answer an admin, who holds the role the refusal above lacked.
+    with running_reads(service, users=FixtureUsers(rights={USER: ADMIN_RIGHTS})) as server:
         accepted = answer(server, "POST", "/v1/devices/dut/recover", body=json.dumps({
             "operator_statement": STATEMENT, "accept_config_change": True,
         }).encode("utf-8"), headers=JSON)

@@ -49,6 +49,7 @@ from agentic_hil.benchview import configured_device_keys
 from agentic_hil.config import ConfigError, atomic_write_bytes, configured_work_path, safe_read_bytes, safe_read_text
 from agentic_hil.httpapi import (
     ByteRange,
+    Caller,
     DeviceActivity,
     JobContent,
     JobEvent,
@@ -87,7 +88,14 @@ from agentic_hil.power_supply import supply_secrets
 from agentic_hil.process import spawn_detached_process, terminate_process_tree
 from agentic_hil.report import canonical_run_report_path, compact_report, overall_success, readback_path
 from agentic_hil.runevidence import write_run_evidence
-from agentic_hil.scheduler import QUOTA_JOB_STATES, WORKER_TERMINATE_TIMEOUT_S, RunWorkerSource, Scheduler, WorkerSource
+from agentic_hil.scheduler import (
+    QUOTA_JOB_STATES,
+    WORKER_TERMINATE_TIMEOUT_S,
+    RunWorkerSource,
+    Scheduler,
+    WorkerSource,
+    quota_owner,
+)
 from agentic_hil.serverjobs import _job_config, prepare_job
 from agentic_hil.serverusers import SUBMIT_ROLE, UserRights
 from agentic_hil.test_reactor import DEFAULT_TEST_CONFIG_PATH, TestStep, load_test_config
@@ -194,6 +202,7 @@ class _Spawn:
     handle: str
     job_id: str
     submitted_by: str
+    principal: str
     plan: str
 
 
@@ -204,12 +213,16 @@ class JobWorkerSource(RunWorkerSource):
     asks inside its tick, under the service's lock; `perform_pending` spawns
     and ends the processes once the tick has let go of it. A handle this source
     did not start is still refused at once, as `RunWorkerSource` refuses it.
+    The worker is given the job's verified principal beside the client's name (#1060).
     """
 
-    def __init__(self, bench: AgenticHILConfig, *, submitter_of: Callable[[str], str]) -> None:
+    def __init__(
+        self, bench: AgenticHILConfig, *, submitter_of: Callable[[str], str], principal_of: Callable[[str], str],
+    ) -> None:
         super().__init__()
         self.bench = bench
         self.submitter_of = submitter_of
+        self.principal_of = principal_of
         self._pending_lock = threading.Lock()
         self._spawns: list[_Spawn] = []
         self._kills: list[str] = []
@@ -218,7 +231,7 @@ class JobWorkerSource(RunWorkerSource):
         workspace = Path(config.work_dir)
         job_id = workspace.parent.name
         relative = Path(plan).relative_to(workspace).as_posix()
-        spawn = _Spawn(config, handle, job_id, self.submitter_of(job_id), relative)
+        spawn = _Spawn(config, handle, job_id, self.submitter_of(job_id), self.principal_of(job_id), relative)
         with self._pending_lock:
             self._spawns.append(spawn)
 
@@ -258,6 +271,7 @@ class JobWorkerSource(RunWorkerSource):
                     "--bench-workspace", str(self.bench.work_dir),
                     "--job-id", spawn.job_id,
                     f"--submitted-by={spawn.submitted_by}",
+                    f"--principal={spawn.principal}",
                     "--plan", spawn.plan,
                     "--run-handle", spawn.handle,
                 ],
@@ -269,6 +283,19 @@ class JobWorkerSource(RunWorkerSource):
 
 
 # -- Refusals, one function per family -------------------------------------------
+
+
+def _unverified_expiry(data: JsonObject, now: float) -> None:
+    """Expire a pending job that carries no verified principal, before any worker can start it (#1060).
+
+    Written in the shape `Scheduler.tick` uses for an artifact that never arrived. `BenchJobService.start` expires
+    each such record through `BenchJobService._expire_unverified`, before the first tick can dispatch it."""
+    data.update({
+        "state": EXPIRED,
+        "finished_at": now,
+        "error_type": "principal_unverified",
+        "summary": "The job had no verified principal, so it expired before any worker could start it under an assumed identity.",
+    })
 
 
 def _not_found(job_id: object) -> JobServiceError:
@@ -363,6 +390,17 @@ def _carried(data: Mapping[str, Any]) -> JsonObject:
     return {key: copy.deepcopy(data.get(key)) for key in _CARRIED_FIELDS}
 
 
+def _user_of(data: Mapping[str, Any]) -> object:
+    """The name a job's metadata shows: its verified principal, or for a record that carries none, its submitter's label (#1060)."""
+    return data.get("principal") or data.get("submitter_label")
+
+
+def _principal_fields(data: Mapping[str, Any]) -> JsonObject:
+    """The verified principal a record names, and nothing for a record that names none, so a legacy record keeps its bytes (#1060)."""
+    principal = data.get("principal")
+    return {"principal": principal} if isinstance(principal, str) and principal else {}
+
+
 def _summary(data: Mapping[str, Any]) -> str:
     state = str(data["state"])
     if state == EXPIRED and data.get("error_type") == "artifact_missing":
@@ -446,7 +484,9 @@ class BenchJobService:
         self.config = config
         self.settings = settings
         self.preparer = JobWorkspacePreparer(config)
-        self.workers: WorkerSource = worker_source if worker_source is not None else JobWorkerSource(config, submitter_of=self._submitter_of)
+        self.workers: WorkerSource = worker_source if worker_source is not None else JobWorkerSource(
+            config, submitter_of=self._submitter_of, principal_of=self._principal_of,
+        )
         self.scheduler = Scheduler(config, scheduler_settings, worker_source=self.workers, workspace_preparer=self.preparer)
         self.store = self.scheduler.store
         self._recover = recover_call or _hardware_recover
@@ -473,6 +513,10 @@ class BenchJobService:
 
     def start(self) -> None:
         with self._condition:
+            # A pending job with no verified principal is never dispatched under an assumed identity (#1060).
+            for job_id, data in self.store.jobs.items():
+                if data["state"] in (AWAITING_ARTIFACTS, QUEUED) and "principal" not in data:
+                    self._expire_unverified(job_id)
             self._publish()
         self._thread = threading.Thread(target=self._run, name="bench-job-ticks", daemon=True)
         self._thread.start()
@@ -535,6 +579,30 @@ class BenchJobService:
     def _submitter_of(self, job_id: str) -> str:
         # Asked inside the tick, which holds the condition already.
         return str(self.store.jobs[job_id].get("submitter_label") or ANONYMOUS)
+
+    def _principal_of(self, job_id: str) -> str:
+        # Asked inside the tick, which holds the condition already: the record's verified principal, or none.
+        return str(self.store.jobs[job_id].get("principal") or "")
+
+    def _expire_unverified(self, job_id: str) -> None:
+        """Expire a pending job that carries no verified principal, so it never dispatches (#1060).
+
+        Holds the condition. The record is expired the way an artifact that never arrived is, and `start` publishes it."""
+        _unverified_expiry(self.store.jobs[job_id], float(self.scheduler.clock()))
+
+    def _authorize(self, job_id: str, caller: Caller, *, job_token: str | None = None, acting: bool = False) -> None:
+        """Let `caller` act on or read this job: its owner, or an admin for the reads (#1060).
+
+        Holds the condition. An unknown job is refused by the lookup, as it always was. An admin reads a job
+        but never acts on one, so an upload or a withdrawal (`acting`) admits the owner alone. Anyone else is
+        refused `job_not_found`, the answer a job that does not exist gets, so a refusal reveals nothing."""
+        data = self._data(job_id)
+        principal = data.get("principal")
+        if isinstance(principal, str) and principal == caller.principal:
+            return
+        if caller.admin and not acting:
+            return
+        raise _not_found(job_id)
 
     # -- Publication -------------------------------------------------------
 
@@ -625,7 +693,7 @@ class BenchJobService:
             "job_id": job_id,
             "state": state,
             "started": bool(data.get("started")),
-            "user": data.get("submitter_label"),
+            "user": _user_of(data),
             "plan_name": data.get("plan_name"),
             "plan_digest": data.get("plan_digest"),
             "devices": self._devices(keys),
@@ -637,6 +705,7 @@ class BenchJobService:
             "summary": _summary(data),
         }
         status.update(_carried(data))
+        status.update(_principal_fields(data))
         return status
 
     def _entry(self, data: Mapping[str, Any], now: float) -> JsonObject:
@@ -648,7 +717,7 @@ class BenchJobService:
             duration = round(max(0.0, float(finished if finished is not None else now) - float(dispatched)), 3)
         entry: JsonObject = {
             "job_id": data["job_id"],
-            "user": data.get("submitter_label"),
+            "user": _user_of(data),
             "plan_name": data.get("plan_name"),
             "plan_digest": data.get("plan_digest"),
             "devices": self._devices(list(data.get("lock_keys") or [])),
@@ -657,6 +726,7 @@ class BenchJobService:
             "ok": _verdict(data),
         }
         entry.update(_carried(data))
+        entry.update(_principal_fields(data))
         return entry
 
     # -- Lookup ------------------------------------------------------------
@@ -666,12 +736,20 @@ class BenchJobService:
             raise _not_found(job_id)
         return self.store.jobs[job_id]
 
-    def _owned(self, job_id: str, job_token: str) -> JsonObject:
+    def _owned(self, job_id: str, job_token: str | None) -> JsonObject:
         data = self._data(job_id)
         expected = data.get("token_sha256")
         if not isinstance(expected, str) or not isinstance(job_token, str) or not hmac.compare_digest(expected, _digest(job_token)):
             raise _token_refused(job_id)
         return data
+
+    def _readable(self, job_id: str, job_token: str | None, caller: Caller) -> JsonObject:
+        """The record a job's own results are read from: its token checked, or, for an admin's read that names no token, no token (#1060).
+
+        Only the admin reads without a token. Anyone else's read must name the job's token, and the owner's token is checked as always."""
+        if job_token is None and caller.admin:
+            return self._data(job_id)
+        return self._owned(job_id, job_token)
 
     def _status_of(self, job_id: str) -> JobStatus:
         data = self._data(job_id)
@@ -699,11 +777,12 @@ class BenchJobService:
             "submitted_by_source": "client",
         }
         document.update(_carried(data))
+        document.update(_principal_fields(data))
         return document
 
-    def _ended(self, job_id: str, job_token: str) -> tuple[JsonObject, Path | None, JsonObject]:
-        """An ended job of this token's: its record, its run report's path and its refusal document."""
-        data = self._owned(job_id, job_token)
+    def _ended(self, job_id: str, job_token: str | None, caller: Caller) -> tuple[JsonObject, Path | None, JsonObject]:
+        """An ended job, read for this caller: its record, its run report's path and its refusal document."""
+        data = self._readable(job_id, job_token, caller)
         if data["state"] not in TERMINAL_JOB_STATES:
             raise _not_ended(job_id, str(data["state"]))
         return data, self._canonical(data), self._refusal_document(data)
@@ -739,11 +818,13 @@ class BenchJobService:
 
     def submit(
         self, plan: bytes, artifacts: Mapping[str, bytes], *,
-        idempotency_key: str | None, submitted_by: str | None, rights: UserRights,
+        idempotency_key: str | None, submitted_by: str | None, caller: Caller,
     ) -> JsonObject:
+        rights = caller.rights
         self._check_submit_role(rights)
         label = submitted_by or ANONYMOUS
-        scope = _digest(idempotency_key + "\0" + label) if idempotency_key else None
+        # A replay is the verified principal's own: another user's identical key, and any From, is a different submission (#1060).
+        scope = _digest(idempotency_key + "\0" + caller.principal) if idempotency_key else None
         with self._condition:
             if scope is not None:
                 replay = self._replays.get(scope)
@@ -753,7 +834,8 @@ class BenchJobService:
                 if kept is not None:
                     return self._submission(kept, None)
             token = secrets.token_urlsafe(32)
-            record: JsonObject = {"token_sha256": _digest(token), "revision": 0}
+            # The verified principal owns the job; the client's name is kept beside it as a label only (#1060).
+            record: JsonObject = {"token_sha256": _digest(token), "revision": 0, "principal": caller.principal, "client_label": label}
             if scope is not None:
                 record["idempotency_sha256"] = scope
             job = self.scheduler.submit_content(
@@ -772,13 +854,14 @@ class BenchJobService:
         return answer
 
     def check_plan(
-        self, plan: bytes, artifacts: Mapping[str, bytes], *, submitted_by: str | None, rights: UserRights,
+        self, plan: bytes, artifacts: Mapping[str, bytes], *, submitted_by: str | None, caller: Caller,
     ) -> JsonObject:
         """The submission's admission on a throwaway queue, measured against the real one, and no job."""
+        rights = caller.rights
         self._check_submit_role(rights)
         label = submitted_by or ANONYMOUS
         with self._condition:
-            open_jobs = sum(1 for data in self.store.jobs.values() if data.get("submitter_label") == label and data["state"] in QUOTA_JOB_STATES)
+            open_jobs = sum(1 for data in self.store.jobs.values() if quota_owner(data) == caller.principal and data["state"] in QUOTA_JOB_STATES)
             queue = self._queue()
         server = self.config.server
         assert server is not None
@@ -811,9 +894,11 @@ class BenchJobService:
         finally:
             shutil.rmtree(root, ignore_errors=True)
 
-    def upload_artifact(self, job_id: str, path: str, body: bytes, *, job_token: str, rights: UserRights) -> JsonObject:
+    def upload_artifact(self, job_id: str, path: str, body: bytes, *, job_token: str, caller: Caller) -> JsonObject:
+        rights = caller.rights
         self._check_submit_role(rights)
         with self._condition:
+            self._authorize(job_id, caller, job_token=job_token, acting=True)
             data = self._owned(job_id, job_token)
             staged = data.get("artifacts") or {}
             if path in staged:
@@ -845,12 +930,14 @@ class BenchJobService:
 
     # -- Status and events -------------------------------------------------
 
-    def status(self, job_id: str) -> JobStatus:
+    def status(self, job_id: str, *, caller: Caller) -> JobStatus:
         with self._condition:
+            self._authorize(job_id, caller)
             return self._status_of(job_id)
 
-    def wait_for_revision(self, job_id: str, *, after_revision: int, timeout_s: float) -> JobStatus | None:
+    def wait_for_revision(self, job_id: str, *, after_revision: int, timeout_s: float, caller: Caller) -> JobStatus | None:
         with self._condition:
+            self._authorize(job_id, caller)
             self._data(job_id)
 
             def changed() -> bool:
@@ -861,9 +948,10 @@ class BenchJobService:
                 return None
             return self._status_of(job_id)
 
-    def events_after(self, job_id: str, *, last_event_id: str | None, timeout_s: float) -> JobEvents:
+    def events_after(self, job_id: str, *, last_event_id: str | None, timeout_s: float, caller: Caller) -> JobEvents:
         cursor = _cursor(job_id, last_event_id)
         with self._condition:
+            self._authorize(job_id, caller)
             self._data(job_id)
 
             def ready() -> bool:
@@ -876,8 +964,9 @@ class BenchJobService:
             events = (JobEvent(f"{job_id}:{snapshot.revision}", snapshot.status),) if snapshot.revision > cursor else ()
             return JobEvents(events, ended)
 
-    def withdraw(self, job_id: str, *, job_token: str) -> JsonObject:
+    def withdraw(self, job_id: str, *, job_token: str, caller: Caller) -> JsonObject:
         with self._condition:
+            self._authorize(job_id, caller, job_token=job_token, acting=True)
             data = self._owned(job_id, job_token)
             if data["state"] in TERMINAL_JOB_STATES:
                 raise _ended_refusal(job_id, str(data["state"]))
@@ -891,9 +980,10 @@ class BenchJobService:
 
     # -- What a job produced -------------------------------------------------
 
-    def report(self, job_id: str, *, job_token: str, verbose: bool = False) -> JsonObject:
+    def report(self, job_id: str, *, job_token: str | None, verbose: bool = False, caller: Caller) -> JsonObject:
         with self._condition:
-            data, canonical, refusal = self._ended(job_id, job_token)
+            self._authorize(job_id, caller, job_token=job_token)
+            data, canonical, refusal = self._ended(job_id, job_token, caller)
             handle = data.get("attempt_handle")
             job_ok = _verdict(data) is True
         report = _read_document(canonical) or refusal
@@ -904,16 +994,18 @@ class BenchJobService:
         readbacks = _read_document(readback_path(self.store.directory(job_id), handle)) if isinstance(handle, str) else None
         return compact_report(data, report, readbacks or {}, job_ok=job_ok, secrets=supply_secrets(self.config))
 
-    def junit(self, job_id: str, *, job_token: str) -> bytes:
+    def junit(self, job_id: str, *, job_token: str | None, caller: Caller) -> bytes:
         with self._condition:
-            data, canonical, refusal = self._ended(job_id, job_token)
+            self._authorize(job_id, caller, job_token=job_token)
+            data, canonical, refusal = self._ended(job_id, job_token, caller)
             plan_path = Path(str(data["plan_path"]))
         report = _read_document(canonical) or refusal
         return junit_xml_document(report, plan_steps=_plan_steps(plan_path)).encode("utf-8")
 
-    def evidence(self, job_id: str, *, job_token: str) -> JobContent:
+    def evidence(self, job_id: str, *, job_token: str | None, caller: Caller) -> JobContent:
         with self._condition:
-            data, canonical, refusal = self._ended(job_id, job_token)
+            self._authorize(job_id, caller, job_token=job_token)
+            data, canonical, refusal = self._ended(job_id, job_token, caller)
             directory = self.store.directory(job_id)
             workspace = Path(self.preparer.config_for(self.store.job(data)).work_dir)
             lock = self._evidence_locks.setdefault(job_id, threading.Lock())
@@ -951,9 +1043,13 @@ class BenchJobService:
         atomic_write_bytes(cached, body)
         return body
 
-    def log(self, job_id: str, n: int, *, job_token: str, byte_range: ByteRange | None, follow: bool, timeout_s: float) -> LogRead:
+    def log(
+        self, job_id: str, n: int, *, job_token: str | None,
+        byte_range: ByteRange | None, follow: bool, timeout_s: float, caller: Caller,
+    ) -> LogRead:
         with self._condition:
-            data = self._owned(job_id, job_token)
+            self._authorize(job_id, caller, job_token=job_token)
+            data = self._readable(job_id, job_token, caller)
             directory = Path(self.preparer.config_for(self.store.job(data)).logs.directory)
             ended = data["state"] in TERMINAL_JOB_STATES
         try:
@@ -991,11 +1087,13 @@ class BenchJobService:
 
     # -- Reads of the whole queue ----------------------------------------------
 
-    def jobs(self, *, state: str | None, device: str | None, user: str | None, since: str | None) -> tuple[JsonObject, ...]:
+    def jobs(self, *, state: str | None, device: str | None, user: str | None, since: str | None, caller: Caller) -> tuple[JsonObject, ...]:
         threshold = _since(since)
         with self._condition:
             now = float(self.scheduler.clock())
-            records = sorted(self.store.jobs.values(), key=lambda data: (float(data.get("submitted_at") or 0.0), _order(data)[0]), reverse=True)
+            # Only the jobs the caller's verified principal owns, whatever the caller's rights: a name in a filter reaches nothing else (#1060).
+            owned = [data for data in self.store.jobs.values() if data.get("principal") == caller.principal]
+            records = sorted(owned, key=lambda data: (float(data.get("submitted_at") or 0.0), _order(data)[0]), reverse=True)
             entries = [self._entry(data, now) for data in records]
         return tuple(
             entry

@@ -643,7 +643,7 @@ def build_parser() -> argparse.ArgumentParser:
     remote_submit.add_argument(
         "--user",
         default=None,
-        help="the name the job is submitted under; without it, the job goes under this machine's login name. The name is self-declared, so nothing verifies it, and everyone who can reach the bench's port sees it in the queue and in the job's report",
+        help="the label the job is submitted under; without it, the label is this machine's login name. The label is self-declared, so nothing verifies it, and it never changes whose job it is. Everyone who can reach the bench's port sees the job's owner in the queue, and the label shows in the job's report to its owner and to an admin",
     )
     for action_name, action_help in (("status", "show a job's status, which needs no token"), ("withdraw", "take a job this machine submitted out of the queue, or stop it")):
         remote_job = remote_actions.add_parser(action_name, help=action_help, check_parsed=remote.check_arguments)

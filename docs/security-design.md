@@ -46,12 +46,13 @@ command with its current quarantine ID. Configuration-change acknowledgement,
 live-owner exclusion, foreign-project incidents and quarantine narrowing retain
 their existing rules. No job attribution is stored in incident records.
 
-During worker execution, runtime context adds `job_id`, `submitted_by` and
-`submitted_by_source: client` before report and ledger redaction, serialization
-and audit hashing. Runtime values override payload claims. Passive UART feedback
-captures that context for its reader thread without changing where feedback is
-logged. These fields are client claims, not authentication. Local outputs and
-later bench-side recovery retain their existing attribution.
+During worker execution, runtime context adds `job_id`, `submitted_by`,
+`submitted_by_source: client` and `principal` before report and ledger redaction,
+serialization and audit hashing. Runtime values override payload claims. Passive
+UART feedback captures that context for its reader thread without changing where
+feedback is logged. `submitted_by` is a client claim, not authentication. `principal`
+is the verified user whose token submitted the job, and the job's owner. Local outputs
+and later bench-side recovery retain their existing attribution.
 
 The upload, queue, runtime and retention limits are enforced by the bench
 server's job service. See [configuration](configuration.md#bench-job-configuration-version-4)
@@ -69,8 +70,10 @@ is the operator's guide.
 Every request is authenticated before any route answers it: it carries the
 `Authorization: Bearer` token of a bench user, and a request without a token the
 bench holds is refused as `unauthorized`. Within what a user may do, a holder of a
-token can submit a plan and read the queue, the job list, the inventory and the
-self-declared submitter names. Beyond that the boundary rests on the rest of this
+token can submit a plan and read the queue, the inventory and the metadata of the
+jobs a device has run, owners included. A user's job list shows only its own jobs,
+and another user's job shows no verdict. A submitter label is self-declared and
+never changes a job's owner. Beyond that the boundary rests on the rest of this
 list: a submission carries nothing but a plan and its artifacts, read by the bench
 under its own policy.
 
@@ -97,23 +100,26 @@ under its own policy.
   policy from the bench as described above. `max_job_runtime_s` bounds how long
   one job holds its devices, and the per-submitter queue limit bounds a queue
   only as far as names are honest.
-- **Who may change a job.** Each job has a token, answered once at submission
-  and stored only as its SHA-256. Withdrawing a job and reading its report, logs
-  and evidence take the token; its status does not.
-- **Who may change the bench.** Draining and recovering a device are answered
-  only to the socket peer 127.0.0.1, so they are reachable from the bench
-  machine alone, and not at all through a listener bound to one LAN address.
+- **Who may change a job.** A job belongs to the verified user whose token
+  submitted it. That user alone uploads its artifacts and withdraws it; the owner
+  and an admin read its report, JUnit file, logs and evidence, and an admin does so
+  with no job token. Each job also has a token, answered once at submission and
+  stored only as its SHA-256, which the owner's reads and its withdrawal take. A
+  job's status takes no token.
+- **Who may change the bench.** Draining and recovering a device are answered only
+  to a user holding the admin role, from any peer the listener admits. Any other
+  user is refused `forbidden_device` before the request body is read.
 
 What this does not protect against is named rather than implied. A listener off
 loopback speaks TLS, so a plan, an artifact or a token on the wire is not readable
-by anybody on the path, but TLS is not authentication: a submitter name is a
+by anybody on the path, but TLS is not authentication: a submitter label is a
 claim, and a token is the only thing that admits a request, so a leaked token is a
 user's submissions until that user is issued a new one. Behind a reverse
 proxy every request arrives from loopback, so the proxy has to limit who reaches
-it. And every account on the bench machine reaches loopback, so a CI runner
-sharing that machine needs a per-account firewall rule to keep it from the admin
-requests. A shared bench belongs on a network the operator trusts, behind a host
-firewall; `allowed_networks` is the server's own refusal, not a firewall.
+it. A runner on the bench machine that holds an admin token can drain or recover a
+device, so keep the admin token off any runner that executes untrusted code. A
+shared bench belongs on a network the operator trusts, behind a host firewall;
+`allowed_networks` is the server's own refusal, not a firewall.
 
 ## Where Enforcement Sits
 

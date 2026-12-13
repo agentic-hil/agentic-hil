@@ -94,6 +94,13 @@ every request is answered `unauthorized`, and the bench leaves the file as it wa
 `agentic-hil server token add` refuses to change such a file and reports it as
 `config_invalid`; for a file other accounts can read, `chmod 600` on it is the fix.
 
+Beside its digest, an entry names what the user may do. `roles` takes `submit`, which
+lets the user submit and check plans and upload their artifacts, and `admin`, which
+lets it drain and recover a device and read any job's results. `devices` names the
+devices its plans may reach, and `deny` the operations it withholds. An entry that
+names none of them holds no rights, and a user without the `admin` role is refused
+drain and recover as `forbidden_device`, from any peer.
+
 The bench server enforces the limits. `max_upload_mb` bounds one request: a
 submission's plan and artifacts together, or one artifact upload.
 `max_artifact_wait_s` is how long a job waits for the artifacts its plan names
@@ -102,7 +109,8 @@ plan whose lower bound is above it is refused at admission), and `max_queue_s`
 caps how long a job may wait to start. `reserve_after_s` is the wait after which
 a job's devices are claimed for it so no younger job passes it on them (zero
 means strict ordering). `max_queued_jobs_per_user` bounds how many jobs one
-self-declared submitter may have waiting or running, and `retention_days` how
+owner, the verified user whose token submitted them, may have waiting or running,
+and `retention_days` how
 long an ended job's directory is kept. Existing artifact validation and
 hardware permissions remain effective. All server settings require a restart;
 description reload does not adopt them.
@@ -118,10 +126,12 @@ configuration provenance remain those of the bench. The workspace must remain
 outside trusted state and must not contain the authoritative configuration.
 Preparing bytes does not invoke the artifact upload API or require its grant.
 
-Job reports and ledger lines carry `job_id`, `submitted_by` and
-`submitted_by_source: client`. The submitter is a client claim: the bench checks the
-caller's user token, not the name a job is submitted under, which is the client's
-`From` header. Incidents retain bench ownership, so bench-side
+Job reports and ledger lines carry `job_id`, `submitted_by`, `submitted_by_source:
+client` and `principal`. The `principal` is the verified user whose token submitted
+the job, and the job's owner; `submitted_by` is the client's claim, the name the job
+was submitted under, which is its `From` header. The bench checks the caller's user
+token, never that name, so a name a client sends changes neither the owner nor the
+quota. Incidents retain bench ownership, so bench-side
 `agentic-hil lease-status` and
 `agentic-hil recover --confirm-safe-state --quarantine-id <id>` use the existing
 recovery rules. Bench commands and local runs carry no job attribution.

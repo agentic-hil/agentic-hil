@@ -13,7 +13,7 @@ from ipaddress import IPv4Network
 from typing import Protocol
 
 from agentic_hil.config import ConfigError
-from agentic_hil.serverusers import UserRights
+from agentic_hil.serverusers import ADMIN_ROLE, UserRights
 from agentic_hil.types import AgenticHILConfig, JsonObject
 
 # The private IPv4 ranges a listener admits peers from unless `server.allowed_networks`
@@ -108,6 +108,22 @@ class DeviceActivity:
     held_job_keys: Mapping[str, tuple[str, ...]]
 
 
+@dataclass(frozen=True)
+class Caller:
+    """Who a request is for: the verified principal, the authenticated user's name, and the rights the bench grants that user (#1060).
+
+    The principal is never a name the request claims, such as `From`, `--user` or a `user` filter. It is the user the
+    bearer credential named, and it is the only name that owns a job or charges its quota."""
+
+    principal: str
+    rights: UserRights
+
+    @property
+    def admin(self) -> bool:
+        """Whether the user holds the admin role, which reads any job's results and drains or recovers a device."""
+        return ADMIN_ROLE in self.rights.roles
+
+
 class JobServiceError(ConfigError):
     """A service failure, with validation_error in details for plan rejection.
 
@@ -139,48 +155,51 @@ class JobService(Protocol):
     revision/event observation and bounded by timeout_s. A withdrawal result
     carries started, distinguishing immediate withdrawal from cooperative stop.
     Every admission call carries the rights of the user who sent it (#1059).
+    Every call that reads or acts on a job carries the caller it is for (#1060). A job's
+    report, JUnit, evidence and logs take a job token only when the caller is an admin
+    reading a job with no token, so the token is None then.
     """
 
     def submit(
         self, plan: bytes, artifacts: Mapping[str, bytes], *,
-        idempotency_key: str | None, submitted_by: str | None, rights: UserRights,
+        idempotency_key: str | None, submitted_by: str | None, caller: Caller,
     ) -> JsonObject: ...
 
     def check_plan(
-        self, plan: bytes, artifacts: Mapping[str, bytes], *, submitted_by: str | None, rights: UserRights,
+        self, plan: bytes, artifacts: Mapping[str, bytes], *, submitted_by: str | None, caller: Caller,
     ) -> JsonObject: ...
 
     def upload_artifact(
-        self, job_id: str, path: str, body: bytes, *, job_token: str, rights: UserRights,
+        self, job_id: str, path: str, body: bytes, *, job_token: str, caller: Caller,
     ) -> JsonObject: ...
 
-    def status(self, job_id: str) -> JobStatus: ...
+    def status(self, job_id: str, *, caller: Caller) -> JobStatus: ...
 
     def wait_for_revision(
-        self, job_id: str, *, after_revision: int, timeout_s: float,
+        self, job_id: str, *, after_revision: int, timeout_s: float, caller: Caller,
     ) -> JobStatus | None: ...
 
     def events_after(
-        self, job_id: str, *, last_event_id: str | None, timeout_s: float,
+        self, job_id: str, *, last_event_id: str | None, timeout_s: float, caller: Caller,
     ) -> JobEvents: ...
 
-    def withdraw(self, job_id: str, *, job_token: str) -> JsonObject: ...
+    def withdraw(self, job_id: str, *, job_token: str, caller: Caller) -> JsonObject: ...
 
-    def report(self, job_id: str, *, job_token: str, verbose: bool = False) -> JsonObject: ...
+    def report(self, job_id: str, *, job_token: str | None, verbose: bool = False, caller: Caller) -> JsonObject: ...
 
-    def junit(self, job_id: str, *, job_token: str) -> bytes: ...
+    def junit(self, job_id: str, *, job_token: str | None, caller: Caller) -> bytes: ...
 
-    def evidence(self, job_id: str, *, job_token: str) -> JobContent: ...
+    def evidence(self, job_id: str, *, job_token: str | None, caller: Caller) -> JobContent: ...
 
     def log(
-        self, job_id: str, n: int, *, job_token: str,
-        byte_range: ByteRange | None, follow: bool, timeout_s: float,
+        self, job_id: str, n: int, *, job_token: str | None,
+        byte_range: ByteRange | None, follow: bool, timeout_s: float, caller: Caller,
     ) -> LogRead: ...
 
     def jobs(
-        self, *, state: str | None, device: str | None, user: str | None, since: str | None,
+        self, *, state: str | None, device: str | None, user: str | None, since: str | None, caller: Caller,
     ) -> tuple[JsonObject, ...]:
-        """Every job record the filters admit, newest first."""
+        """Every job record the filters admit, newest first, for the caller's own jobs (#1060)."""
         ...
 
     def queue(self) -> QueueSnapshot: ...
@@ -245,7 +264,7 @@ class McpBenchReads(Protocol):
     def bench_queue_status(self) -> JsonObject: ...
 
     def bench_jobs_list(
-        self, *, state: str | None, device: str | None, user: str | None, since: str | None,
+        self, *, state: str | None, device: str | None, user: str | None, since: str | None, caller: Caller,
     ) -> JsonObject: ...
 
     def debugger_probes_list(self) -> JsonObject: ...

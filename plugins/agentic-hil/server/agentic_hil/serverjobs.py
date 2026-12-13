@@ -101,13 +101,14 @@ def prepare_job(
 
 def run_job(
     *, bench_config_path: str, bench_workspace: str, job_id: str,
-    submitted_by: str, plan_name: str, run_handle: str | None = None,
+    submitted_by: str, principal: str, plan_name: str, run_handle: str | None = None,
 ) -> JsonObject:
     """Run a prepared plan using only launcher-selected authoritative policy.
 
     `run_handle` is the handle the scheduler allocated for this attempt, which
-    the run registers under so the scheduler finds its record."""
-    with job_report_context(job_id, submitted_by):
+    the run registers under so the scheduler finds its record. `principal` is
+    the job's verified owner, which every report and ledger line carries (#1060)."""
+    with job_report_context(job_id, submitted_by, principal):
         try:
             bench = load_authoritative_config(bench_workspace, config_path=bench_config_path)
             job = _job_config(bench, job_id)
@@ -147,11 +148,12 @@ def main() -> int:
     parser.add_argument("--bench-workspace", required=True)
     parser.add_argument("--job-id", required=True)
     parser.add_argument("--submitted-by", required=True)
+    parser.add_argument("--principal", required=True)
     parser.add_argument("--plan", required=True)
     parser.add_argument("--run-handle", default=None)
     args = parser.parse_args()
     result = run_job(bench_config_path=args.bench_config, bench_workspace=args.bench_workspace,
-                     job_id=args.job_id, submitted_by=args.submitted_by, plan_name=args.plan,
+                     job_id=args.job_id, submitted_by=args.submitted_by, principal=args.principal, plan_name=args.plan,
                      run_handle=args.run_handle)
     print(json.dumps(result, ensure_ascii=False))
     return 0 if overall_success(result) else 1

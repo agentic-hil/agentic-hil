@@ -35,6 +35,8 @@ _DEVICES_KEY = "devices"
 _DENY_KEY = "deny"
 # The role a user needs to submit or check a plan, and to upload its artifacts (#1059).
 SUBMIT_ROLE = "submit"
+# The role that lets a user drain and recover a device, and read any job's results (#1060).
+ADMIN_ROLE = "admin"
 # The operations `deny` can withhold. A word outside this set makes the entry hold no rights (#1059).
 DENY_OPERATIONS = frozenset({"flash"})
 # The group and other read bits: a file other accounts can read is not kept as the bench's own.

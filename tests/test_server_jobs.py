@@ -33,13 +33,15 @@ from agentic_hil.config import (
 )
 from agentic_hil.configreload import reload_description, restart_required_changes
 from agentic_hil.coordination import HardwareCoordinator, project_resource
-from agentic_hil.report import canonical_audit_evidence, overall_success
+from agentic_hil.report import canonical_audit_evidence, compact_report, overall_success
 from agentic_hil.types import CURRENT_CONFIG_VERSION
 
 REPO = Path(__file__).resolve().parents[1]
 PLAN_NAME = "plans/flash.yaml"
 CLAIM = "client-supplied-name"
-JOB_FIELDS = ("job_id", "submitted_by", "submitted_by_source")
+# The job's verified principal, which the worker is given beside the client's name and stamps on every record (#1060).
+PRINCIPAL = "alice"
+JOB_FIELDS = ("job_id", "submitted_by", "submitted_by_source", "principal")
 IMAGE_A = b"\x7fELFserver-job-image-A"
 IMAGE_B = b"\x7fELFserver-job-image-B"
 LIMIT_DEFAULTS = {
@@ -159,7 +161,7 @@ def _exercise_writers(config):
 
     logs = Path(logs_directory(config))
     spoof = {} if os.environ.get("SERVERJOBS_MODE") == "local-attribution" else {
-        "job_id": "spoof", "submitted_by": "spoof", "submitted_by_source": "spoof",
+        "job_id": "spoof", "submitted_by": "spoof", "submitted_by_source": "spoof", "principal": "spoof",
     }
     assert append_jsonl_audited(config, str(logs / "claimed-event.jsonl"), {"event": "claim", **spoof}) is None
     written = write_report(config, {"ok": True, "tool": "writer-observation", "run": "writer-observation", **spoof})
@@ -246,7 +248,7 @@ def _worker(tmp_path, bench, job, *, label, mode="normal", plan_name=PLAN_NAME):
     return _child(tmp_path, [
         "-m", "agentic_hil.serverjobs", "--bench-config", bench.config_path,
         "--bench-workspace", bench.work_dir, "--job-id", label,
-        "--submitted-by", CLAIM, "--plan", plan_name,
+        "--submitted-by", CLAIM, "--principal", PRINCIPAL, "--plan", plan_name,
     ], job.work_dir, label=label, mode=mode)
 
 
@@ -315,25 +317,25 @@ def _assert_no_job_fields(value):
             _assert_no_job_fields(item)
 
 
-def _assert_attributed(row, job_id):
+def _assert_attributed(row, job_id, *, claim=CLAIM, principal=PRINCIPAL):
     assert {key: row[key] for key in JOB_FIELDS} == {
-        "job_id": job_id, "submitted_by": CLAIM, "submitted_by_source": "client",
+        "job_id": job_id, "submitted_by": claim, "submitted_by_source": "client", "principal": principal,
     }, row
 
 
-def _assert_job_files(job, result, job_id, *, require_report=True):
-    _assert_attributed(result, job_id)
+def _assert_job_files(job, result, job_id, *, require_report=True, claim=CLAIM, principal=PRINCIPAL):
+    _assert_attributed(result, job_id, claim=claim, principal=principal)
     state = project_state_directory(job)
     reports = list((state / "reports" / "runs").glob("*.json"))
     reports += list(Path(job.reports.directory).glob("*.json"))
     if require_report:
         assert reports, result
     for path in reports:
-        _assert_attributed(json.loads(path.read_text(encoding="utf-8")), job_id)
+        _assert_attributed(json.loads(path.read_text(encoding="utf-8")), job_id, claim=claim, principal=principal)
     logs = list(Path(job.logs.directory).glob("*.jsonl")) + list((state / "audit-logs").glob("*.jsonl"))
     for path in logs:
         for row in _rows(path):
-            _assert_attributed(row, job_id)
+            _assert_attributed(row, job_id, claim=claim, principal=principal)
 
 
 def test_server_configuration_v4(tmp_path, monkeypatch):
@@ -682,3 +684,34 @@ def test_job_worker_attribution_is_scoped(tmp_path, monkeypatch):
         _assert_no_job_fields(json.loads(path.read_text(encoding="utf-8")))
     for path in Path(bench.logs.directory).glob("*.jsonl"):
         _assert_no_job_fields(_rows(path))
+
+
+def test_the_worker_attributes_reports_and_ledger_lines_to_the_verified_principal(tmp_path, monkeypatch):
+    """Done-when C, worker side (#1060): the worker stamps the verified principal, and the name the client gave stays a claim.
+
+    The worker runs in this process with the debugger transport replaced, as the children's is. The attempt's own
+    writers claim another job, submitter and principal. Every record that reaches disk still names the job, the
+    client's name, and the principal the bench verified, which is the one that owns the job."""
+    from agentic_hil import tools
+    from agentic_hil.serverjobs import run_job
+
+    workspace, _ = _bench(tmp_path, monkeypatch)
+    bench = load_authoritative_config(workspace)
+    job = _prepare(bench, "principal")
+    capture = tmp_path / "principal-backend.jsonl"
+    monkeypatch.setenv("SERVERJOBS_CAPTURE", str(capture))
+    monkeypatch.setenv("SERVERJOBS_MODE", "attribution")
+    monkeypatch.setattr(tools, "create_debugger_backend", _Backend)
+    result = run_job(
+        bench_config_path=str(bench.config_path), bench_workspace=str(bench.work_dir), job_id="principal",
+        submitted_by="mallory", principal=PRINCIPAL, plan_name=PLAN_NAME,
+    )
+    assert overall_success(result), result
+    _assert_flash(_rows(capture), IMAGE_A, job.work_dir)
+    _assert_job_files(job, result, "principal", claim="mallory")
+    event_rows = _rows(Path(job.logs.directory) / "claimed-event.jsonl")
+    assert len(event_rows) == 1
+    _assert_attributed(event_rows[0], "principal", claim="mallory")
+
+    compact = compact_report({"job_id": "principal"}, result, {}, job_ok=True, secrets=frozenset())
+    assert compact["principal"] == PRINCIPAL, compact

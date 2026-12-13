@@ -33,7 +33,7 @@ from support import scaled_time_bound
 from agentic_hil import httpserver, runlifecycle, serverusers
 from agentic_hil.benchjobs import open_bench_job_service
 from agentic_hil.config import load_authoritative_config
-from agentic_hil.httpapi import JobService, ServerSettings, UserCredentials
+from agentic_hil.httpapi import Caller, JobService, ServerSettings, UserCredentials
 from agentic_hil.jobstore import TERMINAL_JOB_STATES
 from agentic_hil.report import canonical_run_report_path
 from agentic_hil.serverjobs import run_job
@@ -49,6 +49,10 @@ LOG_BYTES = b'{"event": "fixture", "time": "2026-01-01T00:00:00Z"}\n'
 # not a bound: it decides how soon a worker's end is seen, never an outcome.
 RECONCILE_INTERVAL_S = 0.02
 TERMINAL = frozenset(TERMINAL_JOB_STATES)
+# The caller a test's own waits read a job through: an admin, so a wait sees a job whatever its owner (#1060).
+OBSERVER = Caller(principal="observer", rights=serverusers.UserRights(roles=frozenset({"admin"})))
+# The verified principal a fake worker's attempt runs for (#1060).
+WORKER_PRINCIPAL = "alice"
 
 
 @dataclass
@@ -188,6 +192,7 @@ class FakeWorkerSource:
             bench_workspace=str(bench.workspace),
             job_id=job_id,
             submitted_by="alice",
+            principal=WORKER_PRINCIPAL,
             plan_name=DEFAULT_TEST_CONFIG_PATH,
             run_handle=handle,
         )
@@ -258,12 +263,16 @@ def fixture_bench_users(bench: JobBench) -> serverusers.UsersFile:
 @contextmanager
 def serving(
     service: JobService, settings: ServerSettings | None = None, *, users: UserCredentials | None = None,
+    bench: Any = None, bench_reads: Any = None,
 ) -> Iterator[ThreadingHTTPServer]:
     """The real listener in front of `service`, on 127.0.0.1 and a port the kernel chose.
 
-    Requests are checked against `users`, which defaults to the fixture user's token."""
+    Requests are checked against `users`, which defaults to the fixture user's token. `bench` and
+    `bench_reads` are the bench view and the MCP reads of the same bench, when a test reads them (#1060)."""
     credentials = FixtureUsers() if users is None else users
-    server = httpserver.create_http_server(settings or short_settings(), service, users=credentials)
+    server = httpserver.create_http_server(
+        settings or short_settings(), service, bench=bench, bench_reads=bench_reads, users=credentials,
+    )
     record_handler_errors(server)
     worker = Thread(target=lambda: server.serve_forever(poll_interval=0.01), daemon=True)
     worker.start()
@@ -283,13 +292,13 @@ def wait_for_state(service: JobService, job_id: str, states: Iterable[str]) -> J
     """The job's status once its state is one of `states`, followed by revision, never by sleeping."""
     wanted = frozenset(states)
     deadline = time.monotonic() + scaled_time_bound(30)
-    snapshot = service.status(job_id)
+    snapshot = service.status(job_id, caller=OBSERVER)
     while snapshot.status["state"] not in wanted:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise AssertionError(f"{job_id} stayed {snapshot.status['state']} and never reached one of {sorted(wanted)}")
-        changed = service.wait_for_revision(job_id, after_revision=snapshot.revision, timeout_s=remaining)
-        snapshot = changed if changed is not None else service.status(job_id)
+        changed = service.wait_for_revision(job_id, after_revision=snapshot.revision, timeout_s=remaining, caller=OBSERVER)
+        snapshot = changed if changed is not None else service.status(job_id, caller=OBSERVER)
     return snapshot.status
 
 
