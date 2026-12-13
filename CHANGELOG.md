@@ -6,6 +6,8 @@ The format is based on Keep a Changelog, and this project follows Semantic Versi
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-13
+
 ### Added
 
 - Preserve four GDB/MI stop records for two HardFault scenarios captured with `arm-none-eabi-gdb` on the Nucleo-F446RE at the shared bench.

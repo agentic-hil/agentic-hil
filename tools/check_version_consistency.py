@@ -235,6 +235,12 @@ UNTRACKED_MENTIONS: dict[str, str] = {
     # The defmt reference decoder's lock pins gimli 0.29.0. That crate's version
     # became visible to the sweep when our release number caught up with it.
     "tests/fixtures/defmt/reference-decoder/Cargo.lock": "the locked gimli crate's version, not this project's",
+    # The plugin server's hash lock pins an rpds-py release for Python 3.10 whose
+    # number equals ours, and the SBOM lock test builds that split from the same
+    # rpds-py version. Both became
+    # visible to the sweep when our release number caught up with it.
+    "plugins/agentic-hil/server/requirements.txt": "the locked rpds-py version, not this project's",
+    "tests/test_check_sbom_lock.py": "the rpds-py version the lock split is built from, not this project's",
     # The TLS-proxy eval's proof 3 runs one published install.sh, named by its
     # release and pinned by the SHA-256 of exactly those bytes. A release stamp
     # that moved the version without the digest would make proof 3 refuse the
