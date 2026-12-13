@@ -32,7 +32,7 @@ from conftest import write_authoritative_config
 from agentic_hil.config import load_authoritative_config
 from agentic_hil.mcp import SERVER_INSTRUCTIONS, UNPROVISIONED_SERVER_INSTRUCTIONS
 from agentic_hil.stdio import DEFAULT_MAX_MESSAGE_CHARS, message_size_limit, run_stdio_server
-from agentic_hil.tools import AgenticHILToolService, UnprovisionedToolService
+from agentic_hil.tools import AgenticHILToolService, UnprovisionedToolService, listed_tools
 
 JSONRPC_INVALID_REQUEST = -32600
 
@@ -233,6 +233,32 @@ def test_a_reload_that_adds_a_can_bus_lists_its_tools_and_announces_the_change(p
     assert len(announced) == 1, sent
     assert position(sent, 3) < announced[0] < position(sent, 4), sent
     assert set(listed_names(host.reply(4))) >= CAN_TOOL_NAMES, listed_names(host.reply(4))
+
+
+def test_a_roots_answer_that_binds_a_configuration_lists_its_tools_and_announces_the_change(places: dict[str, Path]) -> None:
+    """A host that was answered the whole list is told once its roots answer binds a configuration, and before the next list."""
+    host = Host(
+        initialize(),
+        INITIALIZED,
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+        answer_roots(places["configured project"]),
+        {"jsonrpc": "2.0", "id": 3, "method": "tools/list"},
+    )
+    sent = serve(host, UnprovisionedToolService(places["home"]))
+
+    # Before the binding the server has no configuration, so the list is the whole catalogue.
+    if listed_names(host.reply(2)) != [tool["name"] for tool in listed_tools(None)]:
+        raise AssertionError("the list before the binding is not the whole catalogue")
+    announced = [index for index, message in enumerate(sent) if message.get("method") == "notifications/tools/list_changed"]
+    if len(announced) != 1:
+        raise AssertionError("the roots answer that binds a configuration does not send exactly one notifications/tools/list_changed")
+    if not (position(sent, 2) < announced[0] < position(sent, 3)):
+        raise AssertionError("notifications/tools/list_changed does not come between the list before the binding and the next list")
+    expected = [tool["name"] for tool in listed_tools(load_authoritative_config(places["configured project"]))]
+    if listed_names(host.reply(3)) != expected:
+        raise AssertionError("the list after the binding is not the list the bound configuration can use")
+    # The configuration has no CAN bus, so the list has shrunk: the oracle above is not the whole catalogue.
+    assert not (CAN_TOOL_NAMES & set(listed_names(host.reply(3)))), listed_names(host.reply(3))
 
 
 def test_a_host_that_did_not_declare_roots_is_never_asked(places: dict[str, Path]) -> None:
