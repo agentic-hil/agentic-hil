@@ -830,12 +830,11 @@ def _ended_within(pid: int, timeout_s: float) -> bool:
     return True
 
 
-@pytest.mark.skipif(os.name == "nt", reason="on POSIX the launcher replaces itself with the server; Windows keeps the child process")
+@pytest.mark.skipif(os.name == "nt", reason="POSIX-only")
 def test_a_sigterm_to_the_plugin_launcher_ends_its_server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A SIGTERM sent to the plugin's launcher ends the server process it started.
 
-    Claude Code stops a plugin's server with a signal sent to the launcher, and the server
-    may hold a device lease, so the server has to end with its launcher. The test starts the
+    The server may hold a device lease, so it must end with its launcher. The test starts the
     launcher the way the plugin's `.mcp.json` does, on a pre-made environment whose interpreter
     is a stand-in server, so no install and no network are involved. It sends SIGTERM to the
     launcher and requires that the stand-in server has ended. The stand-in is started with the
