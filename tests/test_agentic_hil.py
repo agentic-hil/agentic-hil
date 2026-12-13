@@ -11830,6 +11830,10 @@ BOARD_LISTING_CHANGE = "tools/list changes more than the probe_target, flash_fir
 # A board name too long for the 400 characters of the three descriptions.
 LONG_BOARD_NAME = "nucleo-f446re-bench-rack-number-42"
 LONG_BOARD_CONTROLLER = "stm32f446re-variant-rev-b"
+# A board name and controller of 41 characters together, inside the 38-44 window of #1069. The named
+# flash_firmware description would be 404 characters, so it keeps its catalogue text; the other two name the board.
+WINDOW_BOARD_NAME = "nucleo-f446re-bench-rack-42"
+WINDOW_BOARD_CONTROLLER = "stm32f446re-v2"
 TOOLS_LIST_REQUEST = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
 
 
@@ -11949,6 +11953,29 @@ def test_tools_list_names_the_configured_board_and_mcu_in_the_board_tools(tmp_pa
     for generic_listing in (placeholder, overlong):
         for name in BOARD_TOOL_PHRASES:
             assert generic_listing[name]["description"] == catalogue[name]["description"], name
+
+
+def test_tools_list_falls_back_for_each_board_tool_on_its_own(tmp_path: Path) -> None:
+    catalogue = {tool["name"]: tool for tool in MCP_TOOLS}
+    combined = len(WINDOW_BOARD_NAME) + len(WINDOW_BOARD_CONTROLLER)
+    assert 38 <= combined <= 44, combined
+    path = name_the_board(write_config(tmp_path / "window", com_ports_yaml=ONE_PORT_YAML), WINDOW_BOARD_NAME, WINDOW_BOARD_CONTROLLER)
+    listed = {tool["name"]: tool for tool in listed_from_file(path)}
+    named = {
+        "probe_target": f"to the {WINDOW_BOARD_CONTROLLER} on the {WINDOW_BOARD_NAME}",
+        "reset_target": f"the {WINDOW_BOARD_CONTROLLER} on the {WINDOW_BOARD_NAME}",
+    }
+    expected = {}
+    for name, phrase in named.items():
+        generic = BOARD_TOOL_PHRASES[name][0]
+        assert catalogue[name]["description"].count(generic) == 1, name
+        expected[name] = catalogue[name]["description"].replace(generic, phrase)
+    if listed["flash_firmware"]["description"] != catalogue["flash_firmware"]["description"]:
+        raise AssertionError("tools/list does not keep flash_firmware's catalogue description at 41 characters")
+    if any(listed[name]["description"] != expected[name] for name in named):
+        raise AssertionError("tools/list does not name the configured board and MCU in probe_target and reset_target at 41 characters")
+    for tool in listed.values():
+        assert len(tool["description"]) <= 400, tool["name"]
 
 
 @pytest.mark.parametrize("plant", [pytest.param("leak", id="leak"), pytest.param("schema", id="schema")])
