@@ -307,6 +307,26 @@ def test_the_plugin_skill_gives_no_uv_cache_reason_for_a_persistent_install() ->
     assert "persistent copy" in sentence and "pinned to this release" in sentence, sentence
 
 
+def test_the_plugin_skill_names_where_the_environment_lives_in_the_persistent_install_reason() -> None:
+    """The unattended-bench sentence gives the reason for a persistent install by where the plugin's environment lives.
+
+    The plugin keeps its server's private environment in the plugin's data directory, or in
+    `~/.cache/agentic-hil/plugin` when Claude Code names none, as the plugin README states. The
+    sentence that gives the reason for a persistent install names both locations, so a reader is
+    not given a reason that points at a place the plugin does not use.
+    """
+    text = PLUGIN_SKILL.read_text(encoding="utf-8")
+    section = " ".join(_section(text, "## This plugin starts the server").split())
+    start = section.find("unattended bench")
+    sentence = ""
+    if start != -1:
+        end = section.find(". ", start)
+        sentence = section[start : end if end != -1 else len(section)]
+
+    if "plugin's data directory" not in sentence or "~/.cache/agentic-hil/plugin" not in sentence:
+        raise AssertionError("the plugin skill's unattended-bench sentence does not name where the plugin's environment lives")
+
+
 PLUGIN_LAUNCHER_VARIABLE = "AGENTIC_HIL_LAUNCHER"
 PLUGIN_LAUNCHER = "claude-code-plugin"
 USER_REGISTRATION = {"type": "stdio", "command": "/opt/agentic-hil/bin/agentic-hil", "args": ["mcp-stdio"]}

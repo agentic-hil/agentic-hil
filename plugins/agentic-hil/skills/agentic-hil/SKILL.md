@@ -474,8 +474,11 @@ registration serves the tools. That is the intended result. Do not try to make t
 plugin's server answer beside it.
 
 For an unattended bench, or a server that must not change when the plugin updates, install a
-persistent copy as the installation guide describes, pinned to this release, then
-register it. To hold the package at exactly this plugin's release instead of the latest
+persistent copy as the installation guide describes, pinned to this release, then register it,
+because the plugin's own server runs from the plugin folder, with its dependencies in a private
+environment in the plugin's data directory, or in `~/.cache/agentic-hil/plugin` when Claude Code
+names none, and a start that finds that environment gone rebuilds it from pypi.org, which a
+separately installed copy does not depend on. To hold the package at exactly this plugin's release instead of the latest
 one, install that version first:
 
 ```bash
