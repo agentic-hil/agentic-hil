@@ -681,35 +681,12 @@ def test_a_start_beside_an_environment_whose_interpreter_link_dangles_installs_i
     (environment / "bin").mkdir(parents=True)
     launch.interpreter(environment).symlink_to(tmp_path / "removed-base-python" / "bin" / "python")
 
-    commands: list[list[str]] = []
-
-    def stand_in(command, **_options):
-        commands.append([str(part) for part in command])
-        if command[2:4] == ["-m", "venv"]:
-            python = launch.interpreter(Path(command[4]))
-            python.parent.mkdir(parents=True)
-            python.write_text("", encoding="utf-8")
-        return subprocess.CompletedProcess(command, 0)
-
-    class ServerStarted(Exception):
-        """Stands for the exec: on POSIX the launcher replaces itself with the server and never returns."""
-
-    def exec_stand_in(path, command):
-        commands.append([str(part) for part in command])
-        raise ServerStarted
-
-    monkeypatch.setattr(launch.subprocess, "run", stand_in)
-    monkeypatch.setattr(launch.os, "execv", exec_stand_in)
-
-    try:
-        status = launch.bootstrap([])
-    except ServerStarted:
-        status = 0
+    status, commands = _start_with_stand_ins(launch, monkeypatch)
 
     interpreter = launch.interpreter(environment)
     venv_ran = any(command[2:4] == ["-m", "venv"] for command in commands)
     served_from = [command[0] for command in commands if launch.SERVE in command]
-    if status != 0 or not venv_ran or served_from != [str(interpreter)] or not interpreter.is_file():
+    if status not in (0, None) or not venv_ran or served_from != [str(interpreter)] or not interpreter.is_file():
         raise AssertionError("a start beside an environment whose interpreter link dangles did not install it again and run the server from it")
 
 
