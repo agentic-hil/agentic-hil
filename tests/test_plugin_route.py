@@ -795,7 +795,7 @@ def test_the_plugin_readme_check_rejects_a_changed_first_start_prerequisite(
     changed = section.replace(prerequisite, replacement, 1)
     assert changed != section
     if prerequisite == "pypi.org":
-        assert "pypi.org" in changed, "the variant lost the network-access mention"
+        assert changed.count("pypi.org") == section.count("pypi.org") - 1 > 0, "the variant lost the network-access mention"
     with pytest.raises(AssertionError, match=re.escape(prerequisite)):
         _check_plugin_readme_first_start(text.replace(section, changed, 1))
 
