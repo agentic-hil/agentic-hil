@@ -74,6 +74,26 @@ address clients reach the server at behind a reverse proxy that terminates TLS i
 front of a loopback listener, and the links the server generates use it. It
 carries no userinfo, query or fragment, and anything else is refused at load.
 
+The users are not in this file. Every request needs the `Authorization: Bearer`
+token of a bench user, and `agentic-hil server token add <user>` on the bench
+machine issues one: it prints the token once and writes only its SHA-256 digest
+to the users file, `<state_root>/server/users.yaml`. That file is owner-only and
+must lie outside every workspace and `job_root`; the command refuses a location
+that does not. Re-issuing a user's token replaces that user's old one and keeps the
+rest of the file, and the bench reads the file on every request, so no restart is
+needed for it. A re-issue rewrites the file, so YAML comments in it are not kept.
+
+```yaml
+users:
+  alice:
+    token_sha256: <the SHA-256 of alice's token, 64 hex digits>
+```
+
+A file other accounts can read, or one that is not a users document, admits no one:
+every request is answered `unauthorized`, and the bench leaves the file as it was.
+`agentic-hil server token add` refuses to change such a file and reports it as
+`config_invalid`; for a file other accounts can read, `chmod 600` on it is the fix.
+
 The bench server enforces the limits. `max_upload_mb` bounds one request: a
 submission's plan and artifacts together, or one artifact upload.
 `max_artifact_wait_s` is how long a job waits for the artifacts its plan names
@@ -99,8 +119,9 @@ outside trusted state and must not contain the authoritative configuration.
 Preparing bytes does not invoke the artifact upload API or require its grant.
 
 Job reports and ledger lines carry `job_id`, `submitted_by` and
-`submitted_by_source: client`. The submitter is a client claim, not an identity
-verified by authentication. Incidents retain bench ownership, so bench-side
+`submitted_by_source: client`. The submitter is a client claim: the bench checks the
+caller's user token, not the name a job is submitted under, which is the client's
+`From` header. Incidents retain bench ownership, so bench-side
 `agentic-hil lease-status` and
 `agentic-hil recover --confirm-safe-state --quarantine-id <id>` use the existing
 recovery rules. Bench commands and local runs carry no job attribution.

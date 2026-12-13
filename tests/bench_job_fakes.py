@@ -27,13 +27,13 @@ from typing import Any
 
 import yaml
 from conftest import FAKE_OPENOCD, write_authoritative_config
-from httpserver_fakes import short_settings
+from httpserver_fakes import FixtureUsers, fixture_users, record_handler_errors, short_settings
 from support import scaled_time_bound
 
-from agentic_hil import httpserver, runlifecycle
+from agentic_hil import httpserver, runlifecycle, serverusers
 from agentic_hil.benchjobs import open_bench_job_service
 from agentic_hil.config import load_authoritative_config
-from agentic_hil.httpapi import JobService, ServerSettings
+from agentic_hil.httpapi import JobService, ServerSettings, UserCredentials
 from agentic_hil.jobstore import TERMINAL_JOB_STATES
 from agentic_hil.report import canonical_run_report_path
 from agentic_hil.serverjobs import run_job
@@ -250,10 +250,21 @@ def open_service(
         yield service
 
 
+def fixture_bench_users(bench: JobBench) -> serverusers.UsersFile:
+    """The users file of `bench`, written where the bench reads it: under its state root, holding the fixture user (#1058)."""
+    return fixture_users(Path(bench.config.state_root) / "server" / "users.yaml")
+
+
 @contextmanager
-def serving(service: JobService, settings: ServerSettings | None = None) -> Iterator[ThreadingHTTPServer]:
-    """The real listener in front of `service`, on 127.0.0.1 and a port the kernel chose."""
-    server = httpserver.create_http_server(settings or short_settings(), service)
+def serving(
+    service: JobService, settings: ServerSettings | None = None, *, users: UserCredentials | None = None,
+) -> Iterator[ThreadingHTTPServer]:
+    """The real listener in front of `service`, on 127.0.0.1 and a port the kernel chose.
+
+    Requests are checked against `users`, which defaults to the fixture user's token."""
+    credentials = FixtureUsers() if users is None else users
+    server = httpserver.create_http_server(settings or short_settings(), service, users=credentials)
+    record_handler_errors(server)
     worker = Thread(target=lambda: server.serve_forever(poll_interval=0.01), daemon=True)
     worker.start()
     try:

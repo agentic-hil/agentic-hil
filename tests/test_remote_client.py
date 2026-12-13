@@ -31,10 +31,10 @@ from bench_job_fakes import (
     stored_jobs,
     wait_for_state,
 )
-from httpserver_fakes import ScriptedJobService, running_http, service_error
+from httpserver_fakes import USER_TOKEN, ScriptedJobService, running_http, service_error
 
 from agentic_hil import cli
-from agentic_hil.httpapi import JobStatus
+from agentic_hil.httpapi import JobStatus, QueueSnapshot
 from agentic_hil.types import JsonObject
 
 SCRIPTED_JOB = "job-0123456789abcdef"
@@ -60,6 +60,7 @@ def client_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, name: s
     monkeypatch.chdir(client)
     monkeypatch.delenv("AGENTIC_HIL_CONFIG", raising=False)
     monkeypatch.delenv("AGENTIC_HIL_BENCH_URL", raising=False)
+    monkeypatch.setenv("AGENTIC_HIL_BENCH_TOKEN", USER_TOKEN)
     monkeypatch.setattr(cli, "load_cli_authoritative_config", refuse_configuration)
     return client
 
@@ -77,6 +78,40 @@ def token_file(client: Path, job_id: str) -> JsonObject:
     stored = json.loads((client / ".agentic-hil" / "remote" / f"{job_id}.json").read_text(encoding="utf-8"))
     assert isinstance(stored, dict)
     return stored
+
+
+def test_remote_sends_the_bench_token_on_every_request_and_never_shows_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """#1058: `agentic-hil remote` sends AGENTIC_HIL_BENCH_TOKEN as the Bearer of each request, and no output shows that token."""
+    client_workspace(tmp_path, monkeypatch, plan_bytes=plan(name="remote token"), image=False)
+    service = ScriptedJobService()
+    service.script("status", JobStatus(1, {"job_id": SCRIPTED_JOB, "state": "queued"}))
+    service.script("queue", QueueSnapshot(()))
+    service.script("submit", accepted(SCRIPTED_JOB))
+    shown: list[str] = []
+    with running_http(service) as server:
+        url = f"http://127.0.0.1:{server.server_port}"
+        code, status, text = remote(capsys, "status", "--bench", url, "--job", SCRIPTED_JOB)
+        assert code == 0, status
+        shown.append(text)
+        code, queue, text = remote(capsys, "queue", "--bench", url)
+        assert code == 0, queue
+        shown.append(text)
+        code, submitted, text = remote(capsys, "submit", "--bench", url)
+        assert code == 0, submitted
+        shown.append(text)
+        assert [call.method for call in service.calls] == ["status", "queue", "submit"]
+
+        # A token the bench does not hold is refused before any job call, and the refusal shows no token either.
+        monkeypatch.setenv("AGENTIC_HIL_BENCH_TOKEN", "fixture-wrong-token")
+        code, refusal, text = remote(capsys, "status", "--bench", url, "--job", SCRIPTED_JOB)
+        assert code != 0, refusal
+        shown.append(text)
+        assert [call.method for call in service.calls] == ["status", "queue", "submit"]
+    for output in shown:
+        assert USER_TOKEN not in output
+        assert "fixture-wrong-token" not in output
 
 
 def test_submit_waits_for_the_run_and_exits_with_its_verdict(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:

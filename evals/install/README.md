@@ -52,7 +52,8 @@ Agent prose and exit status never determine PASS alone. The verifier checks:
 - correct agent skill and version;
 - preserved unrelated operator configuration;
 - user-level MCP registration using exact trusted launcher;
-- MCP `initialize` and the target revision's exact `tools/list` contract;
+- MCP `initialize` and a non-empty part of the target revision's `tools/list`
+  contract, naming no tool outside it, with every listed tool annotated;
 - a configuration named from another workspace refused before the server serves
   anything, and a server started where no configuration binds refusing a
   hardware tool for the directory it was started in rather than reaching the

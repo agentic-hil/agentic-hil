@@ -44,7 +44,7 @@ from agentic_hil import configstate, httpserver, test_reactor
 from agentic_hil.benchjobs import JobWorkerSource, JobWorkspacePreparer
 from agentic_hil.config import ConfigError, load_authoritative_config
 from agentic_hil.gdbmi import write_intel_hex_file
-from agentic_hil.httpapi import ByteRange, JobServiceError
+from agentic_hil.httpapi import JOB_TOKEN_HEADER, ByteRange, JobServiceError
 from agentic_hil.jobstore import Job, JobStore
 from agentic_hil.knowledge import ERROR_CATALOGUE, lookup_remedy, remediation_fields
 from agentic_hil.report import canonical_run_report_path
@@ -125,7 +125,7 @@ def test_a_foreign_token_or_none_cannot_reach_another_submitters_job(tmp_path: P
         catalogue = remediation_fields("job_token_invalid")
         for method, suffix in (("DELETE", ""), ("GET", "/report"), ("GET", "/junit"), ("GET", "/evidence"), ("GET", "/logs/0")):
             path = f"/v1/jobs/{job_id}{suffix}"
-            foreign = request(server, method, path, headers={"Authorization": f"Bearer {foreign_token}"})
+            foreign = request(server, method, path, headers={JOB_TOKEN_HEADER: foreign_token})
             assert foreign.status == 403, (method, path, foreign)
             answered = foreign.json()
             assert answered["error_type"] == "job_token_invalid", (method, path, answered)
@@ -137,7 +137,7 @@ def test_a_foreign_token_or_none_cannot_reach_another_submitters_job(tmp_path: P
 
         # Nothing a foreign caller tried changed the job, and its own token still reads it.
         assert service.status(job_id).status["state"] == "finished"
-        mine = request(server, "GET", f"/v1/jobs/{job_id}/report", headers={"Authorization": f"Bearer {token}"})
+        mine = request(server, "GET", f"/v1/jobs/{job_id}/report", headers={JOB_TOKEN_HEADER: token})
         assert mine.status == 200, mine
         assert mine.json()["ok"] is True
 
@@ -221,7 +221,7 @@ def test_job_report_defaults_to_compact_with_header_and_verbose_pointer(tmp_path
             raise AssertionError("default job report must show one ok line per no-read step, the job header and a verbose pointer")
 
         with serving(service) as server:
-            headers = {"Authorization": f"Bearer {token}"}
+            headers = {JOB_TOKEN_HEADER: token}
             default = request(server, "GET", report_path, headers=headers)
             assert default.status == 200 and default.json() == report
             full = request(server, "GET", pointer, headers=headers)
@@ -452,7 +452,7 @@ steps:
         http_bytes = json.dumps(baseline, ensure_ascii=True).encode("utf-8")
         assert canonical.read_bytes() == canonical_bytes
         with serving(service) as server:
-            headers = {"Authorization": f"Bearer {token}"}
+            headers = {JOB_TOKEN_HEADER: token}
             response = request(server, "GET", f"/v1/jobs/{job_id}/report?verbose=1", headers=headers)
             assert response.status == 200
             assert response.body == http_bytes

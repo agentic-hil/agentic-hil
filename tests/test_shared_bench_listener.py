@@ -24,8 +24,10 @@ from conftest import write_authoritative_config
 from httpserver_fakes import (
     JOB_ID,
     JOB_PATH,
+    USER_TOKEN,
     Call,
     ScriptedJobService,
+    fixture_users,
     foreign_peer,
     multipart,
     no_cors,
@@ -51,7 +53,8 @@ def test_the_listener_settings_come_from_the_server_block(tmp_path: Path, monkey
     loopback = httpapi.load_server_settings(bench.config)
     assert loopback is not None
     assert loopback.host == "127.0.0.1"
-    server = httpserver.create_http_server(replace(loopback, port=0), ScriptedJobService())
+    users = fixture_users(Path(bench.config.state_root) / "server" / "users.yaml")
+    server = httpserver.create_http_server(replace(loopback, port=0), ScriptedJobService(), users=users)
     try:
         assert server.server_address[0] == "127.0.0.1"
     finally:
@@ -231,6 +234,7 @@ def test_a_client_verifies_the_certificate_and_hostname_of_a_tls_listener(
     """AC2 (#1057): `agentic-hil remote` verifies a TLS listener's certificate and hostname against the bench's CA, and refuses a certificate for another name."""
     files = tls_files(tmp_path)
     monkeypatch.setenv("AGENTIC_HIL_BENCH_CA_FILE", str(files.ca))
+    monkeypatch.setenv("AGENTIC_HIL_BENCH_TOKEN", USER_TOKEN)
     settings = short_settings(tls_cert_file=str(files.cert), tls_key_file=str(files.key))
     service = ScriptedJobService()
     service.script("status", JobStatus(1, {"job_id": JOB_ID, "state": "queued"}))
