@@ -83,7 +83,8 @@ BENCH_MCP_TOOLS: list[JsonObject] = [
     {
         "name": "test_reactor_status",
         "description": (
-            "State, queue position, holder and step of a job on this bench; needs no token. With wait_s it answers on "
+            "State, queue position, holder and step of one of your jobs on this bench; needs no job token. A user with the "
+            "admin role reads any job's status, and a job another user owns answers job_not_found. With wait_s it answers on "
             "the next change rather than at once, and with a progressToken each job event also arrives as "
             "notifications/progress until the job ends or wait_s has passed."
         ),
@@ -132,8 +133,9 @@ BENCH_MCP_TOOLS: list[JsonObject] = [
     {
         "name": "bench_jobs_list",
         "description": (
-            "Jobs on this bench as metadata, filtered by state, device, user or since. A job this session submitted "
-            "also carries its report_url. Reads only."
+            "Your own jobs on this bench as metadata, filtered by state, device, user or since. Only the jobs the calling "
+            "user owns are listed, whatever the user filter names, and an admin's list holds only the admin's own jobs. "
+            "A job this session submitted also carries its report_url. Reads only."
         ),
         "inputSchema": object_schema({"state": _FILTER, "device": _FILTER, "user": _FILTER, "since": _FILTER}),
     },

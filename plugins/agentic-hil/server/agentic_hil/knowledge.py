@@ -3464,7 +3464,8 @@ ERROR_CATALOGUE: dict[str, ErrorRemedy] = {
             "Read the status of your jobs for their places and estimates before choosing which to withdraw.",
         ),
         do_not=(
-            "Do not submit under another label to get round the quota. The label is how the queue keeps turns fair.",
+            "Do not submit under another label to get round the quota. It counts the verified user whose token submitted "
+            "the job, so a job under another label counts against the same quota.",
             "Do not resubmit in a loop. A rejected submission keeps no place.",
         ),
     ),

@@ -317,6 +317,13 @@ job runs under the bench's own configuration and permissions, in the bench's
 queue, exactly as one submitted with `curl` does. Artifacts reach the bench by
 upload, with the command the submission's answer gives.
 
+A job belongs to the bench user whose token submitted it. That user's job list
+shows only that user's own jobs, and only that user uploads to the job or
+withdraws it. A user with the `admin` role reads any job's status, report, JUnit
+file, evidence and logs without the job token, but cannot upload to or withdraw a
+job it does not own. Any other user who asks for the job gets `job_not_found`,
+the answer a job that does not exist gets.
+
 The listener's checks apply to `/mcp` as to every other path: the peer has to be
 on a network `allowed_networks` lists, the `Host` header has to name the
 listener or a configured hostname, and a browser `Origin` outside

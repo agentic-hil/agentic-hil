@@ -98,8 +98,8 @@ under its own policy.
   authoritative configuration exactly as a local run is, uploads are stored as
   bytes and never built, imported or executed, and the worker derives its
   policy from the bench as described above. `max_job_runtime_s` bounds how long
-  one job holds its devices, and the per-submitter queue limit bounds a queue
-  only as far as names are honest.
+  one job holds its devices, and `max_queued_jobs_per_user` counts the jobs each
+  verified user owns, whatever name each was submitted under.
 - **Who may change a job.** A job belongs to the verified user whose token
   submitted it. That user alone uploads its artifacts and withdraws it; the owner
   and an admin read its report, JUnit file, logs and evidence, and an admin does so

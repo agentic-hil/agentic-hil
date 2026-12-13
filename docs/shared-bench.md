@@ -161,14 +161,17 @@ still active. The reads grant no reservation. A job submitted after the reads
 can start at any time.
 
 Every job has an owner: the user whose bearer token submitted it. The bench
-records that verified user as the job's `principal`, and only the owner reads
-the job's status, report, JUnit file, evidence and logs, or uploads its artifacts
-and withdraws it. The name the job was submitted under is a label beside it.
+records that verified user as the job's `principal`. Only the owner uploads its
+artifacts and withdraws it. The owner and a user with the `admin` role read its
+status, report, JUnit file, evidence and logs, an admin without the job token.
+A user's job list shows only that user's own jobs, and any other user who asks
+for the job gets `job_not_found`, the answer a job that does not exist gets.
+The name the job was submitted under is a label beside it.
 `agentic-hil remote submit` sends `--user` when it is given and this machine's
 login name when it is not; a request without a `From` header, such as a bare
 `curl`, is labelled `anonymous`. The label is self-declared: nothing verifies it,
 anybody holding a token can send any name, and no name a request sends changes
-whose job it is or whose per-submitter limit it counts against. The queue shows
+whose job it is or whose `max_queued_jobs_per_user` quota it counts against. The queue shows
 each waiting job with its owner, and everyone the bench admits reads that owner
 there and in a device's recent jobs. It is the owner of a job, not a label, that
 the bench checks.
