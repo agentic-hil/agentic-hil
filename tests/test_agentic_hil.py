@@ -9329,6 +9329,66 @@ def _with_extra_row(text: str, header: str, row: str) -> str:
     return "\n".join(lines)
 
 
+def _configured_listing_section(document: str) -> str:
+    """The text under the heading that says what a configured server lists, up to the next level-two heading.
+
+    Whitespace is collapsed, so a phrase that the page wraps still reads as one phrase. Empty when the document has
+    no such heading, so each check that reads it fails on its own message.
+    """
+    heading = re.search(r"(?m)^## What a configured server lists[ \t]*$", document)
+    if heading is None:
+        return ""
+    rest = document[heading.end() :]
+    following = re.search(r"(?m)^## ", rest)
+    body = rest if following is None else rest[: following.start()]
+    return " ".join(body.split())
+
+
+def test_mcp_tools_page_says_a_configured_server_hides_the_tools_it_cannot_use() -> None:
+    """The tools page says a configured server hides the CAN, power supply and debug tools its configuration cannot use.
+
+    It also stops calling the catalogue the complete surface that every server exposes.
+    """
+    document = _repository_document(TOOL_INVENTORY_DOCUMENT)
+    section = _configured_listing_section(document)
+    hides = (
+        bool(section)
+        and re.search(r"\bhid", section, re.IGNORECASE) is not None
+        and re.search(r"\bCAN\b", section) is not None
+        and "power supply" in section.lower()
+        and "debug" in section.lower()
+    )
+
+    if "The complete tool surface Agentic HIL exposes over MCP" in " ".join(document.split()) or not hides:
+        raise AssertionError(
+            "docs/mcp-tools.md does not say that a configured server hides the CAN, power supply and debug tools its "
+            "configuration cannot use"
+        )
+
+
+def test_mcp_tools_page_says_the_board_tools_name_the_configured_board() -> None:
+    """The three tools that act on the board say they name the configured board and MCU."""
+    section = _configured_listing_section(_repository_document(TOOL_INVENTORY_DOCUMENT))
+    named = all(f"`{tool}`" in section for tool in ("probe_target", "flash_firmware", "reset_target"))
+
+    if not section or not named or "board" not in section.lower() or "mcu" not in section.lower():
+        raise AssertionError(
+            "docs/mcp-tools.md does not say that probe_target, flash_firmware and reset_target name the configured "
+            "board and MCU"
+        )
+
+
+def test_mcp_tools_page_says_the_server_announces_list_changes() -> None:
+    """The page says the server advertises tools.listChanged and sends notifications/tools/list_changed."""
+    section = _configured_listing_section(_repository_document(TOOL_INVENTORY_DOCUMENT))
+
+    if not section or "`tools.listChanged`" not in section or "`notifications/tools/list_changed`" not in section:
+        raise AssertionError(
+            "docs/mcp-tools.md does not say that the server advertises tools.listChanged and sends "
+            "notifications/tools/list_changed"
+        )
+
+
 @pytest.mark.parametrize("agent", ["claude-code", "opencode"])
 def test_register_agent_mcp_never_repoints_an_operator_owned_absolute_command(
     agent: str,
