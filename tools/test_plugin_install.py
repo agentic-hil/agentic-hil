@@ -3,9 +3,9 @@
 Usage: python tools/test_plugin_install.py --engine PATH [--output DIRECTORY]
 
 The `plugin-gate` target of evals/install/container/Dockerfile is built, then run
-offline with no credentials, host directories or hardware. The container's own report
-decides the verdict. A missing engine, a failed build or run, a timeout, and a report
-without both cases all exit non-zero. --engine takes a path, or a name on PATH such as
+offline with no credentials, host directories or hardware. A missing engine, a
+failed build or run, a timeout, a report without both cases, and failure to clean
+up the run's image all exit non-zero. --engine takes a path, or a name on PATH such as
 docker or podman. Only a docker engine is asked for its OS; podman is not.
 """
 
@@ -27,6 +27,7 @@ from evals.install.plugin_gate import REPORT_PREFIX, validate_report  # noqa: E4
 
 BUILD_TIMEOUT_S = 1800
 RUN_TIMEOUT_S = 1800
+CLEANUP_TIMEOUT_S = 60
 LOG_TAIL_LINES = 40
 
 
@@ -100,6 +101,27 @@ def run_logged(command: list[str], log: Path, timeout: int) -> None:
         raise RuntimeError(f"{' '.join(command[:2])} exited with status {result.returncode}; see {log.name}")
 
 
+def remove_run_resources(engine: Path, name: str) -> None:
+    # A missing container is normal after --rm or a failed build.
+    with suppress(OSError, subprocess.SubprocessError):
+        subprocess.run([str(engine), "rm", "--force", name], capture_output=True, timeout=CLEANUP_TIMEOUT_S, check=False)
+
+    try:
+        subprocess.run([str(engine), "image", "rm", name], capture_output=True, timeout=CLEANUP_TIMEOUT_S, check=True)
+    except (OSError, subprocess.SubprocessError) as removal_error:
+        # A failed build might never have tagged an image. Listing must succeed to establish absence.
+        try:
+            images = subprocess.run(
+                [str(engine), "image", "ls", "--format", "{{.Repository}}:{{.Tag}}"],
+                capture_output=True, text=True, errors="replace", timeout=CLEANUP_TIMEOUT_S, check=True,
+            )
+        except (OSError, subprocess.SubprocessError) as error:
+            raise RuntimeError(f"could not verify removal of image {name}: {error}") from removal_error
+        # Podman may qualify the local name with localhost/.
+        if any(reference.rsplit("/", 1)[-1] in (name, f"{name}:latest") for reference in images.stdout.splitlines()):
+            raise RuntimeError(f"could not remove image {name}: {removal_error}") from removal_error
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--engine", required=True, help="container engine: a path, or a name on PATH such as docker or podman")
@@ -118,30 +140,38 @@ def main(argv: list[str] | None = None) -> int:
     report_path.write_text(json.dumps({"ok": False, "error": "run has not completed"}) + "\n", encoding="utf-8")
 
     name = f"agentic-hil-plugin-gate-{uuid.uuid4().hex}"
-    engine: Path | None = None
     run_exited_nonzero = False
+    cleanup_error: RuntimeError | None = None
     try:
         engine = resolve_engine(arguments.engine)
         require_linux_docker(engine)
-        run_logged(
-            [str(engine), "build", "--target", "plugin-gate", "--tag", name, "--file", "evals/install/container/Dockerfile", "."],
-            output / "build.log",
-            BUILD_TIMEOUT_S,
-        )
         try:
             run_logged(
-                [
-                    str(engine), "run", "--rm", "--name", name,
-                    "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "256",
-                    name,
-                ],
-                output / "container.log",
-                RUN_TIMEOUT_S,
+                [str(engine), "build", "--target", "plugin-gate", "--tag", name, "--file", "evals/install/container/Dockerfile", "."],
+                output / "build.log",
+                BUILD_TIMEOUT_S,
             )
-        except RuntimeError:
-            run_exited_nonzero = True
-            raise
-        report = read_report(output / "container.log")
+            try:
+                run_logged(
+                    [
+                        str(engine), "run", "--rm", "--name", name,
+                        "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "256",
+                        name,
+                    ],
+                    output / "container.log",
+                    RUN_TIMEOUT_S,
+                )
+            except RuntimeError:
+                run_exited_nonzero = True
+                raise
+            report = read_report(output / "container.log")
+        finally:
+            try:
+                remove_run_resources(engine, name)
+            except RuntimeError as error:
+                cleanup_error = error
+        if cleanup_error is not None:
+            raise cleanup_error
         report_path.write_text(json.dumps({"ok": True, "engine": engine.name, "image": name, "report": report}, indent=2) + "\n", encoding="utf-8")
     except (OSError, ValueError, KeyError, AssertionError, RuntimeError, subprocess.SubprocessError) as error:
         # Only a run step of this invocation that exited non-zero has a report of its own; never an earlier run's log.
@@ -152,12 +182,9 @@ def main(argv: list[str] | None = None) -> int:
             print(render_failed_report(report, "container.log"), file=sys.stderr)
         report_path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
         print(f"Plugin install gate FAILED: {error}", file=sys.stderr)
+        if cleanup_error is not None and cleanup_error is not error:
+            print(f"Plugin install gate cleanup FAILED: {cleanup_error}", file=sys.stderr)
         return 1
-    finally:
-        # Only the uniquely named container; this also cleans up after a timeout.
-        if engine is not None:
-            with suppress(OSError, subprocess.SubprocessError):
-                subprocess.run([str(engine), "rm", "--force", name], capture_output=True, timeout=60, check=False)
 
     print(f"PASS: {len(report['cases'])} plugin install cases; report: {report_path}")
     return 0
