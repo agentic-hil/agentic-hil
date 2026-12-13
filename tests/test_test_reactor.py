@@ -12,6 +12,7 @@ import pytest
 from bench_job_fakes import TERMINAL, FakeWorkerSource, job_bench, open_service, wait_for_state
 from conftest import DEFAULT_TEST_PERMISSIONS, FAKE_GDB, FAKE_OPENOCD, write_authoritative_config, write_config
 from defmt_wire import build_elf, defmt_symbol, encode_frame, rzcobs_stream
+from httpserver_fakes import GRANTED_RIGHTS
 from parameter_rows import check_parameter_rows, parameter_rows
 from support import scaled_time_bound
 from test_flash_capture import Board, BoardBackend, BoardUart
@@ -3123,7 +3124,7 @@ steps:
   - {port_id: feedback, action: uart_close}
 """
     with open_service(bench, workers) as service:
-        submitted = service.submit(plan_bytes, {}, idempotency_key=None, submitted_by="alice")
+        submitted = service.submit(plan_bytes, {}, idempotency_key=None, submitted_by="alice", rights=GRANTED_RIGHTS)
         job_id, token = submitted["job_id"], submitted["job_token"]
         wait_for_state(service, job_id, {"running"})
         result = workers.run_prepared_job(bench, job_id)

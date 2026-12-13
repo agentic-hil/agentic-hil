@@ -37,7 +37,7 @@ from bench_job_fakes import (
     wait_for_state,
     wait_until,
 )
-from httpserver_fakes import request
+from httpserver_fakes import GRANTED_RIGHTS, request
 from support import scaled_time_bound
 
 from agentic_hil import configstate, httpserver, test_reactor
@@ -58,7 +58,7 @@ PUBLIC_JOB_FIELDS = {"job_id", "user", "plan_name", "plan_digest", "devices", "s
 
 
 def submit(service: Any, plan_bytes: bytes, user: str, *, artifacts: dict[str, bytes] | None = None, key: str | None = None) -> JsonObject:
-    return service.submit(plan_bytes, artifacts or {}, idempotency_key=key, submitted_by=user)
+    return service.submit(plan_bytes, artifacts or {}, idempotency_key=key, submitted_by=user, rights=GRANTED_RIGHTS)
 
 
 def refusal(call: Any) -> JobServiceError:
@@ -72,7 +72,7 @@ def test_submit_and_check_plan_go_through_the_real_scheduler(tmp_path: Path, mon
     bench = job_bench(tmp_path, monkeypatch)
     workers = FakeWorkerSource()
     with open_service(bench, workers) as service:
-        checked = service.check_plan(plan(name="held checked"), {}, submitted_by="alice")
+        checked = service.check_plan(plan(name="held checked"), {}, submitted_by="alice", rights=GRANTED_RIGHTS)
         assert checked["ok"] is True, checked
         assert checked["devices"] == ["dut"]
         assert checked["would_start"] is True
@@ -95,14 +95,17 @@ def test_submit_and_check_plan_go_through_the_real_scheduler(tmp_path: Path, mon
         assert token not in json.dumps(running)
 
         # A second plan for the same board is told whose job it would wait behind.
-        behind = service.check_plan(plan(name="held second"), {}, submitted_by="bob")
+        behind = service.check_plan(plan(name="held second"), {}, submitted_by="bob", rights=GRANTED_RIGHTS)
         assert behind["would_start"] is False
         assert {"device": "dut", "reason": "held", "held_by": {"job_id": job_id}} in behind["waiting_for"]
 
-        # A refused plan is refused the same way by both, and leaves no job behind.
-        refused_plan = plan(name="held refused", device="undeclared")
+        # A refused plan is refused the same way by both, and leaves no job behind. The loader refuses a
+        # zero-length delay before any device is looked at, so the refusal is the plan's own, not the rights'.
+        refused_plan = yaml.safe_dump(
+            {"version": 4, "name": "held refused", "steps": [{"action": "delay", "device": "dut", "duration_ms": 0}]}, sort_keys=False,
+        ).encode("utf-8")
         submitted_refusal = refusal(lambda: submit(service, refused_plan, "alice"))
-        checked_refusal = refusal(lambda: service.check_plan(refused_plan, {}, submitted_by="alice"))
+        checked_refusal = refusal(lambda: service.check_plan(refused_plan, {}, submitted_by="alice", rights=GRANTED_RIGHTS))
         assert "validation_error" in submitted_refusal.details
         assert checked_refusal.error_type == submitted_refusal.error_type
         assert set(stored_jobs(bench)) == {job_id}
@@ -477,14 +480,20 @@ def test_uploads_complete_a_job_that_awaits_artifacts(tmp_path: Path, monkeypatc
         assert submitted["state"] == "awaiting_artifacts", submitted
         assert submitted["missing_artifacts"] == [IMAGE_PATH]
 
-        assert refusal(lambda: service.upload_artifact(job_id, "build/other.elf", IMAGE, job_token=token)).error_type == "artifact_unreferenced"
-        assert refusal(lambda: service.upload_artifact(job_id, IMAGE_PATH, IMAGE, job_token="not-this-jobs-token")).error_type == "job_token_invalid"
-        uploaded = service.upload_artifact(job_id, IMAGE_PATH, IMAGE, job_token=token)
+        assert refusal(lambda: service.upload_artifact(
+            job_id, "build/other.elf", IMAGE, job_token=token, rights=GRANTED_RIGHTS,
+        )).error_type == "artifact_unreferenced"
+        assert refusal(lambda: service.upload_artifact(
+            job_id, IMAGE_PATH, IMAGE, job_token="not-this-jobs-token", rights=GRANTED_RIGHTS,
+        )).error_type == "job_token_invalid"
+        uploaded = service.upload_artifact(job_id, IMAGE_PATH, IMAGE, job_token=token, rights=GRANTED_RIGHTS)
         assert uploaded["path"] == IMAGE_PATH
         assert uploaded["sha256"] == hashlib.sha256(IMAGE).hexdigest()
         assert uploaded["size_bytes"] == len(IMAGE)
         assert uploaded["missing_artifacts"] == []
-        assert refusal(lambda: service.upload_artifact(job_id, IMAGE_PATH, IMAGE, job_token=token)).error_type == "artifact_already_uploaded"
+        assert refusal(lambda: service.upload_artifact(
+            job_id, IMAGE_PATH, IMAGE, job_token=token, rights=GRANTED_RIGHTS,
+        )).error_type == "artifact_already_uploaded"
 
         # The job runs on its own workspace, holding exactly the bytes that were sent.
         workspace = bench.job_root / job_id / "workspace"
@@ -508,7 +517,9 @@ def test_an_artifact_is_never_placed_over_the_jobs_plan(tmp_path: Path, monkeypa
         assert submitted["missing_artifacts"] == [placed_plan], submitted
 
         substitute = plan(name="substituted plan")
-        assert refusal(lambda: service.upload_artifact(job_id, placed_plan, substitute, job_token=token)).error_type == "job_input_invalid"
+        assert refusal(lambda: service.upload_artifact(
+            job_id, placed_plan, substitute, job_token=token, rights=GRANTED_RIGHTS,
+        )).error_type == "job_input_invalid"
         assert stored_jobs(bench)[job_id]["state"] == "rejected"
 
 
@@ -624,7 +635,9 @@ def test_artifacts_that_never_arrive_expire_the_job(tmp_path: Path, monkeypatch:
         assert report["job_id"] == job_id
         assert (report["submitted_by"], report["submitted_by_source"]) == ("alice", "client")
         assert refusal(lambda: service.withdraw(job_id, job_token=token)).error_type == "job_expired"
-        assert refusal(lambda: service.upload_artifact(job_id, IMAGE_PATH, IMAGE, job_token=token)).error_type == "job_expired"
+        assert refusal(lambda: service.upload_artifact(
+            job_id, IMAGE_PATH, IMAGE, job_token=token, rights=GRANTED_RIGHTS,
+        )).error_type == "job_expired"
         assert workers.starts == []
 
 
@@ -655,7 +668,9 @@ def test_recover_runs_outside_the_lock(tmp_path: Path, monkeypatch: pytest.Monke
         def read_and_upload() -> None:
             try:
                 status = service.status(awaiting["job_id"]).status
-                uploaded = service.upload_artifact(awaiting["job_id"], IMAGE_PATH, IMAGE, job_token=awaiting["job_token"])
+                uploaded = service.upload_artifact(
+                    awaiting["job_id"], IMAGE_PATH, IMAGE, job_token=awaiting["job_token"], rights=GRANTED_RIGHTS,
+                )
                 meanwhile.set_result((status, uploaded))
             except BaseException as error:
                 meanwhile.set_exception(error)

@@ -13,6 +13,7 @@ from ipaddress import IPv4Network
 from typing import Protocol
 
 from agentic_hil.config import ConfigError
+from agentic_hil.serverusers import UserRights
 from agentic_hil.types import AgenticHILConfig, JsonObject
 
 # The private IPv4 ranges a listener admits peers from unless `server.allowed_networks`
@@ -126,6 +127,10 @@ class UserCredentials(Protocol):
     def authenticate(self, authorization_values: list[str]) -> str | None:
         ...
 
+    def rights(self, user: str) -> UserRights:
+        """What the bench grants `user`, read when the request arrives (#1059)."""
+        ...
+
 
 class JobService(Protocol):
     """The store owns validation, artifacts, tokens, scheduling and execution.
@@ -133,19 +138,20 @@ class JobService(Protocol):
     Status dictionaries pass through unchanged. Waits must be atomic with
     revision/event observation and bounded by timeout_s. A withdrawal result
     carries started, distinguishing immediate withdrawal from cooperative stop.
+    Every admission call carries the rights of the user who sent it (#1059).
     """
 
     def submit(
         self, plan: bytes, artifacts: Mapping[str, bytes], *,
-        idempotency_key: str | None, submitted_by: str | None,
+        idempotency_key: str | None, submitted_by: str | None, rights: UserRights,
     ) -> JsonObject: ...
 
     def check_plan(
-        self, plan: bytes, artifacts: Mapping[str, bytes], *, submitted_by: str | None,
+        self, plan: bytes, artifacts: Mapping[str, bytes], *, submitted_by: str | None, rights: UserRights,
     ) -> JsonObject: ...
 
     def upload_artifact(
-        self, job_id: str, path: str, body: bytes, *, job_token: str,
+        self, job_id: str, path: str, body: bytes, *, job_token: str, rights: UserRights,
     ) -> JsonObject: ...
 
     def status(self, job_id: str) -> JobStatus: ...

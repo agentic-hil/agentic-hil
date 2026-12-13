@@ -86,6 +86,7 @@ from .jobstore import (
 )
 from .process import terminate_process_tree
 from .report import canonical_run_report_path
+from .serverusers import UserRights
 from .test_reactor import TestConfig, TestReactor, TestStep, flatten_steps, load_test_config, plan_devices
 from .types import AgenticHILConfig, JsonObject
 
@@ -442,18 +443,21 @@ class Scheduler:
 
     def submit_content(
         self, *, plan_name: str, plan: bytes, artifacts: Mapping[str, bytes], submitter_label: str,
-        max_queue_s: float | None = None, record: Mapping[str, Any] | None = None,
+        max_queue_s: float | None = None, record: Mapping[str, Any] | None = None, rights: UserRights | None = None,
     ) -> Job:
         """`submit` for a plan and artifacts handed over as bytes, as a submission over the network carries them.
 
         `record` holds fields merged into the job's record before it is first
         saved, which is how a caller keeps what it knows of the job with it.
+        `rights` is the submitting user's rights, which the plan is judged
+        against before anything is queued; None judges no user, as a local
+        submission does.
         """
-        return self._submit(plan_name, plan, artifacts, submitter_label, max_queue_s, record)
+        return self._submit(plan_name, plan, artifacts, submitter_label, max_queue_s, record, rights)
 
     def _submit(
         self, plan_name: str, plan: Path | bytes, artifacts: Mapping[str, Path] | Mapping[str, bytes],
-        submitter_label: str, max_queue_s: float | None, record: Mapping[str, Any] | None,
+        submitter_label: str, max_queue_s: float | None, record: Mapping[str, Any] | None, rights: UserRights | None = None,
     ) -> Job:
         now = self._now()
         job = self.store.create(plan_name)
@@ -483,7 +487,7 @@ class Scheduler:
             content = plan if isinstance(plan, bytes) else _read_input(plan, "plan", self.config.work_dir)
             atomic_write_bytes(job.plan_path, content)
             data["plan_digest"] = hashlib.sha256(content).hexdigest()
-            loaded = self._load_plan(data)
+            loaded = self._load_plan(data, rights)
             self._stage(data, loaded, artifacts)
             self._advance(data, loaded)
         except ConfigError as error:
@@ -502,18 +506,20 @@ class Scheduler:
         return self._provide(job_id, artifacts, submitter_label)
 
     def provide_content(
-        self, job_id: str, *, artifacts: Mapping[str, bytes], submitter_label: str,
+        self, job_id: str, *, artifacts: Mapping[str, bytes], submitter_label: str, rights: UserRights | None = None,
     ) -> Job:
-        """`provide_artifacts` for artifacts handed over as bytes."""
-        return self._provide(job_id, artifacts, submitter_label)
+        """`provide_artifacts` for artifacts handed over as bytes. `rights` are the uploading user's, judged again as the plan is admitted (#1059)."""
+        return self._provide(job_id, artifacts, submitter_label, rights)
 
-    def _provide(self, job_id: str, artifacts: Mapping[str, Path] | Mapping[str, bytes], submitter_label: str) -> Job:
+    def _provide(
+        self, job_id: str, artifacts: Mapping[str, Path] | Mapping[str, bytes], submitter_label: str, rights: UserRights | None = None,
+    ) -> Job:
         data = self.store.get(job_id)
         self._require_submitter(data, submitter_label)
         if data["state"] != AWAITING_ARTIFACTS:
             raise invalid_input("Only a job awaiting artifacts takes them.", {"field": "job_id", "job_id": job_id, "state": data["state"]})
         try:
-            loaded = self._load_plan(data)
+            loaded = self._load_plan(data, rights)
             self._stage(data, loaded, artifacts)
             self._advance(data, loaded)
         except ConfigError as error:
@@ -542,12 +548,15 @@ class Scheduler:
         self.store.save()
         return self.store.job(data)
 
-    def _load_plan(self, data: JsonObject) -> TestConfig:
+    def _load_plan(self, data: JsonObject, rights: UserRights | None = None) -> TestConfig:
         # The stored copy is read inside the job's own plan directory: the
         # submitted file was held to the workspace when it was read, and the
         # job root need not be inside it.
         stored = Path(str(data["plan_path"]))
         loaded = load_test_config(str(stored), str(stored.parent))
+        # Judged before the plan is planned or queued, so a refused device is refused whatever else the plan gets wrong (#1059).
+        if rights is not None:
+            rights.check_plan(loaded, self.config)
         data["plan_name"] = loaded.name
         data["lock_keys"] = list(plan_devices(self.config, loaded).lock_keys)
         data["lower_bound_s"] = plan_lower_bound_s(loaded.steps)

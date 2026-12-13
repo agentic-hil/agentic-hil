@@ -255,6 +255,7 @@ _ERROR_STATUS = {
     "admin_loopback_only": 403,
     "device_not_found": 404,
     "bench_view_unavailable": 503,
+    "forbidden_device": 403,
 }
 _ENDED_ERRORS = {"job_finished", "job_withdrawn", "job_expired", "plan_runtime_exceeded"}
 
@@ -413,10 +414,13 @@ class _JobRequestHandler(BaseHTTPRequestHandler):
         if self.command == "POST" and path in ("/v1/jobs", "/v1/plans/check"):
             plan, artifacts = self._plan()
             submitted_by = self.headers.get("From")
+            rights = self.job_server.users.rights(self.user)
             if path == "/v1/plans/check":
-                self._json(200, service.check_plan(plan, artifacts, submitted_by=submitted_by))
+                self._json(200, service.check_plan(plan, artifacts, submitted_by=submitted_by, rights=rights))
             else:
-                result = service.submit(plan, artifacts, idempotency_key=self.headers.get("Idempotency-Key"), submitted_by=submitted_by)
+                result = service.submit(
+                    plan, artifacts, idempotency_key=self.headers.get("Idempotency-Key"), submitted_by=submitted_by, rights=rights,
+                )
                 self._json(202, result, {
                     "Location": "/v1/jobs/" + quote(str(result["job_id"]), safe=""),
                     "Retry-After": str(self.job_server.settings.retry_after_s),
@@ -444,7 +448,8 @@ class _JobRequestHandler(BaseHTTPRequestHandler):
             if media_type != "application/octet-stream":
                 raise JobServiceError("unsupported_media_type", "An artifact PUT takes application/octet-stream bytes.")
             self._digest(body)
-            self._json(201, service.upload_artifact(job_id, unquote("/".join(suffix[1:])), body, job_token=token))
+            rights = self.job_server.users.rights(self.user)
+            self._json(201, service.upload_artifact(job_id, unquote("/".join(suffix[1:])), body, job_token=token, rights=rights))
         elif self.command == "GET" and suffix == ["report"]:
             verbose = parse_qs(parsed.query).get("verbose") == ["1"]
             self._json(200, service.report(job_id, job_token=self._token(), verbose=verbose))

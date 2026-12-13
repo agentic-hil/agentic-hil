@@ -89,6 +89,7 @@ from agentic_hil.report import canonical_run_report_path, compact_report, overal
 from agentic_hil.runevidence import write_run_evidence
 from agentic_hil.scheduler import QUOTA_JOB_STATES, WORKER_TERMINATE_TIMEOUT_S, RunWorkerSource, Scheduler, WorkerSource
 from agentic_hil.serverjobs import _job_config, prepare_job
+from agentic_hil.serverusers import SUBMIT_ROLE, UserRights
 from agentic_hil.test_reactor import DEFAULT_TEST_CONFIG_PATH, TestStep, load_test_config
 from agentic_hil.types import AgenticHILConfig, JsonObject
 
@@ -303,6 +304,9 @@ def _admission_refusal(data: Mapping[str, Any], retry_after_s: int, *, over_quot
             {"retry_after_s": retry_after_s},
         )
     error_type = data["error_type"]
+    if error_type == "forbidden_device":
+        # The user's rights refuse the request: one fixed refusal, with no validation marker and nothing about the inventory (#1059).
+        return JobServiceError(error_type, summary)
     validation: JsonObject = {"error_type": error_type, "summary": summary, "field": data.get("refusal_field")}
     return JobServiceError(error_type, summary, {"validation_error": validation})
 
@@ -726,7 +730,18 @@ class BenchJobService:
 
     # -- Submission --------------------------------------------------------
 
-    def submit(self, plan: bytes, artifacts: Mapping[str, bytes], *, idempotency_key: str | None, submitted_by: str | None) -> JsonObject:
+    def _check_submit_role(self, rights: UserRights) -> None:
+        """Refuse a request whose user does not hold the submit role, before the request reads or writes any job (#1059)."""
+        try:
+            rights.check_role(SUBMIT_ROLE)
+        except ConfigError as refused:
+            raise _admission_refusal(refused.to_dict(), self.settings.retry_after_s) from refused
+
+    def submit(
+        self, plan: bytes, artifacts: Mapping[str, bytes], *,
+        idempotency_key: str | None, submitted_by: str | None, rights: UserRights,
+    ) -> JsonObject:
+        self._check_submit_role(rights)
         label = submitted_by or ANONYMOUS
         scope = _digest(idempotency_key + "\0" + label) if idempotency_key else None
         with self._condition:
@@ -741,7 +756,9 @@ class BenchJobService:
             record: JsonObject = {"token_sha256": _digest(token), "revision": 0}
             if scope is not None:
                 record["idempotency_sha256"] = scope
-            job = self.scheduler.submit_content(plan_name=PLAN_NAME, plan=bytes(plan), artifacts=dict(artifacts), submitter_label=label, record=record)
+            job = self.scheduler.submit_content(
+                plan_name=PLAN_NAME, plan=bytes(plan), artifacts=dict(artifacts), submitter_label=label, record=record, rights=rights,
+            )
             data = self.store.jobs[job.job_id]
             if data["state"] == REJECTED:
                 refusal = _admission_refusal(data, self.settings.retry_after_s)
@@ -754,8 +771,11 @@ class BenchJobService:
         self._wake.set()
         return answer
 
-    def check_plan(self, plan: bytes, artifacts: Mapping[str, bytes], *, submitted_by: str | None) -> JsonObject:
+    def check_plan(
+        self, plan: bytes, artifacts: Mapping[str, bytes], *, submitted_by: str | None, rights: UserRights,
+    ) -> JsonObject:
         """The submission's admission on a throwaway queue, measured against the real one, and no job."""
+        self._check_submit_role(rights)
         label = submitted_by or ANONYMOUS
         with self._condition:
             open_jobs = sum(1 for data in self.store.jobs.values() if data.get("submitter_label") == label and data["state"] in QUOTA_JOB_STATES)
@@ -766,7 +786,9 @@ class BenchJobService:
         try:
             bench = replace(self.config, server=replace(server, job_root=str(root)))
             throwaway = Scheduler(bench, replace(self.scheduler.settings, job_root=root), workspace_preparer=JobWorkspacePreparer(bench))
-            job = throwaway.submit_content(plan_name=PLAN_NAME, plan=bytes(plan), artifacts=dict(artifacts), submitter_label=label)
+            job = throwaway.submit_content(
+                plan_name=PLAN_NAME, plan=bytes(plan), artifacts=dict(artifacts), submitter_label=label, rights=rights,
+            )
             data = throwaway.store.jobs[job.job_id]
             if data["state"] == REJECTED:
                 raise _admission_refusal(data, self.settings.retry_after_s)
@@ -789,7 +811,8 @@ class BenchJobService:
         finally:
             shutil.rmtree(root, ignore_errors=True)
 
-    def upload_artifact(self, job_id: str, path: str, body: bytes, *, job_token: str) -> JsonObject:
+    def upload_artifact(self, job_id: str, path: str, body: bytes, *, job_token: str, rights: UserRights) -> JsonObject:
+        self._check_submit_role(rights)
         with self._condition:
             data = self._owned(job_id, job_token)
             staged = data.get("artifacts") or {}
@@ -801,7 +824,7 @@ class BenchJobService:
                 raise _artifact_refusal(job_id, path, uploaded=False)
             if data["state"] != AWAITING_ARTIFACTS:
                 raise _artifact_refusal(job_id, path, uploaded=True)
-            self.scheduler.provide_content(job_id, artifacts={path: bytes(body)}, submitter_label=str(data["submitter_label"]))
+            self.scheduler.provide_content(job_id, artifacts={path: bytes(body)}, submitter_label=str(data["submitter_label"]), rights=rights)
             data = self.store.jobs[job_id]
             self._publish()
             if data["state"] == REJECTED:

@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 from bench_job_fakes import TERMINAL, FakeWorkerSource, job_bench, open_service, plan, stored_jobs, wait_for_state
+from httpserver_fakes import GRANTED_RIGHTS
 
 pytestmark = pytest.mark.skipif(os.name != "nt", reason="Windows file sharing is enforced by the kernel")
 
@@ -55,7 +56,9 @@ def test_stored_jobs_reads_each_submission_after_windows_sharing_contention(tmp_
 
     with open_service(bench, FakeWorkerSource()) as service:
         for index in range(3):
-            submitted = service.submit(plan(name=f"snapshot {index}"), {}, idempotency_key=None, submitted_by="alice")
+            submitted = service.submit(
+                plan(name=f"snapshot {index}"), {}, idempotency_key=None, submitted_by="alice", rights=GRANTED_RIGHTS,
+            )
             job_id = submitted["job_id"]
             # Let the real writer finish before controlling the next sharing conflict.
             wait_for_state(service, job_id, TERMINAL)
