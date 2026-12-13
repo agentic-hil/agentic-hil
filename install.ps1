@@ -31,7 +31,7 @@ $ErrorActionPreference = 'Stop'
 # Deliberately not a capability floor either: step 4 registers the skill out of
 # whatever copy step 1 left in place, so a floor left a returning user on an old
 # package and an old skill at once.
-$Release = '0.29.0'
+$Release = '0.30.0'
 $StepTotal = 5
 
 # The PATH this run was handed, recorded before anything of ours has prepended to
@@ -695,8 +695,8 @@ function Install-UvInsteadOfPip {
 # loosening it, which is the intended failure mode. Refreshing them is a release
 # chore, written down in docs/release-strategy.md, not something an install
 # decides on the operator's machine.
-$UvInstallerVersion = '0.13.9'
-$UvInstallerSha256 = '43b64ed13b8abfcdb3bcfc6ad6a1600dec0849d9e656c18f8ad81305b5d6d4a2'
+$UvInstallerVersion = '0.13.15'
+$UvInstallerSha256 = 'ab1a3b4b52f2dd7637847cfab4e04f8d83b3b9f300e343dca89b69e1d67263ee'
 
 function Get-Sha256Hex {
     param([byte[]]$Bytes)
@@ -725,7 +725,7 @@ function Install-Uv {
     # here than on the POSIX side. This pin vouches for the installer, not for the
     # uv binaries it goes on to fetch. Astral's POSIX installer carries a SHA-256
     # per release artifact and verifies the archive it downloaded against it;
-    # their PowerShell installer, as of the pinned 0.13.9, downloads the archive
+    # their PowerShell installer, as of the pinned 0.13.15, downloads the archive
     # and unpacks it with no checksum step at all. So on Windows this pin is not a
     # belt beside their braces, it is the only integrity check between astral.sh
     # and an executed script, which is the strongest reason of all to keep it.

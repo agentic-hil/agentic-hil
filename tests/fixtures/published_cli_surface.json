@@ -1,8 +1,8 @@
 {
   "what": "The argparse command surface of the agentic-hil release the shipped CI examples pin: every subcommand, with its option strings and positional names and without help text. tests/test_ci_examples.py refuses an example that invokes a subcommand this surface does not define, and tools/record_cli_surface.py takes it.",
-  "version": "0.29.0",
-  "source": "Walked from the agentic-hil 0.29.0 source tree on its release commit with tools/record_cli_surface.py --from-tree, before the release reached the package index.",
-  "recorded_on": "2026-11-24",
+  "version": "0.30.0",
+  "source": "Walked from the agentic-hil 0.30.0 source tree on its release commit with tools/record_cli_surface.py --from-tree, before the release reached the package index.",
+  "recorded_on": "2026-12-13",
   "surface": {
     "options": [
       "--help",
@@ -145,6 +145,7 @@
       },
       "mcp-stdio": {
         "options": [
+          "--claude-code-plugin",
           "--config",
           "--help",
           "--json",
@@ -181,6 +182,7 @@
               "--into",
               "--job",
               "--json",
+              "--verbose",
               "-h"
             ],
             "positionals": [],
@@ -215,6 +217,7 @@
               "--junit-xml",
               "--plan",
               "--user",
+              "--verbose",
               "--wait",
               "-h"
             ],
@@ -285,6 +288,36 @@
         ],
         "positionals": [],
         "subcommands": {}
+      },
+      "server": {
+        "options": [
+          "--help",
+          "--json",
+          "-h"
+        ],
+        "positionals": [],
+        "subcommands": {
+          "token": {
+            "options": [
+              "--help",
+              "-h"
+            ],
+            "positionals": [],
+            "subcommands": {
+              "add": {
+                "options": [
+                  "--help",
+                  "--json",
+                  "-h"
+                ],
+                "positionals": [
+                  "user"
+                ],
+                "subcommands": {}
+              }
+            }
+          }
+        }
       },
       "setup": {
         "options": [
