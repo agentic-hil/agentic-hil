@@ -37,14 +37,14 @@ from bench_job_fakes import (
     wait_for_state,
     wait_until,
 )
-from httpserver_fakes import GRANTED_RIGHTS, request
+from httpserver_fakes import GRANTED_RIGHTS, USER, USER_TOKEN, FixtureUsers, request
 from support import scaled_time_bound
 
 from agentic_hil import configstate, httpserver, test_reactor
 from agentic_hil.benchjobs import JobWorkerSource, JobWorkspacePreparer
 from agentic_hil.config import ConfigError, load_authoritative_config
 from agentic_hil.gdbmi import write_intel_hex_file
-from agentic_hil.httpapi import JOB_TOKEN_HEADER, ByteRange, JobServiceError
+from agentic_hil.httpapi import JOB_TOKEN_HEADER, ByteRange, Caller, JobServiceError
 from agentic_hil.jobstore import Job, JobStore
 from agentic_hil.knowledge import ERROR_CATALOGUE, lookup_remedy, remediation_fields
 from agentic_hil.report import canonical_run_report_path
@@ -54,11 +54,16 @@ from agentic_hil.types import JsonObject
 
 REPO = Path(__file__).resolve().parents[1]
 # What anyone may read of anyone's job in the jobs list.
-PUBLIC_JOB_FIELDS = {"job_id", "user", "plan_name", "plan_digest", "devices", "state", "duration_s", "ok", "error_type"}
+PUBLIC_JOB_FIELDS = {"job_id", "user", "plan_name", "plan_digest", "devices", "state", "duration_s", "ok", "error_type", "principal"}
+
+
+def caller_of(user: str) -> Caller:
+    """The verified principal `user` acts as: its own name, with the submit rights the fixtures grant."""
+    return Caller(principal=user, rights=GRANTED_RIGHTS)
 
 
 def submit(service: Any, plan_bytes: bytes, user: str, *, artifacts: dict[str, bytes] | None = None, key: str | None = None) -> JsonObject:
-    return service.submit(plan_bytes, artifacts or {}, idempotency_key=key, submitted_by=user, rights=GRANTED_RIGHTS)
+    return service.submit(plan_bytes, artifacts or {}, idempotency_key=key, submitted_by=user, caller=caller_of(user))
 
 
 def refusal(call: Any) -> JobServiceError:
@@ -72,7 +77,7 @@ def test_submit_and_check_plan_go_through_the_real_scheduler(tmp_path: Path, mon
     bench = job_bench(tmp_path, monkeypatch)
     workers = FakeWorkerSource()
     with open_service(bench, workers) as service:
-        checked = service.check_plan(plan(name="held checked"), {}, submitted_by="alice", rights=GRANTED_RIGHTS)
+        checked = service.check_plan(plan(name="held checked"), {}, submitted_by="alice", caller=caller_of("alice"))
         assert checked["ok"] is True, checked
         assert checked["devices"] == ["dut"]
         assert checked["would_start"] is True
@@ -95,7 +100,7 @@ def test_submit_and_check_plan_go_through_the_real_scheduler(tmp_path: Path, mon
         assert token not in json.dumps(running)
 
         # A second plan for the same board is told whose job it would wait behind.
-        behind = service.check_plan(plan(name="held second"), {}, submitted_by="bob", rights=GRANTED_RIGHTS)
+        behind = service.check_plan(plan(name="held second"), {}, submitted_by="bob", caller=caller_of("bob"))
         assert behind["would_start"] is False
         assert {"device": "dut", "reason": "held", "held_by": {"job_id": job_id}} in behind["waiting_for"]
 
@@ -105,7 +110,7 @@ def test_submit_and_check_plan_go_through_the_real_scheduler(tmp_path: Path, mon
             {"version": 4, "name": "held refused", "steps": [{"action": "delay", "device": "dut", "duration_ms": 0}]}, sort_keys=False,
         ).encode("utf-8")
         submitted_refusal = refusal(lambda: submit(service, refused_plan, "alice"))
-        checked_refusal = refusal(lambda: service.check_plan(refused_plan, {}, submitted_by="alice", rights=GRANTED_RIGHTS))
+        checked_refusal = refusal(lambda: service.check_plan(refused_plan, {}, submitted_by="alice", caller=caller_of("alice")))
         assert "validation_error" in submitted_refusal.details
         assert checked_refusal.error_type == submitted_refusal.error_type
         assert set(stored_jobs(bench)) == {job_id}
@@ -138,8 +143,9 @@ def test_a_foreign_token_or_none_cannot_reach_another_submitters_job(tmp_path: P
             assert missing.status == 401, (method, path, missing)
             assert missing.json()["error_type"] == "job_token_missing"
 
-        # Nothing a foreign caller tried changed the job, and its own token still reads it.
-        assert service.status(job_id).status["state"] == "finished"
+        # Nothing a foreign caller tried changed the job, and its own token still reads it. The REST submissions
+        # above were made as the fixture user, so that user is the verified principal that owns the job (#1060).
+        assert service.status(job_id, caller=Caller(USER, GRANTED_RIGHTS)).status["state"] == "finished"
         mine = request(server, "GET", f"/v1/jobs/{job_id}/report", headers={JOB_TOKEN_HEADER: token})
         assert mine.status == 200, mine
         assert mine.json()["ok"] is True
@@ -156,29 +162,32 @@ def test_a_job_runs_to_its_report_junit_evidence_and_logs(tmp_path: Path, monkey
         assert final["ok"] is True
 
         # The events end with the job; an ended job has no next revision to wait for.
-        batch = service.events_after(job_id, last_event_id=None, timeout_s=scaled_time_bound(5))
+        batch = service.events_after(job_id, last_event_id=None, timeout_s=scaled_time_bound(5), caller=caller_of("alice"))
         assert batch.complete is True
         assert batch.events and batch.events[-1].status["state"] == "finished"
-        assert service.wait_for_revision(job_id, after_revision=service.status(job_id).revision, timeout_s=0.01) is None
+        alice = caller_of("alice")
+        assert service.wait_for_revision(
+            job_id, after_revision=service.status(job_id, caller=alice).revision, timeout_s=0.01, caller=alice,
+        ) is None
 
-        report = service.report(job_id, job_token=token)
+        report = service.report(job_id, job_token=token, caller=caller_of("alice"))
         assert report["ok"] is True
         assert report["name"] == "passing"
-        assert b"<testsuite" in service.junit(job_id, job_token=token)
-        evidence = service.evidence(job_id, job_token=token)
+        assert b"<testsuite" in service.junit(job_id, job_token=token, caller=caller_of("alice"))
+        evidence = service.evidence(job_id, job_token=token, caller=caller_of("alice"))
         assert evidence.media_type == "application/zip"
         assert evidence.filename == f"{job_id}-evidence.zip"
         names = zipfile.ZipFile(io.BytesIO(evidence.body)).namelist()
         assert any(name.endswith("run-summary.json") for name in names), names
 
-        whole = service.log(job_id, 0, job_token=token, byte_range=None, follow=False, timeout_s=0.0)
+        whole = service.log(job_id, 0, job_token=token, caller=caller_of("alice"), byte_range=None, follow=False, timeout_s=0.0)
         assert (whole.body, whole.first, whole.total_size, whole.complete) == (LOG_BYTES, 0, len(LOG_BYTES), True)
-        head = service.log(job_id, 0, job_token=token, byte_range=ByteRange(0, 3), follow=False, timeout_s=0.0)
+        head = service.log(job_id, 0, job_token=token, caller=caller_of("alice"), byte_range=ByteRange(0, 3), follow=False, timeout_s=0.0)
         assert head.body == LOG_BYTES[:4]
-        beyond = refusal(lambda: service.log(job_id, 0, job_token=token, byte_range=ByteRange(10_000, None), follow=False, timeout_s=0.0))
+        beyond = refusal(lambda: service.log(job_id, 0, job_token=token, caller=caller_of("alice"), byte_range=ByteRange(10_000, None), follow=False, timeout_s=0.0))
         assert beyond.error_type == "range_not_satisfiable"
         assert beyond.details["total_size"] == len(LOG_BYTES)
-        absent = refusal(lambda: service.log(job_id, 5, job_token=token, byte_range=None, follow=False, timeout_s=0.0))
+        absent = refusal(lambda: service.log(job_id, 5, job_token=token, caller=caller_of("alice"), byte_range=None, follow=False, timeout_s=0.0))
         assert absent.error_type == "job_not_found"
 
 
@@ -199,7 +208,7 @@ def test_job_report_defaults_to_compact_with_header_and_verbose_pointer(tmp_path
         workers.finish(workers.handle_of(job_id), report_fields={"steps": steps})
         wait_for_state(service, job_id, TERMINAL)
 
-        report = service.report(job_id, job_token=token)
+        report = service.report(job_id, job_token=token, caller=caller_of("alice"))
         rows = report.get("steps")
         header = {key: value for key, value in report.items() if key != "steps"}
         report_path = f"/v1/jobs/{job_id}/report"
@@ -223,7 +232,7 @@ def test_job_report_defaults_to_compact_with_header_and_verbose_pointer(tmp_path
         ):
             raise AssertionError("default job report must show one ok line per no-read step, the job header and a verbose pointer")
 
-        with serving(service) as server:
+        with serving(service, users=FixtureUsers({"alice": USER_TOKEN})) as server:
             headers = {JOB_TOKEN_HEADER: token}
             default = request(server, "GET", report_path, headers=headers)
             assert default.status == 200 and default.json() == report
@@ -270,7 +279,7 @@ steps:
         })
         wait_for_state(service, job_id, TERMINAL)
 
-        report = service.report(job_id, job_token=token)
+        report = service.report(job_id, job_token=token, caller=caller_of("alice"))
         rows = report.get("steps")
         if not (
             report.get("ok") is False
@@ -338,6 +347,7 @@ def _pre_change_readback_report(
         "job_id": job_id,
         "submitted_by": "alice",
         "submitted_by_source": "client",
+        "principal": "alice",
         "audit_ok": True,
         "config_in_force": {
             "path": str(config_path),
@@ -454,7 +464,7 @@ steps:
         canonical_bytes = (json.dumps(baseline, ensure_ascii=True, indent=2) + "\n").encode("utf-8")
         http_bytes = json.dumps(baseline, ensure_ascii=True).encode("utf-8")
         assert canonical.read_bytes() == canonical_bytes
-        with serving(service) as server:
+        with serving(service, users=FixtureUsers({"alice": USER_TOKEN})) as server:
             headers = {JOB_TOKEN_HEADER: token}
             response = request(server, "GET", f"/v1/jobs/{job_id}/report?verbose=1", headers=headers)
             assert response.status == 200
@@ -463,7 +473,7 @@ steps:
         # A later reader can still see the captured bytes if the output path is reused.
         write_intel_hex_file(workspace / "build" / "sample.hex", 0x20000120, b"\x00" * len(data), workspace=workspace)
 
-        report = service.report(job_id, job_token=token)
+        report = service.report(job_id, job_token=token, caller=caller_of("alice"))
         if not _compact_readback_matches(report.get("steps"), baseline["steps"], data[:32].hex()):
             raise AssertionError("compact rows must show UART data, decoded read and matched frame text, CAN and symbol values, and the bounded dump preview beside its output reference")
 
@@ -481,18 +491,18 @@ def test_uploads_complete_a_job_that_awaits_artifacts(tmp_path: Path, monkeypatc
         assert submitted["missing_artifacts"] == [IMAGE_PATH]
 
         assert refusal(lambda: service.upload_artifact(
-            job_id, "build/other.elf", IMAGE, job_token=token, rights=GRANTED_RIGHTS,
+            job_id, "build/other.elf", IMAGE, job_token=token, caller=caller_of("alice"),
         )).error_type == "artifact_unreferenced"
         assert refusal(lambda: service.upload_artifact(
-            job_id, IMAGE_PATH, IMAGE, job_token="not-this-jobs-token", rights=GRANTED_RIGHTS,
+            job_id, IMAGE_PATH, IMAGE, job_token="not-this-jobs-token", caller=caller_of("alice"),
         )).error_type == "job_token_invalid"
-        uploaded = service.upload_artifact(job_id, IMAGE_PATH, IMAGE, job_token=token, rights=GRANTED_RIGHTS)
+        uploaded = service.upload_artifact(job_id, IMAGE_PATH, IMAGE, job_token=token, caller=caller_of("alice"))
         assert uploaded["path"] == IMAGE_PATH
         assert uploaded["sha256"] == hashlib.sha256(IMAGE).hexdigest()
         assert uploaded["size_bytes"] == len(IMAGE)
         assert uploaded["missing_artifacts"] == []
         assert refusal(lambda: service.upload_artifact(
-            job_id, IMAGE_PATH, IMAGE, job_token=token, rights=GRANTED_RIGHTS,
+            job_id, IMAGE_PATH, IMAGE, job_token=token, caller=caller_of("alice"),
         )).error_type == "artifact_already_uploaded"
 
         # The job runs on its own workspace, holding exactly the bytes that were sent.
@@ -518,7 +528,7 @@ def test_an_artifact_is_never_placed_over_the_jobs_plan(tmp_path: Path, monkeypa
 
         substitute = plan(name="substituted plan")
         assert refusal(lambda: service.upload_artifact(
-            job_id, placed_plan, substitute, job_token=token, rights=GRANTED_RIGHTS,
+            job_id, placed_plan, substitute, job_token=token, caller=caller_of("alice"),
         )).error_type == "job_input_invalid"
         assert stored_jobs(bench)[job_id]["state"] == "rejected"
 
@@ -530,26 +540,26 @@ def test_withdraw_answers_by_the_state_the_job_is_in(tmp_path: Path, monkeypatch
         first = submit(service, plan(name="held running"), "alice")
         running_id, running_token = first["job_id"], first["job_token"]
         wait_for_state(service, running_id, {"running"})
-        assert refusal(lambda: service.report(running_id, job_token=running_token)).error_type == "job_not_ended"
+        assert refusal(lambda: service.report(running_id, job_token=running_token, caller=caller_of("alice"))).error_type == "job_not_ended"
 
         second = submit(service, plan(name="held queued"), "bob")
         queued_id, queued_token = second["job_id"], second["job_token"]
-        assert service.status(queued_id).status["state"] == "queued"
-        left = service.withdraw(queued_id, job_token=queued_token)
+        assert service.status(queued_id, caller=caller_of("bob")).status["state"] == "queued"
+        left = service.withdraw(queued_id, job_token=queued_token, caller=caller_of("bob"))
         assert left["started"] is False, left
         assert left["state"] == "withdrawn"
-        assert refusal(lambda: service.withdraw(queued_id, job_token=queued_token)).error_type == "job_withdrawn"
+        assert refusal(lambda: service.withdraw(queued_id, job_token=queued_token, caller=caller_of("bob"))).error_type == "job_withdrawn"
 
-        stopping = service.withdraw(running_id, job_token=running_token)
+        stopping = service.withdraw(running_id, job_token=running_token, caller=caller_of("alice"))
         assert stopping["started"] is True, stopping
         assert stopping["state"] == "withdrawing"
         assert wait_for_state(service, running_id, TERMINAL)["state"] == "withdrawn"
         assert workers.handle_of(running_id) in workers.stops
-        assert refusal(lambda: service.withdraw(running_id, job_token=running_token)).error_type == "job_withdrawn"
+        assert refusal(lambda: service.withdraw(running_id, job_token=running_token, caller=caller_of("alice"))).error_type == "job_withdrawn"
 
         third = submit(service, plan(name="passing", device="other"), "carol")
         assert wait_for_state(service, third["job_id"], TERMINAL)["state"] == "finished"
-        assert refusal(lambda: service.withdraw(third["job_id"], job_token=third["job_token"])).error_type == "job_finished"
+        assert refusal(lambda: service.withdraw(third["job_id"], job_token=third["job_token"], caller=caller_of("carol"))).error_type == "job_finished"
 
 
 def test_reopening_keeps_jobs_tokens_and_idempotent_replays(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -576,7 +586,7 @@ def test_reopening_keeps_jobs_tokens_and_idempotent_replays(tmp_path: Path, monk
         assert wait_for_state(reopened, first["job_id"], TERMINAL)["state"] == "worker_gone"
         assert handle in workers.stops
         # The token issued before the restart still reads the job.
-        report = reopened.report(first["job_id"], job_token=first["job_token"])
+        report = reopened.report(first["job_id"], job_token=first["job_token"], caller=caller_of("alice"))
         assert report["ok"] is False
 
 
@@ -593,11 +603,15 @@ def test_queue_jobs_device_activity_metrics_and_drain(tmp_path: Path, monkeypatc
         assert entries[0]["queue_position"] == 1
         assert {"device": "dut", "reason": "held", "held_by": {"job_id": holding}} in entries[0]["waiting_for"]
 
-        assert [job["job_id"] for job in service.jobs(state=None, device="dut", user="bob", since=None)] == [waiting]
-        listed = service.jobs(state=None, device=None, user=None, since=None)
-        assert [job["job_id"] for job in listed] == [waiting, holding]
-        assert all(set(job) <= PUBLIC_JOB_FIELDS for job in listed), listed
-        assert refusal(lambda: service.jobs(state=None, device=None, user=None, since="not a time")).error_type == "invalid_argument"
+        # Each owner lists the jobs it submitted, by a filter that names that owner (#1060).
+        bobs = service.jobs(state=None, device="dut", user="bob", since=None, caller=caller_of("bob"))
+        assert [job["job_id"] for job in bobs] == [waiting]
+        listed = service.jobs(state=None, device=None, user="alice", since=None, caller=caller_of("alice"))
+        assert [job["job_id"] for job in listed] == [holding]
+        assert all(set(job) <= PUBLIC_JOB_FIELDS for job in bobs + listed), listed
+        assert refusal(lambda: service.jobs(
+            state=None, device=None, user=None, since="not a time", caller=caller_of("alice"),
+        )).error_type == "invalid_argument"
 
         activity = service.device_activity()
         assert activity["dut"].state == "held"
@@ -610,7 +624,7 @@ def test_queue_jobs_device_activity_metrics_and_drain(tmp_path: Path, monkeypatc
         assert drained["device"] == "other"
         assert drained["drained"] is True
         parked = submit(service, plan(name="held c", device="other"), "carol")["job_id"]
-        status = service.status(parked).status
+        status = service.status(parked, caller=caller_of("carol")).status
         assert status["state"] == "queued"
         assert {"device": "other", "reason": "drained"} in status["waiting_for"]
         assert service.device_activity()["other"].drained is True
@@ -629,14 +643,14 @@ def test_artifacts_that_never_arrive_expire_the_job(tmp_path: Path, monkeypatch:
         final = wait_for_state(service, job_id, TERMINAL)
         assert final["state"] == "expired", final
         assert final["error_type"] == "artifact_missing"
-        report = service.report(job_id, job_token=token)
+        report = service.report(job_id, job_token=token, caller=caller_of("alice"))
         assert report["ok"] is False
         assert report["error_type"] == "artifact_missing"
         assert report["job_id"] == job_id
         assert (report["submitted_by"], report["submitted_by_source"]) == ("alice", "client")
-        assert refusal(lambda: service.withdraw(job_id, job_token=token)).error_type == "job_expired"
+        assert refusal(lambda: service.withdraw(job_id, job_token=token, caller=caller_of("alice"))).error_type == "job_expired"
         assert refusal(lambda: service.upload_artifact(
-            job_id, IMAGE_PATH, IMAGE, job_token=token, rights=GRANTED_RIGHTS,
+            job_id, IMAGE_PATH, IMAGE, job_token=token, caller=caller_of("alice"),
         )).error_type == "job_expired"
         assert workers.starts == []
 
@@ -667,9 +681,9 @@ def test_recover_runs_outside_the_lock(tmp_path: Path, monkeypatch: pytest.Monke
 
         def read_and_upload() -> None:
             try:
-                status = service.status(awaiting["job_id"]).status
+                status = service.status(awaiting["job_id"], caller=caller_of("alice")).status
                 uploaded = service.upload_artifact(
-                    awaiting["job_id"], IMAGE_PATH, IMAGE, job_token=awaiting["job_token"], rights=GRANTED_RIGHTS,
+                    awaiting["job_id"], IMAGE_PATH, IMAGE, job_token=awaiting["job_token"], caller=caller_of("alice"),
                 )
                 meanwhile.set_result((status, uploaded))
             except BaseException as error:
@@ -740,7 +754,7 @@ def test_the_job_worker_writes_the_self_declared_submitter_into_the_report(tmp_p
 
     A label that starts with a dash is a label too, not an option of the worker's command line."""
     bench = job_bench(tmp_path, monkeypatch)
-    source = JobWorkerSource(bench.config, submitter_of=lambda job_id: label)
+    source = JobWorkerSource(bench.config, submitter_of=lambda job_id: label, principal_of=lambda job_id: "alice")
     preparer = JobWorkspacePreparer(bench.config)
     store = JobStore(bench.job_root)
     created = store.create("testconfig.yaml")
@@ -761,6 +775,8 @@ def test_the_job_worker_writes_the_self_declared_submitter_into_the_report(tmp_p
     assert report["job_id"] == created.job_id
     assert report["submitted_by"] == label
     assert report["submitted_by_source"] == "client"
+    # The label is what the client said; the principal is who the server verified, here the job's owner (#1060).
+    assert report["principal"] == "alice"
 
 
 def test_each_harmonized_refusal_has_one_name() -> None:

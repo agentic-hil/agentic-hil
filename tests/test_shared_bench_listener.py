@@ -22,8 +22,10 @@ import yaml
 from bench_job_fakes import job_bench
 from conftest import write_authoritative_config
 from httpserver_fakes import (
+    GRANTED_RIGHTS,
     JOB_ID,
     JOB_PATH,
+    USER,
     USER_TOKEN,
     Call,
     ScriptedJobService,
@@ -41,7 +43,7 @@ from httpserver_fakes import (
 
 from agentic_hil import cli, httpapi, httpserver
 from agentic_hil.config import ConfigError, load_authoritative_config, validate_config_document
-from agentic_hil.httpapi import JobServiceError, JobStatus, ServerSettings
+from agentic_hil.httpapi import Caller, JobServiceError, JobStatus, ServerSettings
 from agentic_hil.knowledge import remediation_fields
 
 PRIVATE_RANGES = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
@@ -216,7 +218,7 @@ def test_peer_host_and_origin_checks_hold_on_a_tls_listener(tmp_path: Path) -> N
             admitted = request(server, "GET", JOB_PATH, headers={"Host": host}, context=trust)
     assert admitted.status == 200, admitted
     assert admitted.json() == public
-    assert service.calls == [Call("status", (JOB_ID,), {})]
+    assert service.calls == [Call("status", (JOB_ID,), {"caller": Caller(USER, GRANTED_RIGHTS)})]
 
 
 def remote_status(capsys: pytest.CaptureFixture[str], url: str) -> tuple[int, dict[str, Any]]:
@@ -242,7 +244,7 @@ def test_a_client_verifies_the_certificate_and_hostname_of_a_tls_listener(
         code, document = remote_status(capsys, f"https://127.0.0.1:{server.server_port}")
     assert code == 0, document
     assert document["state"] == "queued"
-    assert service.calls == [Call("status", (JOB_ID,), {})]
+    assert service.calls == [Call("status", (JOB_ID,), {"caller": Caller(USER, GRANTED_RIGHTS)})]
 
     # The same CA signed a certificate for bench.example alone, which is not the address 127.0.0.1 the client asks for.
     named = short_settings(tls_cert_file=str(files.dns_cert), tls_key_file=str(files.dns_key))

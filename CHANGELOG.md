@@ -25,6 +25,7 @@ The format is based on Keep a Changelog, and this project follows Semantic Versi
 ### Changed
 
 - A job's token travels in the `Agentic-HIL-Job-Token` header, beside the user's `Authorization: Bearer`, instead of in `Authorization`. A client that sent a job token as its bearer must send it in the new header. (#1058)
+- A job belongs to the verified user whose token submitted it. Only that user reads its results, uploads its artifacts and withdraws it; another user gets `job_not_found`, and the job list shows each user only its own jobs. Draining and recovering a device need the `admin` role from any peer, not a loopback connection, and an admin reads any job's results without its job token. The per-submitter quota and the idempotency key count the verified user, and `From`, `--user` and `user` filters are labels only. A pending job without a verified owner expires at start instead of dispatching. (#1060)
 - `tools/list` names only the tools the configured bench can use: no CAN or power supply tools without a CAN bus or power supply in the configuration, and debug session tools only while a debugger is bound and allowed to open sessions. `probe_target`, `flash_firmware` and `reset_target` name the configured board and MCU. The server advertises `tools.listChanged` and sends `notifications/tools/list_changed` when a configuration change alters the list. A server with no configuration still lists every tool. (#1056)
 
 ### Fixed

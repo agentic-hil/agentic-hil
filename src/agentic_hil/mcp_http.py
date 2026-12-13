@@ -25,7 +25,7 @@ from jsonschema import Draft202012Validator
 
 from agentic_hil import __version__
 from agentic_hil.contracts import EMPTY_OBJECT_SCHEMA, NONEMPTY_STRING, object_schema, validate_tool_arguments
-from agentic_hil.httpapi import JOB_TOKEN_HEADER, JobService, JobServiceError, McpBenchReads, ServerSettings
+from agentic_hil.httpapi import JOB_TOKEN_HEADER, Caller, JobService, JobServiceError, McpBenchReads, ServerSettings
 from agentic_hil.knowledge import remediation_fields
 from agentic_hil.mcp import (
     JSONRPC_INVALID_REQUEST,
@@ -38,7 +38,6 @@ from agentic_hil.mcp import (
     tool_result_text,
 )
 from agentic_hil.report import compact_report_lines
-from agentic_hil.serverusers import UserRights
 from agentic_hil.types import JsonObject
 
 if TYPE_CHECKING:
@@ -58,7 +57,7 @@ _PLAN = {**NONEMPTY_STRING, "description": "The test plan as YAML text, the body
 _RUN = {**NONEMPTY_STRING, "description": "The job id, the job_id of the test_reactor_run answer."}
 _JOB_TOKEN = {
     **NONEMPTY_STRING,
-    "description": "The job_token of the test_reactor_run answer. Only needed outside the MCP session that submitted the job; the links the answer names send it in the Agentic-HIL-Job-Token header.",
+    "description": "The job_token of the test_reactor_run answer. Only needed outside the MCP session that submitted the job; an admin reading results needs none. The links the answer names send it in the Agentic-HIL-Job-Token header.",
 }
 _FILTER = {**NONEMPTY_STRING, "description": "Optional filter, passed to the bench as given."}
 
@@ -84,7 +83,8 @@ BENCH_MCP_TOOLS: list[JsonObject] = [
     {
         "name": "test_reactor_status",
         "description": (
-            "State, queue position, holder and step of a job on this bench; needs no token. With wait_s it answers on "
+            "State, queue position, holder and step of one of your jobs on this bench; needs no job token. A user with the "
+            "admin role reads any job's status, and a job another user owns answers job_not_found. With wait_s it answers on "
             "the next change rather than at once, and with a progressToken each job event also arrives as "
             "notifications/progress until the job ends or wait_s has passed."
         ),
@@ -116,7 +116,7 @@ BENCH_MCP_TOOLS: list[JsonObject] = [
             "The compact report of an ended job. Set verbose to true for the full report. Includes junit_url, evidence_url "
             "and logs_url: where its JUnit, evidence "
             "and logs are fetched with the user's Authorization: Bearer and the job_token in the Agentic-HIL-Job-Token header. Outside the submitting session pass "
-            "job_token."
+            "job_token, unless the user holds the admin role, which reads any job's results without one. A job another user owns answers job_not_found."
         ),
         "inputSchema": object_schema({"run": _RUN, "job_token": _JOB_TOKEN, "verbose": {"type": "boolean"}}, required=["run"]),
     },
@@ -133,8 +133,9 @@ BENCH_MCP_TOOLS: list[JsonObject] = [
     {
         "name": "bench_jobs_list",
         "description": (
-            "Jobs on this bench as metadata, filtered by state, device, user or since. A job this session submitted "
-            "also carries its report_url. Reads only."
+            "Your own jobs on this bench as metadata, filtered by state, device, user or since. Only the jobs the calling "
+            "user owns are listed, whatever the user filter names, and an admin's list holds only the admin's own jobs. "
+            "A job this session submitted also carries its report_url. Reads only."
         ),
         "inputSchema": object_schema({"state": _FILTER, "device": _FILTER, "user": _FILTER, "since": _FILTER}),
     },
@@ -247,11 +248,11 @@ class _McpCall:
     session: McpSession
     base_url: str
     stopping: Event
+    # Who the request is for: the session's verified user and the rights the bench grants that user (#1059, #1060).
+    caller: Caller
     progress_token: str | int | None = None
     emit: Callable[[JsonObject], None] | None = None
     keep_alive: Callable[[], None] | None = None
-    # What the bench grants the session's user, which the admission tools pass on (#1059).
-    rights: UserRights = field(default_factory=UserRights)
 
 
 def handle(handler: _JobRequestHandler) -> None:
@@ -290,8 +291,7 @@ def _post(handler: _JobRequestHandler, endpoint: McpEndpoint) -> None:
         # A response to a request this server never sends is accepted like a notification.
         handler._respond(202)
         return
-    rights = handler.job_server.users.rights(handler.user)
-    call = _McpCall(endpoint, known[1], _base_url(handler), handler.job_server.stopping, rights=rights)
+    call = _McpCall(endpoint, known[1], _base_url(handler), handler.job_server.stopping, caller=_caller(handler))
     token = _progress_token(message)
     if token is not None:
         _stream(handler, message, call, token)
@@ -305,7 +305,7 @@ def _post(handler: _JobRequestHandler, endpoint: McpEndpoint) -> None:
 
 def _initialize(handler: _JobRequestHandler, endpoint: McpEndpoint, message: JsonObject) -> None:
     session_id, session = endpoint.open(handler.user)
-    call = _McpCall(endpoint, session, _base_url(handler), handler.job_server.stopping)
+    call = _McpCall(endpoint, session, _base_url(handler), handler.job_server.stopping, caller=_caller(handler))
     response = handle_single_mcp_message(message, call, _dispatch)
     if response is None or "result" not in response:
         endpoint.end(session_id)
@@ -458,6 +458,13 @@ def _job_token(call: _McpCall, run: str, arguments: JsonObject) -> str:
     )
 
 
+def _read_job_token(call: _McpCall, run: str, arguments: JsonObject) -> str | None:
+    """The job token a result read names: an admin reads a job's results with none, anyone else must name one (#1060)."""
+    if call.caller.admin and not isinstance(arguments.get("job_token"), str) and call.session.token_for(run) is None:
+        return None
+    return _job_token(call, run, arguments)
+
+
 def _reads(call: _McpCall, name: str) -> McpBenchReads:
     reads = call.endpoint.bench_reads
     if reads is None:
@@ -477,13 +484,18 @@ def _plan(arguments: JsonObject) -> bytes:
     return str(arguments["plan"]).encode("utf-8")
 
 
+def _caller(handler: _JobRequestHandler) -> Caller:
+    """The caller of this request: the user the bearer credential named, and that user's rights (#1060)."""
+    return Caller(handler.user, handler.job_server.users.rights(handler.user))
+
+
 def _check(arguments: JsonObject, call: _McpCall) -> JsonObject:
-    return call.endpoint.service.check_plan(_plan(arguments), {}, submitted_by=call.session.client_name, rights=call.rights)
+    return call.endpoint.service.check_plan(_plan(arguments), {}, submitted_by=call.session.client_name, caller=call.caller)
 
 
 def _run(arguments: JsonObject, call: _McpCall) -> JsonObject:
     submitted = call.endpoint.service.submit(
-        _plan(arguments), {}, idempotency_key=None, submitted_by=call.session.client_name, rights=call.rights,
+        _plan(arguments), {}, idempotency_key=None, submitted_by=call.session.client_name, caller=call.caller,
     )
     job_id, token, missing = submitted.get("job_id"), submitted.get("job_token"), submitted.get("missing_artifacts")
     uploads: list[JsonObject] = []
@@ -510,13 +522,13 @@ def _upload_command(path: str, job_token: str, url: str) -> str:
 def _status(arguments: JsonObject, call: _McpCall) -> JsonObject:
     run = str(arguments["run"])
     service = call.endpoint.service
-    snapshot = service.status(run)
+    snapshot = service.status(run, caller=call.caller)
     wait_s = min(float(arguments.get("wait_s") or 0), 60.0, call.endpoint.settings.prefer_wait_cap_s)
     if wait_s <= 0:
         return snapshot.status
     if call.emit is not None:
         return _follow(run, wait_s, call)
-    changed = service.wait_for_revision(run, after_revision=snapshot.revision, timeout_s=wait_s)
+    changed = service.wait_for_revision(run, after_revision=snapshot.revision, timeout_s=wait_s, caller=call.caller)
     return (changed or snapshot).status
 
 
@@ -530,7 +542,9 @@ def _follow(run: str, wait_s: float, call: _McpCall) -> JsonObject:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             break
-        batch = service.events_after(run, last_event_id=cursor, timeout_s=min(remaining, call.endpoint.settings.sse_keepalive_s))
+        batch = service.events_after(
+            run, last_event_id=cursor, timeout_s=min(remaining, call.endpoint.settings.sse_keepalive_s), caller=call.caller,
+        )
         for event in batch.events:
             progress += 1
             params: JsonObject = {"progressToken": call.progress_token, "progress": progress}
@@ -544,17 +558,19 @@ def _follow(run: str, wait_s: float, call: _McpCall) -> JsonObject:
             break
         if not batch.events and call.keep_alive is not None:
             call.keep_alive()
-    return service.status(run).status
+    return service.status(run, caller=call.caller).status
 
 
 def _withdraw(arguments: JsonObject, call: _McpCall) -> JsonObject:
     run = str(arguments["run"])
-    return call.endpoint.service.withdraw(run, job_token=_job_token(call, run, arguments))
+    return call.endpoint.service.withdraw(run, job_token=_job_token(call, run, arguments), caller=call.caller)
 
 
 def _report(arguments: JsonObject, call: _McpCall) -> JsonObject:
     run = str(arguments["run"])
-    report = call.endpoint.service.report(run, job_token=_job_token(call, run, arguments), verbose=arguments.get("verbose", False))
+    report = call.endpoint.service.report(
+        run, job_token=_read_job_token(call, run, arguments), verbose=arguments.get("verbose", False), caller=call.caller,
+    )
     job = _job_url(call, run)
     return {"job_id": run, "report": report, "junit_url": f"{job}/junit", "evidence_url": f"{job}/evidence", "logs_url": f"{job}/logs/{{n}}"}
 
@@ -562,6 +578,7 @@ def _report(arguments: JsonObject, call: _McpCall) -> JsonObject:
 def _jobs_list(arguments: JsonObject, call: _McpCall) -> JsonObject:
     listed = _reads(call, "bench_jobs_list").bench_jobs_list(
         state=arguments.get("state"), device=arguments.get("device"), user=arguments.get("user"), since=arguments.get("since"),
+        caller=call.caller,
     )
     jobs = listed.get("jobs")
     if not isinstance(jobs, list):

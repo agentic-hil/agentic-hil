@@ -24,6 +24,7 @@ from test_serial_port_identity import FakePortInfo
 from test_server_jobs import (
     CLAIM,
     PLAN_NAME,
+    PRINCIPAL,
     REPO,
     _assert_attributed,
     _bench,
@@ -333,7 +334,7 @@ def _start_worker(tmp_path, bench, job, label, handle, *, mode="normal"):
     args = [
         "-m", "agentic_hil.serverjobs", "--bench-config", bench.config_path,
         "--bench-workspace", bench.work_dir, "--job-id", label,
-        "--submitted-by", CLAIM, "--plan", PLAN_NAME, "--run-handle", handle,
+        "--submitted-by", CLAIM, "--principal", PRINCIPAL, "--plan", PLAN_NAME, "--run-handle", handle,
     ]
     with _process(args, job.work_dir, environment, directory) as child:
         yield child, directory, capture
@@ -405,7 +406,7 @@ def test_esptool_flash_overlaps_f446re_and_exclusive_discovery(tmp_path, monkeyp
             with _held_in_child(tmp_path, bench, [DISCOVERY]) as (_, _, discovery_holder):
                 result = run_job(
                     bench_config_path=bench.config_path, bench_workspace=bench.work_dir,
-                    job_id="esp32s3", submitted_by=CLAIM, plan_name=PLAN_NAME,
+                    job_id="esp32s3", submitted_by=CLAIM, principal=PRINCIPAL, plan_name=PLAN_NAME,
                 )
                 assert worker.poll() is None and discovery_holder.poll() is None
                 for key in f446re_keys:

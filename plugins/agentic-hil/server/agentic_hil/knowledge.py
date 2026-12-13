@@ -791,7 +791,7 @@ ERROR_CATALOGUE: dict[str, ErrorRemedy] = {
         do_not=("Do not put the token in a URL, a query string or a command's arguments, and do not send a token that was issued to someone else.",),
     ),
     "forbidden_device": ErrorRemedy(
-        meaning="The bench's users file does not give this user what the request needs: the submit role, each device the plan reaches, or a flash the user's deny list withholds. The bench refuses a device the user may not use and a device the bench does not have in the same way, so the refusal does not say which it is.",
+        meaning="The bench's users file does not give this user what the request needs: the submit role, each device the plan reaches, or a flash the user's deny list withholds. A drain or a recover needs the admin role instead, from any peer that reaches the bench. The bench refuses a device the user may not use and a device the bench does not have in the same way, so the refusal does not say which it is.",
         remediation=(
             "Ask the bench operator whether your user holds the submit role, the devices this plan reaches, and whether a deny entry withholds flash from you.",
             "Send the plan again once the operator has granted what it needs; a plan that names only configured devices you hold is not refused for rights.",
@@ -827,6 +827,11 @@ ERROR_CATALOGUE: dict[str, ErrorRemedy] = {
         meaning="The job did not receive all required artifacts within its allowed upload time.",
         remediation=("Submit the plan again with all required artifacts available.",),
         do_not=("Do not assume a partly uploaded job held a queue position or ran.",),
+    ),
+    "principal_unverified": ErrorRemedy(
+        meaning="The job carried no verified owner, so the bench expired it before any worker could run it.",
+        remediation=("Submit the plan again while authenticated as a user this bench knows.",),
+        do_not=("Do not assume an expired job without a verified owner ran or held a queue position.",),
     ),
     "job_finished": ErrorRemedy(
         meaning="The job has already ended and cannot be withdrawn.",
@@ -891,11 +896,6 @@ ERROR_CATALOGUE: dict[str, ErrorRemedy] = {
             "Ask the operator to start the server with the read provider of the open read endpoints (#889); the job tools at /mcp work without it.",
         ),
         do_not=("Do not read the bench through direct hardware tools or a local MCP server on the bench machine instead.",),
-    ),
-    "admin_loopback_only": ErrorRemedy(
-        meaning="Draining and recovering a device are answered only to a client connected from 127.0.0.1 on the bench itself.",
-        remediation=("Send the drain or recover request from a shell on the bench machine, to the listener at 127.0.0.1.",),
-        do_not=("Do not add an X-Forwarded-For or similar header naming 127.0.0.1; only the connection's own address is read.",),
     ),
     "device_not_found": ErrorRemedy(
         meaning="The bench's authoritative configuration declares no device by this name.",
@@ -3454,18 +3454,18 @@ ERROR_CATALOGUE: dict[str, ErrorRemedy] = {
     ),
     "max_queued_jobs_per_user": ErrorRemedy(
         meaning=(
-            "This `submitter_label` already has as many jobs waiting or running as `max_queued_jobs_per_user` "
-            "allows, so the job was rejected and took no place in the queue. A job counts from the moment it is "
-            "queued until its attempt has ended, a start that is still coming up included; a job awaiting artifacts "
-            "does not count. The label is the submitter's own word for who it is (`submitter_label_source` says so), "
-            "so the quota keeps turns fair between cooperating submitters and is not a security boundary."
+            "This user already has as many jobs waiting or running as `max_queued_jobs_per_user` allows, so the job was "
+            "rejected and took no place in the queue. The quota counts the jobs this verified user owns, under whatever "
+            "label each was submitted, so a changed `From` does not raise it. A job counts from the moment it is queued "
+            "until its attempt has ended, a start that is still coming up included; a job awaiting artifacts does not count."
         ),
         remediation=(
-            "Wait for one of this label's jobs to end, or withdraw one that is no longer wanted, then submit again.",
-            "Read the status of this label's jobs for their places and estimates before choosing which to withdraw.",
+            "Wait for one of your jobs to end, or withdraw one that is no longer wanted, then submit again.",
+            "Read the status of your jobs for their places and estimates before choosing which to withdraw.",
         ),
         do_not=(
-            "Do not submit under another label to get round the quota. The label is how the queue keeps turns fair.",
+            "Do not submit under another label to get round the quota. It counts the verified user whose token submitted "
+            "the job, so a job under another label counts against the same quota.",
             "Do not resubmit in a loop. A rejected submission keeps no place.",
         ),
     ),

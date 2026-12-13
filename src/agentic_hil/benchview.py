@@ -45,7 +45,7 @@ from agentic_hil.coordination import (
 )
 from agentic_hil.debugger import DebuggerBackend, create_debugger_backend
 from agentic_hil.devices import CanDevice, DebuggerDevice, PowerSupplyDevice, UartDevice
-from agentic_hil.httpapi import INVENTORY_MAX_AGE_S, DeviceActivity, JobService, JobServiceError, ServerSettings
+from agentic_hil.httpapi import INVENTORY_MAX_AGE_S, Caller, DeviceActivity, JobService, JobServiceError, ServerSettings
 from agentic_hil.httpread import public_job_record, public_queue_entry
 from agentic_hil.power_supply import supply_secrets
 from agentic_hil.redact import redact_sensitive, redact_values
@@ -76,7 +76,7 @@ _LISTABLE = _LISTED_BY_OPENING | _LISTED_FROM_INVENTORY
 _PORTS = "com_ports"
 # What a ledger line may show beside the devices it names: when, which job, what
 # was done and how it ended. Never what was sent or received, and never a summary.
-_LEDGER_FIELDS = frozenset({"time", "job_id", "tool", "event", "direction", "ok", "error_type", "side_effect_committed"})
+_LEDGER_FIELDS = frozenset({"time", "job_id", "tool", "event", "direction", "ok", "error_type", "side_effect_committed", "principal"})
 # The fields that name a device by its logical name, and those that carry the
 # digest of the image or artifact an effect put on a board.
 _LEDGER_DEVICE_FIELDS = ("debugger_id", "port_id", "bus_id", "supply_id")
@@ -563,8 +563,8 @@ class McpBenchView:
             "holds": self.view.leases().get("holds", []),
         }
 
-    def bench_jobs_list(self, *, state: str | None, device: str | None, user: str | None, since: str | None) -> JsonObject:
-        jobs = self.service.jobs(state=state, device=device, user=user, since=since)
+    def bench_jobs_list(self, *, state: str | None, device: str | None, user: str | None, since: str | None, caller: Caller) -> JsonObject:
+        jobs = self.service.jobs(state=state, device=device, user=user, since=since, caller=caller)
         return {"ok": True, "tool": "bench_jobs_list", "jobs": [public_job_record(job) for job in jobs]}
 
     def debugger_probes_list(self) -> JsonObject:

@@ -22,6 +22,7 @@ from agentic_hil.backends.gdbdebug import decode_symbol_value
 from agentic_hil.cli import build_parser, entrypoint
 from agentic_hil.config import ConfigError, load_config
 from agentic_hil.defmt import load_table
+from agentic_hil.httpapi import Caller
 from agentic_hil.knowledge import LISTEN_ONLY_MODE_ERROR, catalogue_entry, plan_format_document, plan_schema_document
 from agentic_hil.test_reactor import (
     DebuggerRunner,
@@ -3124,7 +3125,7 @@ steps:
   - {port_id: feedback, action: uart_close}
 """
     with open_service(bench, workers) as service:
-        submitted = service.submit(plan_bytes, {}, idempotency_key=None, submitted_by="alice", rights=GRANTED_RIGHTS)
+        submitted = service.submit(plan_bytes, {}, idempotency_key=None, submitted_by="alice", caller=Caller("alice", GRANTED_RIGHTS))
         job_id, token = submitted["job_id"], submitted["job_token"]
         wait_for_state(service, job_id, {"running"})
         result = workers.run_prepared_job(bench, job_id)
@@ -3132,7 +3133,7 @@ steps:
         assert result["steps"][1]["result"]["reads"] == 2
         assert wait_for_state(service, job_id, TERMINAL)["ok"] is True
 
-        report = service.report(job_id, job_token=token)
+        report = service.report(job_id, job_token=token, caller=Caller("alice", GRANTED_RIGHTS))
         lines = [row for row in report.get("steps", []) if isinstance(row, str) and "uart_expect" in row]
         if not (
             len(lines) == 1 and len(lines[0].splitlines()) == 1

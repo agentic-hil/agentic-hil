@@ -38,7 +38,7 @@ from httpserver_fakes import (
 from support import scaled_time_bound
 
 from agentic_hil import httpserver, serverusers
-from agentic_hil.httpapi import JOB_TOKEN_HEADER, JobEvent, JobEvents, JobStatus
+from agentic_hil.httpapi import JOB_TOKEN_HEADER, Caller, JobEvent, JobEvents, JobStatus
 
 YAML = {"Content-Type": "application/yaml"}
 # A job's own token, in the header a job token travels in; the Authorization bearer is the user's (#1058).
@@ -66,8 +66,8 @@ def test_plan_rejection_matches_check_without_creating_job() -> None:
                 assert "location" not in response.headers
                 assert service.published == []
             assert service.calls[-2:] == [
-                Call("submit", (PLAN, {}), {"idempotency_key": None, "submitted_by": None, "rights": GRANTED_RIGHTS}),
-                Call("check_plan", (PLAN, {}), {"submitted_by": None, "rights": GRANTED_RIGHTS}),
+                Call("submit", (PLAN, {}), {"idempotency_key": None, "submitted_by": None, "caller": Caller(USER, GRANTED_RIGHTS)}),
+                Call("check_plan", (PLAN, {}), {"submitted_by": None, "caller": Caller(USER, GRANTED_RIGHTS)}),
             ]
 
         unmapped = service_error("test_unmapped_plan_error")
@@ -88,7 +88,7 @@ def test_plan_rejection_matches_check_without_creating_job() -> None:
         assert response.status == 200
         assert response.json() == preview
         assert "location" not in response.headers
-        assert service.calls[-1] == Call("check_plan", (PLAN, {}), {"submitted_by": None, "rights": GRANTED_RIGHTS})
+        assert service.calls[-1] == Call("check_plan", (PLAN, {}), {"submitted_by": None, "caller": Caller(USER, GRANTED_RIGHTS)})
         assert service.published == []
 
 
@@ -110,16 +110,16 @@ def test_artifact_upload_completion_is_forwarded() -> None:
         assert response.headers["location"] == JOB_PATH
         assert response.headers["retry-after"] == str(settings.retry_after_s)
         assert response.json() == accepted
-        assert service.calls == [Call("submit", (PLAN, {}), {"idempotency_key": None, "submitted_by": None, "rights": GRANTED_RIGHTS})]
+        assert service.calls == [Call("submit", (PLAN, {}), {"idempotency_key": None, "submitted_by": None, "caller": Caller(USER, GRANTED_RIGHTS)})]
 
         response = request(server, "PUT", ARTIFACT_PATH, body=IMAGE, headers=JOB_HEADER)
         assert response.status == 201
-        assert service.calls[-1] == Call("upload_artifact", (JOB_ID, "build/app.elf", IMAGE), {"job_token": TOKEN, "rights": GRANTED_RIGHTS})
+        assert service.calls[-1] == Call("upload_artifact", (JOB_ID, "build/app.elf", IMAGE), {"job_token": TOKEN, "caller": Caller(USER, GRANTED_RIGHTS)})
         response = request(server, "GET", JOB_PATH)
         assert response.status == 200
         assert response.headers["etag"] == '"2"'
         assert response.json() == queued
-        assert service.calls[-1] == Call("status", (JOB_ID,), {})
+        assert service.calls[-1] == Call("status", (JOB_ID,), {"caller": Caller(USER, GRANTED_RIGHTS)})
 
 
 def test_artifact_refusals_and_digest_check() -> None:
@@ -148,7 +148,7 @@ def test_artifact_refusals_and_digest_check() -> None:
         service.script("upload_artifact", {"job_id": JOB_ID, "missing_artifacts": []}, duplicate)
         response = request(server, "PUT", ARTIFACT_PATH, body=IMAGE, headers=headers)
         assert response.status == 201
-        assert service.calls[-1] == Call("upload_artifact", (JOB_ID, "build/app.elf", IMAGE), {"job_token": TOKEN, "rights": GRANTED_RIGHTS})
+        assert service.calls[-1] == Call("upload_artifact", (JOB_ID, "build/app.elf", IMAGE), {"job_token": TOKEN, "caller": Caller(USER, GRANTED_RIGHTS)})
         response = request(server, "PUT", ARTIFACT_PATH, body=IMAGE, headers=headers)
         assert response.status == 409
         assert response.json() == duplicate.to_dict()
@@ -187,6 +187,7 @@ def test_conditional_status_and_resumable_events() -> None:
         assert waited[0].args == (JOB_ID,)
         assert waited[0].kwargs["after_revision"] == 1
         assert 0 < waited[0].kwargs["timeout_s"] <= settings.prefer_wait_cap_s
+        assert waited[0].kwargs["caller"] == Caller(USER, GRANTED_RIGHTS)
 
         unchanged = request(server, "GET", JOB_PATH, headers={"If-None-Match": '"2"', "Prefer": "wait=0"})
         assert unchanged.status == 304
@@ -231,7 +232,7 @@ def test_withdrawal_token_and_state_responses() -> None:
         response = request(server, "DELETE", JOB_PATH, headers={JOB_TOKEN_HEADER: "wrong-token"})
         assert response.status == 403
         assert response.json() == wrong.to_dict()
-        assert service.calls[-1] == Call("withdraw", (JOB_ID,), {"job_token": "wrong-token"})
+        assert service.calls[-1] == Call("withdraw", (JOB_ID,), {"job_token": "wrong-token", "caller": Caller(USER, GRANTED_RIGHTS)})
 
         queued = {"job_id": JOB_ID, "state": "withdrawn", "started": False}
         running = {"job_id": JOB_ID, "state": "withdrawing", "started": True}
@@ -242,7 +243,7 @@ def test_withdrawal_token_and_state_responses() -> None:
         response = request(server, "DELETE", JOB_PATH, headers=JOB_HEADER)
         assert response.status == 202
         assert response.json() == running
-        assert service.calls[-1] == Call("withdraw", (JOB_ID,), {"job_token": TOKEN})
+        assert service.calls[-1] == Call("withdraw", (JOB_ID,), {"job_token": TOKEN, "caller": Caller(USER, GRANTED_RIGHTS)})
 
         # The ended refusals by the transport's own set, so a name harmonized
         # with the scheduler's (#891) is the name this proves.
@@ -267,7 +268,7 @@ def test_idempotency_key_is_forwarded() -> None:
             assert response.json() == accepted
             assert response.headers["location"] == JOB_PATH
     expected = Call("submit", (PLAN, {"build/app.elf": IMAGE}), {
-        "idempotency_key": "example-repeat-key", "submitted_by": "submitter@example.invalid", "rights": GRANTED_RIGHTS,
+        "idempotency_key": "example-repeat-key", "submitted_by": "submitter@example.invalid", "caller": Caller(USER, GRANTED_RIGHTS),
     })
     assert service.calls == [expected, expected]
 
@@ -308,7 +309,7 @@ def test_origin_and_host_guard_every_endpoint() -> None:
             assert response.status == 200
             assert response.json() == public
             no_cors(response)
-    assert service.calls == [Call("status", (JOB_ID,), {}), Call("status", (JOB_ID,), {})]
+    assert service.calls == [Call("status", (JOB_ID,), {"caller": Caller(USER, GRANTED_RIGHTS)}), Call("status", (JOB_ID,), {"caller": Caller(USER, GRANTED_RIGHTS)})]
 
 
 def test_the_server_compares_digests_with_hmac_compare_digest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

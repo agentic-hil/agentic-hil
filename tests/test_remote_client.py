@@ -31,10 +31,10 @@ from bench_job_fakes import (
     stored_jobs,
     wait_for_state,
 )
-from httpserver_fakes import USER_TOKEN, ScriptedJobService, running_http, service_error
+from httpserver_fakes import GRANTED_RIGHTS, USER, USER_TOKEN, ScriptedJobService, running_http, service_error
 
 from agentic_hil import cli
-from agentic_hil.httpapi import JobStatus, QueueSnapshot
+from agentic_hil.httpapi import Caller, JobStatus, QueueSnapshot
 from agentic_hil.types import JsonObject
 
 SCRIPTED_JOB = "job-0123456789abcdef"
@@ -136,10 +136,12 @@ def test_submit_waits_for_the_run_and_exits_with_its_verdict(tmp_path: Path, mon
             assert token and token not in printed
             if os.name != "nt":
                 assert stat.S_IMODE(kept.stat().st_mode) == 0o600
-            assert service.status(job_id).status["state"] in TERMINAL
-            assert junit.read_bytes() == service.junit(job_id, job_token=token)
-            # The plan and its image went in one submission, under the login name.
-            assert stored_jobs(bench)[job_id]["submitter_label"] == "ci-runner"
+            assert service.status(job_id, caller=Caller(USER, GRANTED_RIGHTS)).status["state"] in TERMINAL
+            assert junit.read_bytes() == service.junit(job_id, job_token=token, caller=Caller(USER, GRANTED_RIGHTS))
+            # The plan and its image went in one submission, under the login name, and the verified principal owns it (#1060).
+            record = stored_jobs(bench)[job_id]
+            assert record["client_label"] == "ci-runner"
+            assert record["principal"] == USER
             assert (bench.job_root / job_id / "workspace" / IMAGE_PATH).read_bytes() == IMAGE
 
 
@@ -212,7 +214,7 @@ def test_status_queue_withdraw_and_fetch_use_the_stored_token(tmp_path: Path, mo
         assert [entry["job_id"] for entry in queue["entries"]] == [second_id]
         code, withdrawn, _ = remote(capsys, "withdraw", "--bench", url, "--job", second_id)
         assert code == 0, withdrawn
-        assert service.status(second_id).status["state"] == "withdrawn"
+        assert service.status(second_id, caller=Caller(USER, GRANTED_RIGHTS)).status["state"] == "withdrawn"
 
         # Another machine has no token for the first job, so it neither withdraws nor fetches it.
         client_workspace(tmp_path, monkeypatch, name="other-client", plan_bytes=plan(name="unused"), image=False)
@@ -220,7 +222,7 @@ def test_status_queue_withdraw_and_fetch_use_the_stored_token(tmp_path: Path, mo
             code, refused, _ = remote(capsys, *argv)
             assert code == 1, refused
             assert refused["error_type"] == "job_token_missing"
-        assert service.status(first_id).status["state"] == "running"
+        assert service.status(first_id, caller=Caller(USER, GRANTED_RIGHTS)).status["state"] == "running"
 
         workers.finish(workers.handle_of(first_id))
         assert wait_for_state(service, first_id, TERMINAL)["state"] == "finished"

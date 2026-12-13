@@ -655,6 +655,7 @@ def blocks(function: ast.FunctionDef) -> Iterator[list[ast.stmt]]:
 # `agentic_hil.benchjobs` and `agentic_hil.remote`, the 62nd and the 63rd.
 # Picotool (#917) adds a module before its first refusal is implemented.
 # The bench's users (#1058) add `agentic_hil.serverusers`, the 66th.
+# The verified principal (#1060) adds no module, so the count stays 66.
 SCANNED_MODULE_COUNT = 66
 # The power supply tools (#733) add seven, the 220th to the 226th: the six
 # `power_supply_*` refusals (`limit_exceeded`, `identity_unknown`,
@@ -687,6 +688,8 @@ SCANNED_MODULE_COUNT = 66
 # both written from `agentic_hil.httpserver`: the 263rd and the 264th.
 # The bench's bearer check (#1058) adds `unauthorized`, the 265th.
 # The bench's per-user rights (#1059) add `forbidden_device`, the 266th.
+# The verified principal (#1060) takes away `admin_loopback_only`, which `httpread._require_loopback` wrote, and
+# adds `principal_unverified`, which `benchjobs._unverified_expiry` writes: still the 266th.
 COLLECTED_TYPE_COUNT = 266
 # A producer is a type together with a function that writes it. A type many
 # functions write, such as `invalid_argument`, keeps its place among the types
@@ -794,7 +797,10 @@ COLLECTED_TYPE_COUNT = 266
 # The bench's users (#1058) add three producers, in `agentic_hil.serverusers` and
 # `agentic_hil.httpserver`, so the producer count moves by three more.
 # The bench's per-user rights (#1059) add one producer of `forbidden_device`, in `agentic_hil.serverusers`.
-PRODUCER_COUNT = 782
+# The verified principal (#1060) takes away one producer, `admin_loopback_only` in `httpread._require_loopback`, and
+# adds two: `forbidden_device` in `httpread._admin_refusal` and `principal_unverified` in `benchjobs._unverified_expiry`.
+# That is 782 - 1 + 2 = 783.
+PRODUCER_COUNT = 783
 
 
 def pin_problems(inventory: Inventory) -> list[str]:

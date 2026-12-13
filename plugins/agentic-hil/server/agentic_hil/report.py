@@ -38,9 +38,11 @@ _JOB_FIELDS: ContextVar[JsonObject | None] = ContextVar("job_report_fields", def
 
 
 @contextmanager
-def job_report_context(job_id: str, submitted_by: str) -> Iterator[None]:
-    """Attribute writes during one trusted worker invocation, never bench commands."""
-    token = _JOB_FIELDS.set({"job_id": job_id, "submitted_by": submitted_by, "submitted_by_source": "client"})
+def job_report_context(job_id: str, submitted_by: str, principal: str) -> Iterator[None]:
+    """Attribute writes during one trusted worker invocation, never bench commands, to the job and its verified principal (#1060)."""
+    token = _JOB_FIELDS.set({
+        "job_id": job_id, "submitted_by": submitted_by, "submitted_by_source": "client", "principal": principal,
+    })
     try:
         yield
     finally:
@@ -1359,6 +1361,9 @@ def compact_report(
         for field in ("tool", "submitted_by", "submitted_by_source"):
             if field in report:
                 compact[field] = report[field]
+        # The verified principal the worker stamped, so a passing report names whose job it was (#1060).
+        if "principal" in report:
+            compact["principal"] = report["principal"]
     else:
         # A refusal or a failed job keeps its evidence, including run cleanup.
         compact = {**report, **compact}

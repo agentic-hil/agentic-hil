@@ -62,7 +62,7 @@ from support import scaled_time_bound
 
 from agentic_hil import httpserver, mcp_http
 from agentic_hil.contracts import MCP_TOOLS
-from agentic_hil.httpapi import JOB_TOKEN_HEADER, JobEvent, JobEvents, JobServiceError, JobStatus
+from agentic_hil.httpapi import JOB_TOKEN_HEADER, Caller, JobEvent, JobEvents, JobServiceError, JobStatus
 
 if sys.version_info >= (3, 11):
     import tomllib
@@ -274,7 +274,7 @@ def test_check_run_upload_status_and_report_flow_in_one_session() -> None:
             headers={header: value, "Authorization": f"Bearer {USER_TOKEN}"},
         )
         assert put.status == 201
-        assert service.calls[-1] == Call("upload_artifact", (JOB_ID, "build/app.elf", IMAGE), {"job_token": TOKEN, "rights": GRANTED_RIGHTS})
+        assert service.calls[-1] == Call("upload_artifact", (JOB_ID, "build/app.elf", IMAGE), {"job_token": TOKEN, "caller": Caller(USER, GRANTED_RIGHTS)})
 
         status = mcp_call(server, session, "test_reactor_status", {"run": JOB_ID, "wait_s": 30}, request_id=3)
         assert status["structuredContent"] == {"ok": True, "tool": "test_reactor_status", **finished.status}
@@ -293,12 +293,12 @@ def test_check_run_upload_status_and_report_flow_in_one_session() -> None:
             assert TOKEN not in reported["structuredContent"][key], key
 
     assert [call.method for call in service.calls] == ["check_plan", "submit", "upload_artifact", "status", "wait_for_revision", "report"]
-    assert service.calls[0] == Call("check_plan", (PLAN, {}), {"submitted_by": MCP_CLIENT_NAME, "rights": GRANTED_RIGHTS})
+    assert service.calls[0] == Call("check_plan", (PLAN, {}), {"submitted_by": MCP_CLIENT_NAME, "caller": Caller(USER, GRANTED_RIGHTS)})
     assert service.calls[1] == Call(
-        "submit", (PLAN, {}), {"idempotency_key": None, "submitted_by": MCP_CLIENT_NAME, "rights": GRANTED_RIGHTS},
+        "submit", (PLAN, {}), {"idempotency_key": None, "submitted_by": MCP_CLIENT_NAME, "caller": Caller(USER, GRANTED_RIGHTS)},
     )
-    assert service.calls[3] == Call("status", (JOB_ID,), {})
-    assert service.calls[5] == Call("report", (JOB_ID,), {"job_token": TOKEN})
+    assert service.calls[3] == Call("status", (JOB_ID,), {"caller": Caller(USER, GRANTED_RIGHTS)})
+    assert service.calls[5] == Call("report", (JOB_ID,), {"job_token": TOKEN, "caller": Caller(USER, GRANTED_RIGHTS)})
 
 
 def test_job_report_tool_offers_compact_and_verbose_modes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -308,7 +308,7 @@ def test_job_report_tool_offers_compact_and_verbose_modes(tmp_path: Path, monkey
     with open_service(bench, workers) as service:
         endpoint = mcp_http.McpEndpoint(short_settings(), service)
         _, session = endpoint.open()
-        call = mcp_http._McpCall(endpoint, session, "http://127.0.0.1:8765", Event(), rights=GRANTED_RIGHTS)
+        call = mcp_http._McpCall(endpoint, session, "http://127.0.0.1:8765", Event(), caller=Caller(USER, GRANTED_RIGHTS))
         submitted = mcp_http._call_tool({
             "name": "test_reactor_run",
             "arguments": {"plan": plan(name="passing MCP report").decode()},
@@ -426,7 +426,7 @@ def test_withdraw_makes_the_delete_call_and_takes_a_token_outside_its_session() 
     ended = service_error("job_finished")
     service.script("submit", submission())
     service.script("withdraw", queued, running, ended, running)
-    withdrawal = Call("withdraw", (JOB_ID,), {"job_token": TOKEN})
+    withdrawal = Call("withdraw", (JOB_ID,), {"job_token": TOKEN, "caller": Caller(USER, GRANTED_RIGHTS)})
     with running_http(service) as server:
         session, _ = mcp_initialize(server)
         mcp_call(server, session, "test_reactor_run", {"plan": PLAN_TEXT})
@@ -549,7 +549,9 @@ def test_read_tools_pass_provider_content_and_mark_only_own_jobs() -> None:
         assert content["jobs"] == [{**own, "report_url": f"http://127.0.0.1:{server.server_port}{JOB_PATH}/report"}, foreign]
     assert reads.calls == [
         *(Call(name, (), {}) for name in replies),
-        Call("bench_jobs_list", (), {"state": "queued", "device": "dut", "user": None, "since": None}),
+        Call("bench_jobs_list", (), {
+            "state": "queued", "device": "dut", "user": None, "since": None, "caller": Caller(USER, GRANTED_RIGHTS),
+        }),
     ]
 
 

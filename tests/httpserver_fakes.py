@@ -26,6 +26,7 @@ from support import scaled_time_bound
 from agentic_hil import httpserver, serverusers
 from agentic_hil.httpapi import (
     ByteRange,
+    Caller,
     DeviceActivity,
     JobContent,
     JobEvents,
@@ -56,6 +57,8 @@ UNKNOWN_CREDENTIAL = "fixture-unknown-credential"
 # Every device name the bench tests route a plan to (#1059), and the rights a fixture user holds: the submit role on all of them.
 GRANTED_DEVICES = ("dut", "other", "console", "shared", "feedback", "dut_can")
 GRANTED_RIGHTS = serverusers.UserRights(roles=frozenset({"submit"}), devices=frozenset(GRANTED_DEVICES))
+# The same devices with the admin role as well: drain and recover need it, from any admitted peer (#1060).
+ADMIN_RIGHTS = serverusers.UserRights(roles=frozenset({"submit", "admin"}), devices=frozenset(GRANTED_DEVICES))
 _GRANT_DOCUMENT = {"roles": ["submit"], "devices": list(GRANTED_DEVICES)}
 
 
@@ -102,53 +105,57 @@ class ScriptedJobService:
 
     def submit(
         self, plan: bytes, artifacts: Mapping[str, bytes], *,
-        idempotency_key: str | None, submitted_by: str | None, rights: serverusers.UserRights,
+        idempotency_key: str | None, submitted_by: str | None, caller: Caller,
     ) -> JsonObject:
         return self._call(
-            "submit", plan, dict(artifacts), idempotency_key=idempotency_key, submitted_by=submitted_by, rights=rights,
+            "submit", plan, dict(artifacts), idempotency_key=idempotency_key, submitted_by=submitted_by, caller=caller,
         )
 
     def check_plan(
-        self, plan: bytes, artifacts: Mapping[str, bytes], *, submitted_by: str | None, rights: serverusers.UserRights,
+        self, plan: bytes, artifacts: Mapping[str, bytes], *, submitted_by: str | None, caller: Caller,
     ) -> JsonObject:
-        return self._call("check_plan", plan, dict(artifacts), submitted_by=submitted_by, rights=rights)
+        return self._call("check_plan", plan, dict(artifacts), submitted_by=submitted_by, caller=caller)
 
     def upload_artifact(
-        self, job_id: str, path: str, body: bytes, *, job_token: str, rights: serverusers.UserRights,
+        self, job_id: str, path: str, body: bytes, *, job_token: str, caller: Caller,
     ) -> JsonObject:
-        return self._call("upload_artifact", job_id, path, body, job_token=job_token, rights=rights)
+        return self._call("upload_artifact", job_id, path, body, job_token=job_token, caller=caller)
 
-    def status(self, job_id: str) -> JobStatus:
-        return self._call("status", job_id)
+    def status(self, job_id: str, *, caller: Caller) -> JobStatus:
+        return self._call("status", job_id, caller=caller)
 
-    def wait_for_revision(self, job_id: str, *, after_revision: int, timeout_s: float) -> JobStatus | None:
-        return self._call("wait_for_revision", job_id, after_revision=after_revision, timeout_s=timeout_s)
+    def wait_for_revision(self, job_id: str, *, after_revision: int, timeout_s: float, caller: Caller) -> JobStatus | None:
+        return self._call("wait_for_revision", job_id, after_revision=after_revision, timeout_s=timeout_s, caller=caller)
 
-    def events_after(self, job_id: str, *, last_event_id: str | None, timeout_s: float) -> JobEvents:
-        return self._call("events_after", job_id, last_event_id=last_event_id, timeout_s=timeout_s)
+    def events_after(self, job_id: str, *, last_event_id: str | None, timeout_s: float, caller: Caller) -> JobEvents:
+        return self._call("events_after", job_id, last_event_id=last_event_id, timeout_s=timeout_s, caller=caller)
 
-    def withdraw(self, job_id: str, *, job_token: str) -> JsonObject:
-        return self._call("withdraw", job_id, job_token=job_token)
+    def withdraw(self, job_id: str, *, job_token: str, caller: Caller) -> JsonObject:
+        return self._call("withdraw", job_id, job_token=job_token, caller=caller)
 
-    def report(self, job_id: str, *, job_token: str, verbose: bool = False) -> JsonObject:
+    def report(self, job_id: str, *, job_token: str | None, caller: Caller, verbose: bool = False) -> JsonObject:
         if verbose:
-            return self._call("report", job_id, job_token=job_token, verbose=True)
-        return self._call("report", job_id, job_token=job_token)
+            return self._call("report", job_id, job_token=job_token, verbose=True, caller=caller)
+        return self._call("report", job_id, job_token=job_token, caller=caller)
 
-    def junit(self, job_id: str, *, job_token: str) -> bytes:
-        return self._call("junit", job_id, job_token=job_token)
+    def junit(self, job_id: str, *, job_token: str | None, caller: Caller) -> bytes:
+        return self._call("junit", job_id, job_token=job_token, caller=caller)
 
-    def evidence(self, job_id: str, *, job_token: str) -> JobContent:
-        return self._call("evidence", job_id, job_token=job_token)
+    def evidence(self, job_id: str, *, job_token: str | None, caller: Caller) -> JobContent:
+        return self._call("evidence", job_id, job_token=job_token, caller=caller)
 
     def log(
-        self, job_id: str, n: int, *, job_token: str,
-        byte_range: ByteRange | None, follow: bool, timeout_s: float,
+        self, job_id: str, n: int, *, job_token: str | None,
+        byte_range: ByteRange | None, follow: bool, timeout_s: float, caller: Caller,
     ) -> LogRead:
-        return self._call("log", job_id, n, job_token=job_token, byte_range=byte_range, follow=follow, timeout_s=timeout_s)
+        return self._call(
+            "log", job_id, n, job_token=job_token, byte_range=byte_range, follow=follow, timeout_s=timeout_s, caller=caller,
+        )
 
-    def jobs(self, *, state: str | None, device: str | None, user: str | None, since: str | None) -> tuple[JsonObject, ...]:
-        return self._call("jobs", state=state, device=device, user=user, since=since)
+    def jobs(
+        self, *, state: str | None, device: str | None, user: str | None, since: str | None, caller: Caller,
+    ) -> tuple[JsonObject, ...]:
+        return self._call("jobs", state=state, device=device, user=user, since=since, caller=caller)
 
     def queue(self) -> QueueSnapshot:
         return self._call("queue")
@@ -244,8 +251,10 @@ class ScriptedMcpBenchReads:
     def bench_queue_status(self) -> JsonObject:
         return self._call("bench_queue_status")
 
-    def bench_jobs_list(self, *, state: str | None, device: str | None, user: str | None, since: str | None) -> JsonObject:
-        return self._call("bench_jobs_list", state=state, device=device, user=user, since=since)
+    def bench_jobs_list(
+        self, *, state: str | None, device: str | None, user: str | None, since: str | None, caller: Caller,
+    ) -> JsonObject:
+        return self._call("bench_jobs_list", state=state, device=device, user=user, since=since, caller=caller)
 
     def debugger_probes_list(self) -> JsonObject:
         return self._call("debugger_probes_list")
@@ -297,8 +306,12 @@ class Response:
 class FixtureUsers:
     """The users a test names, in memory: the Bearer of USER_TOKEN is USER, and no other credential is anyone."""
 
-    def __init__(self, tokens: Mapping[str, str] | None = None) -> None:
+    def __init__(
+        self, tokens: Mapping[str, str] | None = None, *, rights: Mapping[str, serverusers.UserRights] | None = None,
+    ) -> None:
         self.tokens = dict(tokens or {USER: USER_TOKEN})
+        # A user named here holds exactly these rights; any other named user holds the fixture grant (#1060).
+        self.granted = dict(rights or {})
 
     def authenticate(self, authorization_values: list[str]) -> str | None:
         if len(authorization_values) != 1:
@@ -310,7 +323,9 @@ class FixtureUsers:
 
     def rights(self, user: str) -> serverusers.UserRights:
         """The fixture grant for each user the fixture names, and nothing for anyone else (#1059)."""
-        return GRANTED_RIGHTS if user in self.tokens else serverusers.UserRights()
+        if user not in self.tokens:
+            return serverusers.UserRights()
+        return self.granted.get(user, GRANTED_RIGHTS)
 
 
 def write_users_file(path: Path, tokens: Mapping[str, str], *, grants: Mapping[str, Mapping[str, Any]] | None = None, **extra: Any) -> Path:
@@ -477,14 +492,17 @@ FOREIGN_PEER = "192.168.0.10"
 
 
 @contextmanager
-def running_reads(service: ScriptedJobService, bench: Any = None, settings: ServerSettings | None = None) -> Iterator[ThreadingHTTPServer]:
+def running_reads(
+    service: ScriptedJobService, bench: Any = None, settings: ServerSettings | None = None, *,
+    users: UserCredentials | None = None,
+) -> Iterator[ThreadingHTTPServer]:
     """`running_http` whose handler failures reach the test that sent the request.
 
     socketserver reports an exception escaping a handler on stderr and closes
     the connection, so the client sees only a dropped connection. Recorded here
     and raised again by `answer`, the failure is the test's own, with the frames
     of the server thread that raised it."""
-    with running_http(service, settings, bench=bench) as server:
+    with running_http(service, settings, bench=bench, users=users) as server:
         failures: list[BaseException] = []
 
         def record(request: object, client_address: object) -> None:

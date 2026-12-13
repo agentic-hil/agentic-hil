@@ -125,10 +125,10 @@ server:
 The proxy forwards the request's `Host` header without a port, so the name passes
 the Host rule, and the links the bench writes, the upload command and the report
 links, use `public_url`. Every request the proxy forwards arrives from 127.0.0.1,
-so `allowed_networks` no longer tells submitters apart, and a drain or recover
-request reaches the bench from any client the proxy serves. The proxy therefore
-has to limit who reaches it, the way a firewall would, and must not forward
-`/v1/devices/<name>/drain` or `/v1/devices/<name>/recover`.
+so `allowed_networks` no longer tells submitters apart. The users' tokens still do:
+a request is answered as the user whose token it carries, so a drain or recover
+is answered only to an admin token, whichever client the proxy serves. The proxy
+still has to limit who reaches it, the way a firewall would.
 
 ## The queue
 
@@ -160,14 +160,21 @@ A job that starts between the two reads appears in the second answer if it is
 still active. The reads grant no reservation. A job submitted after the reads
 can start at any time.
 
-Every job carries the name it was submitted under. `agentic-hil remote submit`
-sends `--user` when it is given and this machine's login name when it is not;
-a request without a `From` header, such as a bare `curl`, is queued as
-`anonymous`, and every anonymous job counts against the same per-submitter
-limit. The name is self-declared: nothing verifies it, anybody holding a token
-can send any name, and everyone the bench admits reads it in the queue, the job
-list and the job's report. It is a label for people sharing a bench, not an
-identity.
+Every job has an owner: the user whose bearer token submitted it. The bench
+records that verified user as the job's `principal`. Only the owner uploads its
+artifacts and withdraws it. The owner and a user with the `admin` role read its
+status, report, JUnit file, evidence and logs, an admin without the job token.
+A user's job list shows only that user's own jobs, and any other user who asks
+for the job gets `job_not_found`, the answer a job that does not exist gets.
+The name the job was submitted under is a label beside it.
+`agentic-hil remote submit` sends `--user` when it is given and this machine's
+login name when it is not; a request without a `From` header, such as a bare
+`curl`, is labelled `anonymous`. The label is self-declared: nothing verifies it,
+anybody holding a token can send any name, and no name a request sends changes
+whose job it is or whose `max_queued_jobs_per_user` quota it counts against. The queue shows
+each waiting job with its owner, and everyone the bench admits reads that owner
+there and in a device's recent jobs. It is the owner of a job, not a label, that
+the bench checks.
 
 The jobs are kept under `job_root`, so a restart of the server keeps the jobs it
 had and their tokens. A job whose worker is still running when the server starts
@@ -177,12 +184,15 @@ between.
 ## Draining and recovering a device
 
 Two requests change the bench rather than read it, and the server answers them
-only to a client connected from 127.0.0.1, that is from the bench machine
-itself over loopback:
+only to a user holding the `admin` role in the users file (`roles: [submit, admin]`),
+from any peer the listener admits. A user without the role is refused
+`forbidden_device` before the request body is read, so the device is not touched.
+From the bench machine itself, over loopback, an admin calls the listener at
+127.0.0.1:
 
 ```bash
-curl --cacert bench-ca.pem -X POST https://127.0.0.1:8765/v1/devices/dut/drain
-curl --cacert bench-ca.pem -X POST -d '{"operator_statement": "Board power-cycled and checked by hand."}' \
+curl --cacert bench-ca.pem -H "Authorization: Bearer $AGENTIC_HIL_BENCH_TOKEN" -X POST https://127.0.0.1:8765/v1/devices/dut/drain
+curl --cacert bench-ca.pem -H "Authorization: Bearer $AGENTIC_HIL_BENCH_TOKEN" -X POST -d '{"operator_statement": "Board power-cycled and checked by hand."}' \
   https://127.0.0.1:8765/v1/devices/dut/recover
 ```
 
@@ -197,13 +207,12 @@ A drain is not kept: it lasts until the server restarts. Recover is the
 that the bench is in a safe state; add `"accept_config_change": true` when the
 configuration changed since the incident.
 
-A forwarding header is something a peer says about itself, so it is never read:
-the socket peer is 127.0.0.1 or the request is refused as
-`admin_loopback_only`. That has one consequence for the listen address. A server
-listening on one LAN address, such as `192.168.1.20:8765`, has no loopback
-listener, so drain and recover cannot be reached at all: a request from the
-bench machine to that address arrives from that address, not from loopback.
-Listen on `0.0.0.0` to keep both, and call them at 127.0.0.1 on the bench.
+The role decides, not the address. A forwarding header is never read, and the
+peer's address does not matter: a drain from another machine that holds the admin
+role is answered like one from loopback, and a listener on one LAN address, such
+as `192.168.1.20:8765`, serves it as well. A request from a user without the role
+is refused whatever the peer, so keep the admin token to the people who may drain
+a device.
 
 ## Submitting a plan
 
@@ -231,7 +240,11 @@ is shown once and the bench keeps only its digest, so keep it: reading the
 report, the JUnit file, the evidence bundle and the logs, uploading an artifact
 later and withdrawing the job all take it in the `Agentic-HIL-Job-Token` header.
 Every one of those requests also carries the user's `Authorization: Bearer`. A
-job's status needs the user's token and no job token.
+job's status needs the user's token and no job token. A user's token for a job
+it does not own gets the answer a job that does not exist gets, `job_not_found`,
+even with that job's token. An admin's token reads any job's status, report,
+JUnit file, evidence and logs without a job token, and cannot upload to or
+withdraw a job it does not own.
 
 The compact job report is the default. It includes the job ID, plan name,
 plan and artifact SHA-256 digests, the overall verdict, and a link to the
@@ -323,10 +336,12 @@ when reading from a different MCP session.
 
 Every request is authenticated: a bench user's token admits it, and a request with
 no token, or one the bench does not hold, is refused as `unauthorized`. Any user the
-bench holds a token for can submit a plan, and can read the queue, the job list, the
-device inventory and every submitter name in them, so issue a token only to someone
-the bench trusts. The `job_token` keeps a job's report, logs, evidence and
-withdrawal to whoever submitted it, and it is all that does for a job.
+bench holds a token for can submit a plan, and can read the queue, the device
+inventory and the metadata of the jobs a device has run, including their owners'
+names, so issue a token only to someone the bench trusts. A user's job list shows
+only that user's own jobs, and a job's verdict reaches only its owner and an admin.
+The owner's `job_token` keeps a job's report, logs, evidence and withdrawal to
+whoever submitted it, and the admin role reads them without it.
 
 What a submission cannot do is reach past the plan. The bench's authoritative
 configuration decides which devices exist and what may be done to them, a plan
@@ -334,8 +349,9 @@ asking for more is refused at admission as it would be locally, and an upload
 is stored as bytes: it is never built, imported or executed by the server.
 `max_job_runtime_s` bounds how long one job holds the devices it names: a plan
 that could not finish inside it is refused at admission, and a run that passes
-it is stopped as `plan_runtime_exceeded`. The per-submitter limit bounds the
-queue only as far as names are honest, because a name is self-declared.
+it is stopped as `plan_runtime_exceeded`. The per-submitter limit counts the jobs
+each verified user owns, so a name a client sends does not move a job onto another
+user's limit.
 
 Off loopback the server speaks TLS, so a plan, an artifact or a token is not
 readable by anybody on the path. TLS is not authentication: the user's token is what
@@ -348,17 +364,12 @@ refusing connections it has already accepted, not a firewall, and the host
 firewall is what should keep the port closed to everything outside the
 submitters' network.
 
-A CI runner on the bench machine itself needs one more rule. Loopback is always
-answered, and drain and recover are answered to loopback alone, so any account
-on the bench machine, including a runner executing a pull request's code, could
-drain or recover a device. Have such a runner reach the bench by the bench's
-LAN address, with a `0.0.0.0` listener, and block its account from the port on
-loopback with a per-account firewall rule. On Linux that is the `owner` match,
-for a runner account named `runner`:
-
-```bash
-iptables -A OUTPUT -d 127.0.0.0/8 -p tcp --dport 8765 -m owner --uid-owner runner -j REJECT
-```
+A CI runner on the bench machine itself needs one rule. Drain and recover are
+answered to the admin role, not to an account's address, so a runner that executes
+a pull request's code must never hold an admin token. Give the runner a user token
+without `admin`, and keep the admin token off the machine: a runner holding only a
+submit token can submit and read its own jobs, and is refused drain and recover
+whatever address it reaches the bench by.
 
 The server is the only part of Agentic HIL that listens on the network. The MCP
 server an agent starts speaks over its standard input and output, and the CAN

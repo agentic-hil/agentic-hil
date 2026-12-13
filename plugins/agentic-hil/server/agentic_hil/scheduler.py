@@ -101,6 +101,14 @@ ARTIFACT_PATH_FIELD = "image_path"
 SUBMITTER_LABEL_MAX_LENGTH = 128
 # The jobs a submitter's quota counts: everything waiting for or holding a turn.
 QUOTA_JOB_STATES = frozenset({QUEUED, *ACTIVE_JOB_STATES})
+
+
+def quota_owner(data: Mapping[str, Any]) -> object:
+    """Whose quota a job counts under: its verified principal, or for a record that carries none, its submitter's label (#1060).
+
+    A name the request claims, such as `From`, is the submitter's label and never the owner, so it cannot move a job off its owner's quota."""
+    principal = data.get("principal")
+    return principal if principal else data.get("submitter_label")
 # How long a worker that has exited may take to show its record before it
 # counts as gone. The process a spawn returns is not always the one that runs
 # the plan, and the record is what says which process really runs a handle.
@@ -601,7 +609,7 @@ class Scheduler:
             data["error_type"] = "plan_runtime_exceeded"
             self._rejected(data, f"The plan cannot finish in less than {data['lower_bound_s']:g} s, and an attempt may run for at most {self.settings.max_job_runtime_s:g} s.", now)
             return
-        if self._open_jobs(data["submitter_label"]) >= self.settings.max_queued_jobs_per_user:
+        if self._open_jobs(quota_owner(data)) >= self.settings.max_queued_jobs_per_user:
             data["error_type"] = "max_queued_jobs_per_user"
             self._rejected(data, f"This submitter already has {self.settings.max_queued_jobs_per_user} jobs waiting or running.", now)
             return
@@ -1025,8 +1033,8 @@ class Scheduler:
     def _jobs(self, states: frozenset[str] | set[str]) -> list[JsonObject]:
         return sorted((data for data in self.store.jobs.values() if data["state"] in states), key=_order)
 
-    def _open_jobs(self, label: str) -> int:
-        return sum(1 for data in self.store.jobs.values() if data.get("submitter_label") == label and data["state"] in QUOTA_JOB_STATES)
+    def _open_jobs(self, owner: object) -> int:
+        return sum(1 for data in self.store.jobs.values() if quota_owner(data) == owner and data["state"] in QUOTA_JOB_STATES)
 
     @staticmethod
     def _present(config: AgenticHILConfig, path: str) -> bool:
