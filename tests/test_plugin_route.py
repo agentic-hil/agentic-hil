@@ -756,6 +756,19 @@ def test_the_scoped_name_check_fails_when_the_section_loses_the_name() -> None:
     assert not _names_the_scoped_server(headless), "the check still passes when the section's heading is gone"
 
 
+def _check_plugin_readme_first_start(text: str) -> None:
+    section = _section(text, FIRST_START_HEADING)
+    if not all(word in section for word in FIRST_START_WORDS) or "uvx" in text:
+        raise AssertionError("the plugin README does not state what the bundled server's first start needs and downloads")
+
+    sentences = " ".join(section.lower().split()).replace("`", "").split(". ")
+    install = "and installs the dependencies named in server/requirements.txt from the pypi package index at pypi.org"
+    if not any(s.startswith("on the first start ") and s.partition(",")[0].endswith(install) for s in sentences):
+        raise AssertionError("the plugin README does not name pypi.org as the first-start package index")
+    if "on debian and ubuntu it also needs the python3-venv package" not in sentences:
+        raise AssertionError("the plugin README does not say Debian and Ubuntu need python3-venv")
+
+
 def test_the_plugin_readme_states_what_the_first_start_needs_and_downloads() -> None:
     """The plugin README says what the bundled server's first start needs and downloads, and names no launcher.
 
@@ -763,10 +776,28 @@ def test_the_plugin_readme_states_what_the_first_start_needs_and_downloads() -> 
     wheels it downloads from the package index and where they come from, and the Python
     it needs. The README names no `uvx`, the registry launcher the Directory refuses.
     """
+    _check_plugin_readme_first_start(PLUGIN_README.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize(
+    ("prerequisite", "replacement"),
+    [
+        pytest.param("pypi.org", "index.example.invalid", id="index-host-changed-network-mention-retained"),
+        pytest.param("python3-venv", "python3-dev", id="debian-and-ubuntu-package-changed"),
+    ],
+)
+def test_the_plugin_readme_check_rejects_a_changed_first_start_prerequisite(
+    prerequisite: str, replacement: str
+) -> None:
+    """Change one prerequisite in a copy, leaving the separate network-access mention intact."""
     text = PLUGIN_README.read_text(encoding="utf-8")
     section = _section(text, FIRST_START_HEADING)
-    if not all(word in section for word in FIRST_START_WORDS) or "uvx" in text:
-        raise AssertionError("the plugin README does not state what the bundled server's first start needs and downloads")
+    changed = section.replace(prerequisite, replacement, 1)
+    assert changed != section
+    if prerequisite == "pypi.org":
+        assert "pypi.org" in changed, "the variant lost the network-access mention"
+    with pytest.raises(AssertionError, match=re.escape(prerequisite)):
+        _check_plugin_readme_first_start(text.replace(section, changed, 1))
 
 
 PLUGIN_SERVER_KEPT_RUNNING = "the plugin's server kept running after its launcher took SIGTERM"
