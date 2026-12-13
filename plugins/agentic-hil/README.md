@@ -34,7 +34,7 @@ The plugin bundles the server source in `server/agentic_hil` and the dependency 
 
 By default Claude Code starts the session without waiting for the server. So in the first session the server can be listed as pending while the first start creates the environment and installs the dependencies, and its hardware tools are not available yet. To check that it has connected, run `/mcp` in Claude Code. Once `plugin:agentic-hil:agentic-hil` shows as connected, its tools are available.
 
-If you also have Agentic HIL registered for your user account, the plugin's server stands down and that registration serves the tools.
+If you also have Agentic HIL registered for your user account, the plugin's server stands down and that registration serves the tools. The plugin's server looks for that registration where Claude Code keeps it: in `.claude.json` in the directory `CLAUDE_CONFIG_DIR` names, or in `~/.claude.json` in your home directory when that variable is not set. If the registered `agentic-hil` command no longer exists, for example after you removed that installation, the plugin's server answers instead.
 
 ## Requirements
 
