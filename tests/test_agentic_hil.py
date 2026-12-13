@@ -9254,6 +9254,22 @@ def test_tool_inventory_table_is_the_whole_tool_inventory() -> None:
     )
 
 
+def test_installation_row_documents_the_plugin_upgrade_refusal() -> None:
+    document = _repository_document(TOOL_INVENTORY_DOCUMENT)
+    row = re.search(r"^\|\s*Installation\s*\|\s*`server_upgrade`\s*\|([^|\n]+)\|", document, re.MULTILINE)
+    notes = " ".join(row[1].split()) if row else ""
+    bundled = r"the (?:Claude Code )?plugin's (?:bundled )?(?:server|copy)"
+    launch = r"(?:if|when) the Claude Code plugin (?:started|launched) (?:this|the) server, (?:`server_upgrade`|it)"
+    subject = rf"(?:{bundled}|{launch}|a plugin-started server|a server started by the Claude Code plugin)"
+    refusal = rf"(?i:\b{subject} (?:returns|answers with)) `upgrade_through_plugin_update`"
+    explanation = rf"\b{bundled} changes only (?:when the plugin (?:itself )?is updated|with a plugin update)\b"
+    if not re.search(refusal, notes) or not re.search(explanation, notes, re.IGNORECASE):
+        raise AssertionError(
+            "The server_upgrade Installation notes must name upgrade_through_plugin_update and explain that the bundled "
+            "server changes only when the Claude Code plugin itself is updated."
+        )
+
+
 def test_tool_inventory_table_spells_out_every_tool_rather_than_a_prefix() -> None:
     """No wildcards in that column: `debug_*` stood for eleven tools and checked none.
 
