@@ -1,0 +1,48 @@
+name: Dependency Graph
+
+# Dependabot's graph job for the repository root records requirements/*.txt,
+# but it runs only after a push to master that changes pyproject.toml. A push
+# that changes only the locks left their graph entries at the old pins, so an
+# alert a lock update resolved stayed open until pyproject.toml next changed
+# (issue #1027). A snapshot submitted through the dependency submission API
+# takes priority over the graph job's entry for the same manifest, so this
+# workflow submits the pinned versions after every push that changes a lock.
+#
+# The snapshot replaces the previous one of the same correlator, so a lock that
+# is deleted drops out of it on the next run. workflow_dispatch is for the first
+# run and for re-submitting by hand.
+
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - "requirements/*.txt"
+      - "tools/submit_lock_graph.py"
+      - ".github/workflows/dependency-graph.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependency-graph
+  cancel-in-progress: false
+
+jobs:
+  submit:
+    name: Submit requirements locks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Submit the pinned versions
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 tools/submit_lock_graph.py
