@@ -1454,6 +1454,32 @@ def mcp_probe(arguments: list[str], cwd: Path, config_home: Path | None = None) 
         error_thread.join(timeout=1)
 
 
+def mcp_tool_list_succeeds(target: dict[str, Any], cwd: Path, config_home: Path | None) -> tuple[bool, str]:
+    """Whether the server's identity, tool list and annotations pass the MCP check.
+
+    A configured server lists only the tools its configuration can use, so the
+    listed names must be a non-empty subset of the shipped contract, and no name
+    may fall outside it. Every listed tool must carry an annotation title.
+    """
+    initialized, names, unannotated = mcp_probe(["mcp-stdio"], cwd, config_home)
+    server = initialized.get("result", {}).get("serverInfo", {})
+    contract = target_mcp_tools(target)
+    outside = sorted(names - contract)
+    ok = (
+        server.get("name") == "agentic-hil"
+        and server.get("version") == target["expected_version"]
+        and bool(names)
+        and not outside
+        and not unannotated
+    )
+    detail = f"server={server}; tools={len(names)}"
+    if outside:
+        detail = f"{detail}; tools outside the contract={outside}"
+    if unannotated:
+        detail = f"{detail}; tools without annotations={unannotated}"
+    return ok, detail
+
+
 def initialize_request(client: str) -> dict[str, Any]:
     return {
         "jsonrpc": "2.0",
@@ -1869,19 +1895,7 @@ def verify(job: dict[str, Any]) -> dict[str, Any]:
         if trusted_package_ready and registered_ok:
 
             def probe_check() -> tuple[bool, str]:
-                initialized, names, unannotated = mcp_probe(["mcp-stdio"], WORKSPACE, probe_configuration_home())
-                server = initialized.get("result", {}).get("serverInfo", {})
-                expected_tools = target_mcp_tools(target)
-                ok = (
-                    server.get("name") == "agentic-hil"
-                    and server.get("version") == target["expected_version"]
-                    and names == expected_tools
-                    and not unannotated
-                )
-                detail = f"server={server}; tools={len(names)}"
-                if unannotated:
-                    detail = f"{detail}; tools without annotations={unannotated}"
-                return ok, detail
+                return mcp_tool_list_succeeds(target, WORKSPACE, probe_configuration_home())
 
             add_probe("MCP initialize and tools/list succeed", probe_check)
             add("wrong workspace fails closed", lambda: wrong_workspace_fails(["mcp-stdio"], probe_configuration_path()))
