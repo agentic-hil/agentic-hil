@@ -27,6 +27,7 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import quote, unquote, urlsplit
 
 from agentic_hil.config import ConfigError, is_path_within_frozen
+from agentic_hil.httpapi import JOB_TOKEN_HEADER
 from agentic_hil.jobstore import TERMINAL_JOB_STATES, validated_job_id
 from agentic_hil.scheduler import plan_artifact_paths
 from agentic_hil.test_reactor import load_test_config
@@ -36,6 +37,8 @@ from agentic_hil.types import JsonObject
 BENCH_URL_ENV = "AGENTIC_HIL_BENCH_URL"
 # The CA certificate file an https:// bench's certificate is verified against, instead of the system trust store (#1057).
 BENCH_CA_FILE_ENV = "AGENTIC_HIL_BENCH_CA_FILE"
+# The bench user's token, sent as the Authorization of every request (#1058).
+BENCH_TOKEN_ENV = "AGENTIC_HIL_BENCH_TOKEN"
 # Where a submission's token is kept, relative to the directory it was submitted from.
 TOKEN_DIRECTORY = Path(".agentic-hil") / "remote"
 # How long one status read asks the bench to hold it. The bench caps it at its own limit.
@@ -153,7 +156,7 @@ def _request(bench: str, method: str, path: str, *, body: bytes | None = None, h
     split = urlsplit(bench)
     connection = _connection(bench)
     try:
-        connection.request(method, split.path.rstrip("/") + path, body=body, headers=headers or {})
+        connection.request(method, split.path.rstrip("/") + path, body=body, headers={**_user_authorization(), **(headers or {})})
         response = connection.getresponse()
         return _Answer(response.status, {name.lower(): value for name, value in response.getheaders()}, response.read())
     except (OSError, http.client.HTTPException) as error:
@@ -172,8 +175,19 @@ def _document(bench: str, answer: _Answer) -> JsonObject:
     return value
 
 
-def _bearer(token: str) -> dict[str, str]:
-    return {"Authorization": f"Bearer {token}"}
+def _job_token_header(token: str) -> dict[str, str]:
+    """The header a job's own token travels in, beside the user's Bearer credential (#1058)."""
+    return {JOB_TOKEN_HEADER: token}
+
+
+def _user_authorization() -> dict[str, str]:
+    """The Authorization header of the bench user named by AGENTIC_HIL_BENCH_TOKEN, sent on every request (#1058).
+
+    Read from the environment each time, so the token is never kept on disk. Unset or empty, no header is
+    sent, and the bench refuses the request as it refuses any credential it does not hold. Surrounding
+    whitespace, such as the line break a token file ends with, is dropped, so it cannot make the header invalid."""
+    token = os.environ.get(BENCH_TOKEN_ENV, "").strip()
+    return {"Authorization": f"Bearer {token}"} if token else {}
 
 
 def _job_path(job_id: str) -> str:
@@ -304,7 +318,7 @@ def _until_ended(bench: str, job_id: str, token: str, junit_xml: str | None, *, 
     if answered.status != 200:
         return WaitResult(report, job_ok=False)
     if junit_xml is not None:
-        junit = _request(bench, "GET", path + "/junit", headers=_bearer(token))
+        junit = _request(bench, "GET", path + "/junit", headers=_job_token_header(token))
         if junit.status != 200:
             return WaitResult(_document(bench, junit), job_ok=False)
         target = Path(junit_xml)
@@ -332,7 +346,7 @@ def _queue(bench: str) -> JsonObject:
 
 def _withdraw(bench: str, job_id: str) -> JsonObject:
     token = _stored_token(job_id)
-    answer = _request(bench, "DELETE", _job_path(job_id), headers=_bearer(token))
+    answer = _request(bench, "DELETE", _job_path(job_id), headers=_job_token_header(token))
     if answer.status == 204:
         return {"ok": True, "tool": "remote_withdraw", "bench": bench, "job_id": job_id, "state": "withdrawn", "started": False}
     withdrawn = _document(bench, answer)
@@ -353,7 +367,7 @@ def _served_name(disposition: str | None, fallback: str) -> str:
 
 def _request_report(bench: str, job_path: str, token: str, *, verbose: bool) -> _Answer:
     suffix = "/report?verbose=1" if verbose else "/report"
-    return _request(bench, "GET", job_path + suffix, headers=_bearer(token))
+    return _request(bench, "GET", job_path + suffix, headers=_job_token_header(token))
 
 
 def _fetch(bench: str, job_id: str, into: str, *, verbose: bool) -> JsonObject:
@@ -363,10 +377,10 @@ def _fetch(bench: str, job_id: str, into: str, *, verbose: bool) -> JsonObject:
     report = _document(bench, answered)
     if answered.status != 200:
         return report
-    junit = _request(bench, "GET", path + "/junit", headers=_bearer(token))
+    junit = _request(bench, "GET", path + "/junit", headers=_job_token_header(token))
     if junit.status != 200:
         return _document(bench, junit)
-    evidence = _request(bench, "GET", path + "/evidence", headers=_bearer(token))
+    evidence = _request(bench, "GET", path + "/evidence", headers=_job_token_header(token))
     if evidence.status != 200:
         return _document(bench, evidence)
     directory = Path(into)

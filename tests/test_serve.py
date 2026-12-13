@@ -2,21 +2,33 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import re
+import secrets
+import stat
+import subprocess
+import sys
+import threading
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from copy import deepcopy
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import Mock
 
 import pytest
+import yaml
+from bench_job_fakes import job_bench
 from conftest import write_authoritative_config
-from httpserver_fakes import ScriptedJobService, patch_seam, short_settings
+from httpserver_fakes import ScriptedJobService, patch_seam, request, running_http, short_settings, write_users_file
+from support import scaled_time_bound
 
-from agentic_hil import bench, cli, httpserver
+from agentic_hil import bench, cli, httpserver, serverusers
+from agentic_hil.config import ConfigError
 from agentic_hil.httpapi import JobService, ServerSettings
 from agentic_hil.types import AgenticHILConfig, JsonObject
 
@@ -37,6 +49,231 @@ def observe_no_start(monkeypatch: pytest.MonkeyPatch) -> tuple[Mock, Mock]:
         monkeypatch.setattr(cli, "create_http_server", constructor)
     return factory, constructor
 
+
+def issued_tokens_in(text: str) -> list[str]:
+    """The candidate tokens printed in `text`: every run of token characters long enough to be a token."""
+    return sorted(set(re.findall(r"[A-Za-z0-9_-]{32,}", text)))
+
+
+def test_token_add_saves_only_the_digest_and_prints_the_token_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """#1058: `server token add` prints a new token once and keeps only its SHA-256 digest, owner-only, in the users file."""
+    shared = job_bench(tmp_path, monkeypatch)
+    monkeypatch.chdir(shared.workspace)
+    users_path = Path(shared.config.state_root) / "server" / "users.yaml"
+
+    exit_code = cli.entrypoint(["server", "token", "add", "alice"])
+
+    assert exit_code == 0
+    output = capsys.readouterr()
+    text = output.out + output.err
+    saved = yaml.safe_load(users_path.read_text(encoding="utf-8"))
+    assert set(saved["users"]) == {"alice"}
+    digest = saved["users"]["alice"]["token_sha256"]
+    matches = [candidate for candidate in issued_tokens_in(text) if hashlib.sha256(candidate.encode("utf-8")).hexdigest() == digest]
+    assert len(matches) == 1, text
+    token = matches[0]
+    assert text.count(token) == 1, text
+    assert token not in users_path.read_text(encoding="utf-8")
+    if os.name != "nt":
+        # The owner-only rule is a POSIX mode-bit rule; Windows has no mode bits to check (#1058).
+        assert stat.S_IMODE(users_path.stat().st_mode) == 0o600
+
+
+def test_users_file_lives_under_state_root_outside_every_workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """#1058: the users file is under the state root, outside the workspace and the job root, and an unusable file is refused and left as it is."""
+    shared = job_bench(tmp_path, monkeypatch)
+    monkeypatch.chdir(shared.workspace)
+    users_path = serverusers.users_file_path(shared.config)
+    assert users_path == Path(shared.config.state_root) / "server" / "users.yaml"
+    assert not users_path.is_relative_to(shared.workspace)
+    assert not users_path.is_relative_to(shared.job_root)
+
+    # A file other accounts can read is unusable: refused, byte-identical, and no token printed. The rule is
+    # a POSIX mode-bit rule, so it is checked on POSIX only; Windows has no mode bits (#1058).
+    if os.name != "nt":
+        write_users_file(users_path, {"alice": "alice-token"})
+        users_path.chmod(0o644)
+        before = users_path.read_bytes()
+        exit_code = cli.entrypoint(["--json", "server", "token", "add", "bob"])
+        assert exit_code != 0
+        output = capsys.readouterr()
+        result = json.loads(output.out or output.err)
+        assert result["ok"] is False
+        assert result["error_type"] == "config_invalid"
+        assert "chmod 600" in json.dumps(result)
+        assert re.search(r"[A-Za-z0-9_-]{43}", output.out + output.err) is None
+        assert users_path.read_bytes() == before
+
+        # The server reads the same unusable file as holding no users: a request bearing a token the file
+        # names is still answered 401, and nothing reaches the service.
+        service = ScriptedJobService()
+        with running_http(service, users=serverusers.UsersFile(users_path)) as listener:
+            refused_request = request(listener, "GET", "/v1/queue", headers={"Authorization": "Bearer alice-token"})
+        assert refused_request.status == 401, refused_request
+        assert refused_request.json()["error_type"] == "unauthorized"
+        assert service.calls == []
+
+    # A job root that holds the users file is refused by the bench server before its listener is built.
+    write_users_file(users_path, {"alice": "alice-token"})
+    overlapping = shared.with_server(job_root=str(Path(shared.config.state_root) / "server"))
+    try:
+        with cli.bench_server(overlapping):
+            pass
+    except ConfigError as error:
+        refusal = error
+    else:
+        raise AssertionError("the bench server started with its users file inside its job root")
+    assert refusal.error_type
+
+
+def test_reissue_keeps_existing_policy_and_a_failed_write_keeps_the_old_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """#1058: a re-issued token replaces the user's old one; the user's roles, devices and deny, the other users and the file's other keys stay; a failed write leaves the file as it was."""
+    shared = job_bench(tmp_path, monkeypatch)
+    monkeypatch.chdir(shared.workspace)
+    users_path = Path(shared.config.state_root) / "server" / "users.yaml"
+    users_path.parent.mkdir(parents=True, exist_ok=True)
+    users_path.write_text(
+        yaml.safe_dump(
+            {
+                "users": {
+                    "alice": {
+                        "token_sha256": hashlib.sha256(b"alice-old-token").hexdigest(),
+                        "roles": ["operator"], "devices": ["dut"], "deny": ["other"],
+                    },
+                    "bob": {"token_sha256": hashlib.sha256(b"bob-token").hexdigest(), "roles": ["viewer"]},
+                },
+                "policy": {"max_queued_jobs": 2},
+            },
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+    users_path.chmod(0o600)
+
+    issued: list[str] = []
+    draw = secrets.token_urlsafe
+
+    def spy(nbytes: int | None = None) -> str:
+        token = draw(nbytes)
+        issued.append(token)
+        return token
+
+    monkeypatch.setattr(secrets, "token_urlsafe", spy)
+    exit_code = cli.entrypoint(["server", "token", "add", "alice"])
+
+    assert exit_code == 0
+    assert issued, "the token was not drawn from secrets.token_urlsafe"
+    output = capsys.readouterr()
+    assert issued[-1] in output.out + output.err
+    saved = yaml.safe_load(users_path.read_text(encoding="utf-8"))
+    assert saved["policy"] == {"max_queued_jobs": 2}
+    assert saved["users"]["bob"] == {"token_sha256": hashlib.sha256(b"bob-token").hexdigest(), "roles": ["viewer"]}
+    assert saved["users"]["alice"]["token_sha256"] == hashlib.sha256(issued[-1].encode("utf-8")).hexdigest()
+    assert saved["users"]["alice"]["token_sha256"] != hashlib.sha256(b"alice-old-token").hexdigest()
+    assert {key: saved["users"]["alice"][key] for key in ("roles", "devices", "deny")} == {
+        "roles": ["operator"], "devices": ["dut"], "deny": ["other"],
+    }
+
+    # A write that fails leaves the file as the last successful issue wrote it.
+    before = users_path.read_bytes()
+
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise ConfigError("config_invalid", "Recorded write failure.", {})
+
+    monkeypatch.setattr("agentic_hil.config.atomic_write_bytes", refuse)
+    monkeypatch.setattr(serverusers, "atomic_write_bytes", refuse, raising=False)
+    drawn = len(issued)
+    exit_code = cli.entrypoint(["--json", "server", "token", "add", "alice"])
+    assert exit_code != 0
+    assert users_path.read_bytes() == before
+    # The token the failed write generated is in neither the output nor the file.
+    failed_draws = issued[drawn:]
+    assert failed_draws, "the failed write was not reached with a generated token"
+    failed_output = capsys.readouterr()
+    for failed in failed_draws:
+        assert failed not in failed_output.out + failed_output.err
+        assert failed not in users_path.read_text(encoding="utf-8")
+
+
+# The second issue of the overlap test, run in a process of its own so that what it
+# waits on is the lock held across processes, not one inside the test's process.
+SECOND_ISSUER = """
+import sys
+from agentic_hil import cli
+print("issuing", file=sys.stderr, flush=True)
+sys.exit(cli.entrypoint(["server", "token", "add", sys.argv[1]]))
+"""
+
+
+def test_two_overlapping_issues_for_different_users_keep_both_digests(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1058: two issues for different users that overlap between one's read and its write both stay in the users file.
+
+    The first issue, in this process, is held right after it has read the users
+    file. The second, in another process, starts while it is held. Under the users
+    file's lock the second waits until the first has written and builds on what the
+    first saved; without the lock both would read the same file, and the later
+    write would drop the other user's digest."""
+    shared = job_bench(tmp_path, monkeypatch)
+    monkeypatch.chdir(shared.workspace)
+    users_path = serverusers.users_file_path(shared.config)
+    read_done = threading.Event()
+    release = threading.Event()
+    real_load = serverusers._load
+    issued: list[tuple[str, bool]] = []
+    failures: list[BaseException] = []
+
+    def held_load(path: Path) -> dict[str, Any]:
+        document = real_load(path)
+        if threading.current_thread() is holder and not read_done.is_set():
+            read_done.set()
+            release.wait(scaled_time_bound(60))
+        return document
+
+    def first_issue() -> None:
+        try:
+            issued.append(serverusers.add_token(shared.config, "alice"))
+        except BaseException as error:  # reported by the assertions below
+            failures.append(error)
+
+    monkeypatch.setattr(serverusers, "_load", held_load)
+    holder = threading.Thread(target=first_issue, daemon=True)
+    holder.start()
+    second: subprocess.Popen[str] | None = None
+    try:
+        assert read_done.wait(scaled_time_bound(60)), "the first issue never read the users file"
+        second = subprocess.Popen(
+            [sys.executable, "-c", SECOND_ISSUER, "bob"], cwd=shared.workspace,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        assert second.stderr is not None
+        assert second.stderr.readline().strip() == "issuing"
+        # Time for the second issue to reach the users file. Under the lock it waits
+        # there for the first; without it, it reads and writes now.
+        with suppress(subprocess.TimeoutExpired):
+            second.wait(timeout=scaled_time_bound(2))
+    finally:
+        release.set()
+        holder.join(scaled_time_bound(60))
+    out, err = second.communicate(timeout=scaled_time_bound(120))
+
+    assert not holder.is_alive()
+    assert not failures, failures
+    assert second.returncode == 0, out + err
+    saved = yaml.safe_load(users_path.read_text(encoding="utf-8"))
+    assert set(saved["users"]) == {"alice", "bob"}, saved
+    alice_token, replaced = issued[0]
+    assert not replaced
+    assert saved["users"]["alice"]["token_sha256"] == hashlib.sha256(alice_token.encode("utf-8")).hexdigest()
+    bob_digest = saved["users"]["bob"]["token_sha256"]
+    assert [
+        candidate for candidate in issued_tokens_in(out + err) if hashlib.sha256(candidate.encode("utf-8")).hexdigest() == bob_digest
+    ], out + err
 
 def test_serve_refuses_without_server_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     path = isolated_config(tmp_path, monkeypatch)

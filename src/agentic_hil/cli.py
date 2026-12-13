@@ -19,7 +19,7 @@ from typing import Any
 
 import yaml
 
-from agentic_hil import __version__, benchview, httpapi, httpserver, remote, upgrade
+from agentic_hil import __version__, benchview, httpapi, httpserver, remote, serverusers, upgrade
 from agentic_hil.adopt import discovery_remedy, enumerated_stlink_ports, is_unset, project_config_adopt_hardware
 from agentic_hil.bench import (
     BENCH_ROOT_NAME,
@@ -555,6 +555,17 @@ def require_an_incident_id_unless_retiring(parser: argparse.ArgumentParser, pars
         parser.error("the following arguments are required: --quarantine-id")
 
 
+# A bench user's name: a letter or digit, then up to 63 letters, digits, '.', '_', '@' or '-' (#1058).
+_BENCH_USER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@-]{0,63}")
+
+
+def _bench_user_name(value: str) -> str:
+    """A bench user's name, as the users file keeps it: 1 to 64 characters of the pattern above (#1058)."""
+    if _BENCH_USER_NAME.fullmatch(value) is None:
+        raise argparse.ArgumentTypeError("a user name is 1 to 64 letters, digits, '.', '_', '@' or '-', starting with a letter or digit")
+    return value
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="agentic-hil", description="Agentic Hardware-in-the-Loop (Agentic HIL) local MCP stdio server")
     parser.add_argument("--version", action="version", version=__version__)
@@ -647,6 +658,18 @@ def build_parser() -> argparse.ArgumentParser:
     remote_fetch.add_argument("--verbose", action="store_true", help="save the full job report")
     for remote_action in remote_actions.choices.values():
         remote_action.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help=JSON_FLAG_HELP)
+
+    # The bench's users (#1058): a token is issued here, and the bench keeps only its digest.
+    server_parser = subparsers.add_parser("server", help="manage the bench server's users: issue a user a bearer token, which the bench keeps only as a digest")
+    server_actions = server_parser.add_subparsers(dest="server_command", parser_class=SubcommandParser, required=True)
+    token_parser = server_actions.add_parser("token", help="manage the bearer tokens of the bench server's users")
+    token_actions = token_parser.add_subparsers(dest="token_command", parser_class=SubcommandParser, required=True)
+    token_add = token_actions.add_parser(
+        "add",
+        help="issue a user a new token and print it once; the bench keeps only its digest, and a user who already has a token gets a new one, which replaces the old",
+    )
+    token_add.add_argument("user", type=_bench_user_name, help="the name of the user the token is issued to")
+    token_add.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help=JSON_FLAG_HELP)
 
     config_reload_parser = subparsers.add_parser(
         "config-reload",
@@ -816,6 +839,8 @@ def dispatch(args: argparse.Namespace) -> JsonObject | int | remote.WaitResult |
         return serve(args.config)
     if args.command == "remote":
         return remote.run(args)
+    if args.command == "server":
+        return server_token_add(args.user, json_requested=getattr(args, "json", False))
     if args.command == "config-reload":
         return config_reload(args.config)
     if args.command == "debugger-probes":
@@ -5489,8 +5514,12 @@ def bench_server(config: AgenticHILConfig, *, settings: httpapi.ServerSettings |
         )
     httpserver.validate_listen_address(settings)
     tls = httpserver.server_tls_context(settings)
+    users_path = serverusers.users_file_path(config)
     with httpapi.open_job_service(config, settings) as service, benchview.BenchView(config, settings, activity=service.device_activity) as view:
-        server = httpserver.create_http_server(settings, service, bench=view, bench_reads=benchview.McpBenchView(view, service), tls=tls)
+        server = httpserver.create_http_server(
+            settings, service, bench=view, bench_reads=benchview.McpBenchView(view, service), tls=tls,
+            users=serverusers.UsersFile(users_path),
+        )
         try:
             yield server
         finally:
@@ -5508,6 +5537,23 @@ def serve(config_path: str | None = None) -> int:
             server.serve_forever()
         except KeyboardInterrupt:
             pass
+    return 0
+
+
+def server_token_add(user: str, *, json_requested: bool = False) -> int:
+    """Issue `user` a bearer token in the bench's users file, and show the token once, after it is saved (#1058).
+
+    This prints its own document rather than handing one to `emit_result`: redaction would hide the very token
+    it exists to show, and the bench keeps only the digest, so this is the one place it is ever shown."""
+    config = load_cli_authoritative_config(None)
+    token, replaced = serverusers.add_token(config, user)
+    if human_readable_output("server", json_requested=json_requested):
+        verb = "Replaced the token of" if replaced else "Issued a token to"
+        print(f"{verb} {user}. The bench keeps only its SHA-256 digest, so this is the only time the token is shown:")
+        print(token)
+        print("Give it to the user as AGENTIC_HIL_BENCH_TOKEN, where the client reads it. Any earlier token of this user no longer works.")
+    else:
+        print(json.dumps({"ok": True, "tool": "server_token_add", "user": user, "replaced": replaced, "token": token}, ensure_ascii=True))
     return 0
 
 

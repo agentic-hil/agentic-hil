@@ -19,6 +19,9 @@ from agentic_hil.types import AgenticHILConfig, JsonObject
 # names others (#891). Loopback is admitted beside whatever is listed.
 PRIVATE_NETWORKS = (IPv4Network("10.0.0.0/8"), IPv4Network("172.16.0.0/12"), IPv4Network("192.168.0.0/16"))
 
+# The header a job's own token travels in (#1058): the Authorization bearer carries the user's credential.
+JOB_TOKEN_HEADER = "Agentic-HIL-Job-Token"
+
 
 @dataclass(frozen=True)
 class ServerSettings:
@@ -115,6 +118,13 @@ class JobServiceError(ConfigError):
 
     def __init__(self, error_type: str, summary: str, details: JsonObject | None = None) -> None:
         super().__init__(error_type, summary, details)
+
+
+class UserCredentials(Protocol):
+    """Who a request's Authorization values name: the verified user's name, or None when they name nobody (#1058)."""
+
+    def authenticate(self, authorization_values: list[str]) -> str | None:
+        ...
 
 
 class JobService(Protocol):

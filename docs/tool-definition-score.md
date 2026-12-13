@@ -12,10 +12,13 @@ How close the gate's scores come to the registry's is measured below, in
 
 ## What is scored
 
-- **The definitions a host sees.** Each side is exported by asking a
-  provisioned server for `tools/list` over stdio: name, title, description,
-  input schema, output schema and annotations of every tool. The base is
-  exported from a detached worktree of the base revision, with the
+- **The definitions a host sees.** Each side is exported by starting the
+  server over stdio with no configuration and asking it for `tools/list`:
+  name, title, description, input schema, output schema and annotations of
+  every tool. That is the whole catalogue. A configured server lists only the
+  tools its configuration can use ([MCP tools](mcp-tools.md)), so it can list
+  fewer than the export scores. The base is exported from a detached worktree
+  of the base revision, with the
   interpreter and dependencies of the environment running the gate; only the
   package itself comes from the base. Both exports are hashed, and two equal
   hashes mean nothing to score.

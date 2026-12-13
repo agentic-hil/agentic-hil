@@ -171,6 +171,23 @@ def test_mcp_hosts_documents_the_bench_server_over_http() -> None:
     assert missing_from(entry, ("/mcp", "streamable http", "agentic-hil serve")) == []
 
 
+def test_configuration_and_mcp_hosts_document_credential_setup() -> None:
+    """#1058: the configuration page and the MCP hosts page say how a user gets a bearer token and how a client sends it."""
+    configuration = read("docs/configuration.md")
+    hosts = read("docs/mcp-hosts.md")
+    gaps = {
+        "docs/configuration.md": missing_from(configuration, ("server token add", "users.yaml")),
+        "docs/mcp-hosts.md": missing_from(hosts, ("server token add", "AGENTIC_HIL_BENCH_TOKEN", "Authorization: Bearer")),
+    }
+    gaps = {page: phrases for page, phrases in gaps.items() if phrases}
+    if gaps:
+        # The phrases each page lacks go to the captured output, so the failure names them without changing its message.
+        print(f"phrases missing from the credential setup: {gaps}")
+        raise AssertionError("docs/configuration.md and docs/mcp-hosts.md do not document credential setup")
+    if "there is no authentication" in words(hosts):
+        raise AssertionError("docs/mcp-hosts.md still says the bench has no authentication")
+
+
 def test_mcp_hosts_says_when_non_interactive_codex_needs_the_approval_mode() -> None:
     """Non-interactive Codex needs the approval mode for the bench tools, and the page says what it allows.
 
@@ -207,10 +224,20 @@ def _codex_refusal_step(number: int) -> str:
     return " ".join(step)
 
 
-def test_codex_refusal_step_one_reports_a_repeated_refusal_in_982() -> None:
-    """A second Codex refusal is reported to agentic-hil#982, named in step 1 itself, where the reader is told to stop."""
-    if "https://github.com/agentic-hil/agentic-hil/issues/982" not in _codex_refusal_step(1):
-        raise AssertionError("step 1 under Cybersecurity refusals in docs/mcp-hosts.md does not name agentic-hil#982 as the place to report a repeated refusal")
+def test_codex_refusal_step_one_reports_a_repeated_refusal_through_the_bug_report_form() -> None:
+    """A repeated Codex refusal is reported as a new issue through the bug report form, with the session's MCU, board, agent and model.
+
+    The four words are checked in the sentence that holds the form link, as
+    whole words. The rest of step 1 already says "MCU" and "board", and the form's
+    own URL contains "agent" inside "agentic", so a check across the whole step
+    would pass without the report asking for them.
+    """
+    step = _codex_refusal_step(1)
+    form = "https://github.com/agentic-hil/agentic-hil/issues/new?template=bug_report.yml"
+    sentence = next((part for part in re.split(r"(?<=[.!?])\s+", step) if form in part), "")
+    missing = [word for word in ("MCU", "board", "agent", "model") if not re.search(rf"\b{word}\b", sentence, re.IGNORECASE)]
+    if form not in step or "https://github.com/agentic-hil/agentic-hil/issues/982" in step or missing:
+        raise AssertionError("step 1 under Cybersecurity refusals in docs/mcp-hosts.md does not send a repeated refusal to the bug report form with the session's MCU, board, agent and model")
 
 
 def test_codex_refusal_step_one_says_steps_two_to_seven_still_apply() -> None:

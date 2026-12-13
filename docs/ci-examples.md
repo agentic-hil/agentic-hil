@@ -234,13 +234,17 @@ What differs from the two files above:
 - **Nothing is pinned in the file.** The bench's address is the repository
   variable `AGENTIC_HIL_BENCH_URL`, and the release the runner installs is the
   repository variable `AGENTIC_HIL_VERSION`, set to the release the bench runs.
+  The bench user's token is the repository secret `AGENTIC_HIL_BENCH_TOKEN`,
+  which the operator issues with `agentic-hil server token add`. A secret is
+  never printed by the workflow, and the file holds no token.
 - **No concurrency group.** The bench queues jobs itself, so two workflows
   submitting at once wait their turn there rather than in GitHub.
 
 The trust rule does not change. The job's `if:` is the hardware job's, word for
 word, because a plan submitted from here drives the same kind of board, and the
-bench takes a plan from anybody who reaches its port: the repository's runner
-group and fork settings, and that `if:`, are what keep a fork's plan off it.
+bench takes a plan from any holder of a user token it issued, and the token is a
+secret that a fork's workflow never receives: the repository's runner group and
+fork settings, that `if:`, and the secret are what keep a fork's plan off it.
 
 ## The bench this project runs itself
 

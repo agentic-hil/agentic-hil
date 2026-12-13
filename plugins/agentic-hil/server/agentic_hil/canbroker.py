@@ -69,6 +69,7 @@ from multiprocessing.connection import (
     deliver_challenge,
 )
 from pathlib import Path
+from typing import IO
 
 # `_LifetimeLock` is reached for by name on purpose. The probe below has to take
 # the bus lock and put it straight back without leaving a holder record behind
@@ -79,6 +80,7 @@ from agentic_hil.bench import (
     DeviceBusyError,
     _LifetimeLock,
     fold_resource_name,
+    lock_file_mode,
     resource_digest,
     utc_now_iso,
 )
@@ -89,7 +91,6 @@ from agentic_hil.config import (
     display_path,
     load_authoritative_config,
     safe_append_text,
-    safe_directory,
     safe_read_text,
 )
 from agentic_hil.devices import DeviceError, can_device
@@ -131,7 +132,6 @@ MESSAGE_SURFACE: dict[str, tuple[str, ...]] = {
 }
 PROTOCOL_DIGEST = hashlib.sha256(json.dumps(MESSAGE_SURFACE, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()[:16]
 
-BROKER_DIRECTORY_NAME = "can-brokers"
 DESCRIPTOR_VERSION = 1
 AUTHKEY_BYTES = 32
 # How long a client waits for a broker it started to publish its descriptor, and
@@ -186,12 +186,14 @@ def participant_lock_key(bus_key: str, participant: str) -> str:
 
 
 def _broker_home(lock_root: Path) -> Path:
-    """Where a broker publishes itself: beside the device locks it holds.
+    """Where a broker publishes its descriptor, its key and its log: the device-lock root itself.
 
-    Derived from the lock root rather than from the home directory again, so a
-    broker and the lock it takes cannot end up in two different places, which is
-    the split ``bench.device_lock_root`` exists to prevent for locks."""
-    return safe_directory(lock_root.parent / BROKER_DIRECTORY_NAME)
+    The three files sit beside the bus lock they describe, so a broker and the lock
+    it takes cannot end up in two different places, which is the split
+    ``bench.device_lock_root`` exists to prevent for locks. Nothing is created here.
+    A directory of the broker's own beside the lock root would sit in the parent
+    the administrator owns, and an unprivileged account cannot write there (#1080)."""
+    return lock_root
 
 
 def descriptor_path(bus_key: str, lock_root: Path) -> Path:
@@ -468,6 +470,72 @@ def probe_bus_lock(bus_key: str, expected_owner_id: str | None, lock_root: Path)
             "side_effect_committed": False,
         }
     return {"ok": True, "bus_key": bus_key, "broker_owner_id": expected_owner_id, "bus_lock_held": True}
+
+
+def _bus_lock_taken(bus_key: str, lock_root: Path) -> bool:
+    """Whether some process holds the bus lock right now, asked without waiting.
+
+    A probe that finds the lock free takes it and gives it straight back, and it
+    leaves no holder record, so asking is never mistaken for owning the bus."""
+    probe = _LifetimeLock(lock_root / f"{resource_digest(bus_key)}.lock", lock_file_mode(lock_root))
+    try:
+        probe.acquire()
+    except BlockingIOError:
+        return True
+    except OSError:
+        # The lock could not be asked, which is not the same as its being taken.
+        return False
+    with suppress(BaseException):
+        probe.release()
+    return False
+
+
+def _another_accounts_hold(owner: BenchMutex, bus_key: str, lock_root: Path) -> JsonObject | None:
+    """The holder record of a bus that a process of another account holds, or None (#1080).
+
+    A broker publishes its descriptor and its key owner-only, so an account that did
+    not start the broker cannot read either. Without this check its attach would
+    spawn brokers that each exit as bus-busy until the start deadline, and the
+    refusal would name nobody. The holder record is group-readable and names the
+    holder, so it is read, and the lock says whether the holder still holds the
+    bus. Three things must hold together: the record belongs to another account
+    (its owner is read without following a link); the record says the bus is held;
+    and a non-blocking attempt at the bus lock finds it taken. A free lock means its
+    holder is gone, and the attach goes on as it always did. POSIX only, where a
+    file has an owning account."""
+    if os.name == "nt":
+        return None
+    try:
+        record_owner = os.lstat(lock_root / f"{resource_digest(bus_key)}.holder.json").st_uid
+    except OSError:
+        return None
+    if record_owner == os.geteuid():
+        return None
+    record = owner.holder(bus_key)
+    if not isinstance(record, dict) or record.get("state") != "held" or not isinstance(record.get("owner"), dict):
+        return None
+    return record if _bus_lock_taken(bus_key, lock_root) else None
+
+
+def _another_account_refusal(owner: BenchMutex, bus_id: str, participant: str, bus_key: str, record: JsonObject) -> JsonObject:
+    """The refusal for a bus another account holds: ``device_busy``, naming the holder (#1080).
+
+    It is the refusal a device hold already gives (``BenchMutex.busy_result``, which
+    carries the holder and the catalogue's steps), so no new error type is added.
+    ``held_by_another_account`` is what tells this case apart from a hold by this
+    account."""
+    refusal = owner.busy_result(bus_key, observed_holder=record)
+    holder = refusal.get("holder")
+    who = "CAN broker" if isinstance(holder, dict) and holder.get("frontend") == "can-broker" else "process"
+    refusal.update(
+        {
+            "summary": f"CAN bus '{bus_id}' is held by a {who} of another account, and this account cannot join it while that account holds it.",
+            "held_by_another_account": True,
+            "bus_id": bus_id,
+            "participant": participant,
+        }
+    )
+    return refusal
 
 
 # ---------------------------------------------------------------------------
@@ -1457,6 +1525,12 @@ def _attach_with_broker(config: AgenticHILConfig, bus_id: str, participant: str,
     waiting_for_broker_start = False
     attempts = 0
     while time.monotonic() < deadline:
+        # Named before anything is read or spawned: a bus another account holds has
+        # a descriptor and a key this account cannot read, so every broker it started
+        # would exit as bus-busy until the deadline and name nobody.
+        held_elsewhere = _another_accounts_hold(owner, bus_key, lock_root)
+        if held_elsewhere is not None:
+            raise ParticipantError(_another_account_refusal(owner, bus_id, participant, bus_key, held_elsewhere))
         descriptor = read_descriptor(bus_key, lock_root)
         if descriptor is not None:
             waiting_for_broker_start = False
@@ -1728,6 +1802,27 @@ def _deadline_refusal(exit_code: int | None, bus_id: str, participant: str, bus_
     return refusal
 
 
+def _open_broker_log(path: Path, mode: int | None) -> IO[bytes]:
+    """Open a broker's log for appending, created with the mode its lock root gives its files (#1080).
+
+    Every broker started for a bus appends to the same log. In the machine directory
+    the group's other accounts must be able to open it, so it takes the group's bits,
+    and a umask would clear them at creation. The mode is set on the file itself, and
+    corrected only on a file this account owns: another account's file is its own to
+    set."""
+    wanted = 0o600 if mode is None else mode
+    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0) | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+    descriptor = os.open(path, flags, wanted)
+    try:
+        opened = os.fstat(descriptor)
+        if os.name != "nt" and opened.st_uid == os.geteuid() and stat.S_IMODE(opened.st_mode) != wanted:
+            os.fchmod(descriptor, wanted)
+        return os.fdopen(descriptor, "ab")
+    except BaseException:
+        os.close(descriptor)
+        raise
+
+
 def _spawn_broker(config: AgenticHILConfig, bus_id: str, bus_key: str, lock_root: Path) -> subprocess.Popen:
     """Start a broker for this bus, detached from the run that started it.
 
@@ -1750,7 +1845,7 @@ def _spawn_broker(config: AgenticHILConfig, bus_id: str, bus_key: str, lock_root
     # The child's diagnostics go to a file rather than to a pipe: nobody is left
     # reading a broker's stderr once the run that started it has moved on, and a
     # full pipe would block the broker mid-bus.
-    with open(broker_log_path(bus_key, lock_root), "ab") as handle:
+    with _open_broker_log(broker_log_path(bus_key, lock_root), lock_file_mode(lock_root)) as handle:
         return spawn_detached_process(
             [
                 sys.executable,

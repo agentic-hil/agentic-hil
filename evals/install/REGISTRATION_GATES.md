@@ -49,10 +49,12 @@ the last released skill version; the installed skill must still match the
 distribution exactly.
 Codex must report an enabled entry; Claude must report a **connected user-scope**
 entry. The exact registered command must also answer an MCP initialization,
-the complete tool contract with annotations, and a
-`project_config_describe` call. A second, unconfigured project must expose MCP
-and answer `config_file_not_found`, proving registration is independent of
-project setup. The wheel stage uses the committed `tools.list.expected`; the
+a tool list, and a `project_config_describe` call. A configured server hides
+the tools its configuration cannot use, so the configured project's server must
+list a non-empty subset of the shipped contract, with no name outside it and
+every tool annotated. A second, unconfigured project must expose MCP, list the
+complete tool contract with annotations, and answer `config_file_not_found`,
+proving registration is independent of project setup. The wheel stage uses the committed `tools.list.expected`; the
 script stage checks against the installed published distribution's declaration
 and requires the core configuration, debugger and flashing tools. A future
 development tool therefore need not already exist on PyPI for the script to pass.

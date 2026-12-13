@@ -1,7 +1,8 @@
 """MCP over Streamable HTTP (2025-06-18) at /mcp: the bench's plan-only tools (#890).
 
-The listener hands every /mcp request here after its Origin and Host checks, so
-a browser is refused before a body is read. A request reaches the job service
+The listener hands every /mcp request here after its Origin, Host and bearer checks,
+so a browser and an unknown user are refused before a body is read, and a session
+is looked up only for the user who opened it (#1058). A request reaches the job service
 and the read provider and nothing else: no device, port, lock or file, and no
 argument is read as configuration or permission. Results pass through as the
 /v1 routes pass them, which is why a job token survives in the answer that
@@ -24,7 +25,7 @@ from jsonschema import Draft202012Validator
 
 from agentic_hil import __version__
 from agentic_hil.contracts import EMPTY_OBJECT_SCHEMA, NONEMPTY_STRING, object_schema, validate_tool_arguments
-from agentic_hil.httpapi import JobService, JobServiceError, McpBenchReads, ServerSettings
+from agentic_hil.httpapi import JOB_TOKEN_HEADER, JobService, JobServiceError, McpBenchReads, ServerSettings
 from agentic_hil.knowledge import remediation_fields
 from agentic_hil.mcp import (
     JSONRPC_INVALID_REQUEST,
@@ -56,7 +57,7 @@ _PLAN = {**NONEMPTY_STRING, "description": "The test plan as YAML text, the body
 _RUN = {**NONEMPTY_STRING, "description": "The job id, the job_id of the test_reactor_run answer."}
 _JOB_TOKEN = {
     **NONEMPTY_STRING,
-    "description": "The job_token of the test_reactor_run answer. Only needed outside the MCP session that submitted the job.",
+    "description": "The job_token of the test_reactor_run answer. Only needed outside the MCP session that submitted the job; the links the answer names send it in the Agentic-HIL-Job-Token header.",
 }
 _FILTER = {**NONEMPTY_STRING, "description": "Optional filter, passed to the bench as given."}
 
@@ -113,7 +114,7 @@ BENCH_MCP_TOOLS: list[JsonObject] = [
         "description": (
             "The compact report of an ended job. Set verbose to true for the full report. Includes junit_url, evidence_url "
             "and logs_url: where its JUnit, evidence "
-            "and logs are fetched with Authorization: Bearer and the job_token. Outside the submitting session pass "
+            "and logs are fetched with the user's Authorization: Bearer and the job_token in the Agentic-HIL-Job-Token header. Outside the submitting session pass "
             "job_token."
         ),
         "inputSchema": object_schema({"run": _RUN, "job_token": _JOB_TOKEN, "verbose": {"type": "boolean"}}, required=["run"]),
@@ -194,8 +195,9 @@ BENCH_TOOL_VALIDATORS = {str(tool["name"]): Draft202012Validator(tool["inputSche
 
 @dataclass
 class McpSession:
-    """One Mcp-Session-Id: who the client said it is, and the jobs it submitted with their tokens."""
+    """One Mcp-Session-Id: the user who opened it, who the client said it is, and the jobs it submitted with their tokens."""
 
+    user: str | None = None
     client_name: str | None = None
     jobs: dict[str, str] = field(default_factory=dict)
     lock: Lock = field(default_factory=Lock)
@@ -219,9 +221,10 @@ class McpEndpoint:
         self._sessions: dict[str, McpSession] = {}
         self._lock = Lock()
 
-    def open(self) -> tuple[str, McpSession]:
+    def open(self, user: str | None = None) -> tuple[str, McpSession]:
+        """A new session for `user`, the bench user whose credential opened it; only that user is answered by it (#1058)."""
         session_id = secrets.token_urlsafe(32)
-        session = McpSession()
+        session = McpSession(user=user)
         with self._lock:
             self._sessions[session_id] = session
         return session_id, session
@@ -297,7 +300,7 @@ def _post(handler: _JobRequestHandler, endpoint: McpEndpoint) -> None:
 
 
 def _initialize(handler: _JobRequestHandler, endpoint: McpEndpoint, message: JsonObject) -> None:
-    session_id, session = endpoint.open()
+    session_id, session = endpoint.open(handler.user)
     call = _McpCall(endpoint, session, _base_url(handler), handler.job_server.stopping)
     response = handle_single_mcp_message(message, call, _dispatch)
     if response is None or "result" not in response:
@@ -308,14 +311,16 @@ def _initialize(handler: _JobRequestHandler, endpoint: McpEndpoint, message: Jso
 
 
 def _known_session(handler: _JobRequestHandler, endpoint: McpEndpoint) -> tuple[str, McpSession] | None:
-    """The request's session, or None once the refusal has been answered."""
+    """The request's session, or None once the refusal has been answered.
+
+    A session another user opened is refused with the answer an unknown session gets, so a caller learns nothing from the difference (#1058)."""
     ids = handler.headers.get_all("Mcp-Session-Id", [])
     if len(ids) != 1:
         summary = "Mcp-Session-Id is required after initialize."
         handler._json(400, error_response(None, JSONRPC_INVALID_REQUEST, "Invalid Request", {"summary": summary}))
         return None
     session = endpoint.get(ids[0])
-    if session is None:
+    if session is None or session.user != handler.user:
         summary = "This Mcp-Session-Id is unknown or ended; initialize a new session."
         handler._json(404, error_response(None, JSONRPC_INVALID_REQUEST, "Invalid Request", {"summary": summary}))
         return None
@@ -481,9 +486,19 @@ def _run(arguments: JsonObject, call: _McpCall) -> JsonObject:
         for path in missing if isinstance(missing, list) else []:
             if isinstance(path, str):
                 url = f"{_job_url(call, job_id)}/artifacts/{quote(path, safe='/')}"
-                command = shlex.join(["curl", "-T", path, "-H", f"Authorization: Bearer {token}", url])
-                uploads.append({"path": path, "command": command})
+                uploads.append({"path": path, "command": _upload_command(path, token, url)})
     return {**submitted, "uploads": uploads}
+
+
+# The user's token is expanded by the shell from AGENTIC_HIL_BENCH_TOKEN and written into a curl
+# config that curl reads from stdin, so it is in no argument list; the job token travels in its header (#1058).
+_BENCH_TOKEN_CONFIG = "printf 'header = \"Authorization: Bearer %s\"\\n' \"$AGENTIC_HIL_BENCH_TOKEN\""
+
+
+def _upload_command(path: str, job_token: str, url: str) -> str:
+    """The command that uploads one artifact: the user's Bearer from the environment, and the job's token in its header."""
+    upload = shlex.join(["curl", "-K", "-", "-T", path, "-H", f"{JOB_TOKEN_HEADER}: {job_token}", url])
+    return f"{_BENCH_TOKEN_CONFIG} | {upload}"
 
 
 def _status(arguments: JsonObject, call: _McpCall) -> JsonObject:
