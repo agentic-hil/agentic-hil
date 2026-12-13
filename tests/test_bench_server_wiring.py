@@ -92,8 +92,12 @@ def test_an_issued_token_carries_a_job_through_its_whole_lifecycle(
     monkeypatch.setattr(benchjobs, "JobWorkerSource", lambda *args, **kwargs: workers)
     assert cli.entrypoint(["server", "token", "add", "alice"]) == 0
     output = capsys.readouterr()
-    saved = yaml.safe_load((Path(bench.config.state_root) / "server" / "users.yaml").read_text(encoding="utf-8"))
+    users_path = Path(bench.config.state_root) / "server" / "users.yaml"
+    saved = yaml.safe_load(users_path.read_text(encoding="utf-8"))
     token = issued_token(output.out + output.err, saved["users"]["alice"]["token_sha256"])
+    # An issued user holds no rights until the operator grants them (#1059): the submit role and the devices it may use.
+    saved["users"]["alice"].update({"roles": ["submit"], "devices": ["dut"]})
+    users_path.write_text(yaml.safe_dump(saved, sort_keys=False), encoding="utf-8")
 
     loaded = httpapi.load_server_settings(bench.config)
     assert loaded is not None

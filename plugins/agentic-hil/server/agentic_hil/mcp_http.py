@@ -38,6 +38,7 @@ from agentic_hil.mcp import (
     tool_result_text,
 )
 from agentic_hil.report import compact_report_lines
+from agentic_hil.serverusers import UserRights
 from agentic_hil.types import JsonObject
 
 if TYPE_CHECKING:
@@ -249,6 +250,8 @@ class _McpCall:
     progress_token: str | int | None = None
     emit: Callable[[JsonObject], None] | None = None
     keep_alive: Callable[[], None] | None = None
+    # What the bench grants the session's user, which the admission tools pass on (#1059).
+    rights: UserRights = field(default_factory=UserRights)
 
 
 def handle(handler: _JobRequestHandler) -> None:
@@ -287,7 +290,8 @@ def _post(handler: _JobRequestHandler, endpoint: McpEndpoint) -> None:
         # A response to a request this server never sends is accepted like a notification.
         handler._respond(202)
         return
-    call = _McpCall(endpoint, known[1], _base_url(handler), handler.job_server.stopping)
+    rights = handler.job_server.users.rights(handler.user)
+    call = _McpCall(endpoint, known[1], _base_url(handler), handler.job_server.stopping, rights=rights)
     token = _progress_token(message)
     if token is not None:
         _stream(handler, message, call, token)
@@ -474,11 +478,13 @@ def _plan(arguments: JsonObject) -> bytes:
 
 
 def _check(arguments: JsonObject, call: _McpCall) -> JsonObject:
-    return call.endpoint.service.check_plan(_plan(arguments), {}, submitted_by=call.session.client_name)
+    return call.endpoint.service.check_plan(_plan(arguments), {}, submitted_by=call.session.client_name, rights=call.rights)
 
 
 def _run(arguments: JsonObject, call: _McpCall) -> JsonObject:
-    submitted = call.endpoint.service.submit(_plan(arguments), {}, idempotency_key=None, submitted_by=call.session.client_name)
+    submitted = call.endpoint.service.submit(
+        _plan(arguments), {}, idempotency_key=None, submitted_by=call.session.client_name, rights=call.rights,
+    )
     job_id, token, missing = submitted.get("job_id"), submitted.get("job_token"), submitted.get("missing_artifacts")
     uploads: list[JsonObject] = []
     if isinstance(job_id, str) and isinstance(token, str):

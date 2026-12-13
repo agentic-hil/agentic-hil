@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 from httpserver_fakes import (
     ARTIFACT_PATH,
+    GRANTED_RIGHTS,
     IMAGE,
     JOB_ID,
     JOB_PATH,
@@ -65,8 +66,8 @@ def test_plan_rejection_matches_check_without_creating_job() -> None:
                 assert "location" not in response.headers
                 assert service.published == []
             assert service.calls[-2:] == [
-                Call("submit", (PLAN, {}), {"idempotency_key": None, "submitted_by": None}),
-                Call("check_plan", (PLAN, {}), {"submitted_by": None}),
+                Call("submit", (PLAN, {}), {"idempotency_key": None, "submitted_by": None, "rights": GRANTED_RIGHTS}),
+                Call("check_plan", (PLAN, {}), {"submitted_by": None, "rights": GRANTED_RIGHTS}),
             ]
 
         unmapped = service_error("test_unmapped_plan_error")
@@ -87,7 +88,7 @@ def test_plan_rejection_matches_check_without_creating_job() -> None:
         assert response.status == 200
         assert response.json() == preview
         assert "location" not in response.headers
-        assert service.calls[-1] == Call("check_plan", (PLAN, {}), {"submitted_by": None})
+        assert service.calls[-1] == Call("check_plan", (PLAN, {}), {"submitted_by": None, "rights": GRANTED_RIGHTS})
         assert service.published == []
 
 
@@ -109,11 +110,11 @@ def test_artifact_upload_completion_is_forwarded() -> None:
         assert response.headers["location"] == JOB_PATH
         assert response.headers["retry-after"] == str(settings.retry_after_s)
         assert response.json() == accepted
-        assert service.calls == [Call("submit", (PLAN, {}), {"idempotency_key": None, "submitted_by": None})]
+        assert service.calls == [Call("submit", (PLAN, {}), {"idempotency_key": None, "submitted_by": None, "rights": GRANTED_RIGHTS})]
 
         response = request(server, "PUT", ARTIFACT_PATH, body=IMAGE, headers=JOB_HEADER)
         assert response.status == 201
-        assert service.calls[-1] == Call("upload_artifact", (JOB_ID, "build/app.elf", IMAGE), {"job_token": TOKEN})
+        assert service.calls[-1] == Call("upload_artifact", (JOB_ID, "build/app.elf", IMAGE), {"job_token": TOKEN, "rights": GRANTED_RIGHTS})
         response = request(server, "GET", JOB_PATH)
         assert response.status == 200
         assert response.headers["etag"] == '"2"'
@@ -147,7 +148,7 @@ def test_artifact_refusals_and_digest_check() -> None:
         service.script("upload_artifact", {"job_id": JOB_ID, "missing_artifacts": []}, duplicate)
         response = request(server, "PUT", ARTIFACT_PATH, body=IMAGE, headers=headers)
         assert response.status == 201
-        assert service.calls[-1] == Call("upload_artifact", (JOB_ID, "build/app.elf", IMAGE), {"job_token": TOKEN})
+        assert service.calls[-1] == Call("upload_artifact", (JOB_ID, "build/app.elf", IMAGE), {"job_token": TOKEN, "rights": GRANTED_RIGHTS})
         response = request(server, "PUT", ARTIFACT_PATH, body=IMAGE, headers=headers)
         assert response.status == 409
         assert response.json() == duplicate.to_dict()
@@ -266,7 +267,7 @@ def test_idempotency_key_is_forwarded() -> None:
             assert response.json() == accepted
             assert response.headers["location"] == JOB_PATH
     expected = Call("submit", (PLAN, {"build/app.elf": IMAGE}), {
-        "idempotency_key": "example-repeat-key", "submitted_by": "submitter@example.invalid",
+        "idempotency_key": "example-repeat-key", "submitted_by": "submitter@example.invalid", "rights": GRANTED_RIGHTS,
     })
     assert service.calls == [expected, expected]
 

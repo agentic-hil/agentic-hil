@@ -26,6 +26,7 @@ from bench_job_fakes import (
     wait_for_state,
 )
 from httpserver_fakes import (
+    GRANTED_RIGHTS,
     IMAGE,
     JOB_ID,
     JOB_PATH,
@@ -273,7 +274,7 @@ def test_check_run_upload_status_and_report_flow_in_one_session() -> None:
             headers={header: value, "Authorization": f"Bearer {USER_TOKEN}"},
         )
         assert put.status == 201
-        assert service.calls[-1] == Call("upload_artifact", (JOB_ID, "build/app.elf", IMAGE), {"job_token": TOKEN})
+        assert service.calls[-1] == Call("upload_artifact", (JOB_ID, "build/app.elf", IMAGE), {"job_token": TOKEN, "rights": GRANTED_RIGHTS})
 
         status = mcp_call(server, session, "test_reactor_status", {"run": JOB_ID, "wait_s": 30}, request_id=3)
         assert status["structuredContent"] == {"ok": True, "tool": "test_reactor_status", **finished.status}
@@ -292,8 +293,10 @@ def test_check_run_upload_status_and_report_flow_in_one_session() -> None:
             assert TOKEN not in reported["structuredContent"][key], key
 
     assert [call.method for call in service.calls] == ["check_plan", "submit", "upload_artifact", "status", "wait_for_revision", "report"]
-    assert service.calls[0] == Call("check_plan", (PLAN, {}), {"submitted_by": MCP_CLIENT_NAME})
-    assert service.calls[1] == Call("submit", (PLAN, {}), {"idempotency_key": None, "submitted_by": MCP_CLIENT_NAME})
+    assert service.calls[0] == Call("check_plan", (PLAN, {}), {"submitted_by": MCP_CLIENT_NAME, "rights": GRANTED_RIGHTS})
+    assert service.calls[1] == Call(
+        "submit", (PLAN, {}), {"idempotency_key": None, "submitted_by": MCP_CLIENT_NAME, "rights": GRANTED_RIGHTS},
+    )
     assert service.calls[3] == Call("status", (JOB_ID,), {})
     assert service.calls[5] == Call("report", (JOB_ID,), {"job_token": TOKEN})
 
@@ -305,7 +308,7 @@ def test_job_report_tool_offers_compact_and_verbose_modes(tmp_path: Path, monkey
     with open_service(bench, workers) as service:
         endpoint = mcp_http.McpEndpoint(short_settings(), service)
         _, session = endpoint.open()
-        call = mcp_http._McpCall(endpoint, session, "http://127.0.0.1:8765", Event())
+        call = mcp_http._McpCall(endpoint, session, "http://127.0.0.1:8765", Event(), rights=GRANTED_RIGHTS)
         submitted = mcp_http._call_tool({
             "name": "test_reactor_run",
             "arguments": {"plan": plan(name="passing MCP report").decode()},

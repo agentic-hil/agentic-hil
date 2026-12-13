@@ -15,20 +15,106 @@ import hmac
 import os
 import re
 import secrets
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import yaml
 
 from agentic_hil.config import ConfigError, atomic_write_bytes, safe_directory, safe_file_lock, safe_open_binary
 from agentic_hil.types import AgenticHILConfig
 
+if TYPE_CHECKING:
+    from agentic_hil.test_reactor import TestConfig, TestStep
+
 USERS_FILE_NAME = "users.yaml"
 _USERS_KEY = "users"
 _TOKEN_KEY = "token_sha256"
+_ROLES_KEY = "roles"
+_DEVICES_KEY = "devices"
+_DENY_KEY = "deny"
+# The role a user needs to submit or check a plan, and to upload its artifacts (#1059).
+SUBMIT_ROLE = "submit"
+# The operations `deny` can withhold. A word outside this set makes the entry hold no rights (#1059).
+DENY_OPERATIONS = frozenset({"flash"})
 # The group and other read bits: a file other accounts can read is not kept as the bench's own.
 _OTHER_ACCESS = 0o044
 _DIGEST = re.compile(r"[0-9a-f]{64}")
+_FORBIDDEN_SUMMARY = "The bench's users file does not give this user the rights this request needs, so nothing was queued."
+
+
+def _forbidden() -> ConfigError:
+    """The one refusal a user's rights give, whatever the role, device or operation. It names no device and no inventory,
+    so a refusal never says whether a device exists or is assigned to someone else (#1059)."""
+    return ConfigError("forbidden_device", _FORBIDDEN_SUMMARY)
+
+
+def _is_flash(step: TestStep) -> bool:
+    """A step that writes an image into a device: `flash`, and a debug start in load mode, which writes it the same way (#1059)."""
+    return step.action == "flash" or (step.action == "debug_start" and step.arguments.get("mode") == "load")
+
+
+def _may_reach(config: AgenticHILConfig, step: TestStep, devices: frozenset[str]) -> bool:
+    """Whether every device the reactor would drive `step` on is one the user holds and the bench configures (#1059).
+
+    Every route key the step sets is judged, not only the one the reactor
+    drives, so a step that names two boards is judged on both. A step no device
+    kind serves is refused, as preflight refuses it, except a block step that
+    names nothing, which drives no device of its own. A name the bench does not
+    configure is refused as a name the user does not hold, so the answer does
+    not depend on whether the bench has the device."""
+    # Imported here: the reactor is needed to judge a plan, not to read a token, so a request that only reads one does not load it.
+    from agentic_hil.test_reactor import REPEAT_ACTION, ROUTE_FIELDS, step_device_class
+
+    device_class = step_device_class(config, step)
+    if device_class is None:
+        return step.action == REPEAT_ACTION and not step.route_keys
+    name = device_class.step_config_id(config, step)
+    if name is None:
+        return False
+    configured = device_class.config_entries(config)
+    routed = (getattr(step, field) for field in ROUTE_FIELDS)
+    reached = {name, *(value for value in routed if value is not None)}
+    return all(device in devices and device in configured for device in reached)
+
+
+def _name_list(value: Any) -> frozenset[str] | None:
+    """The names a rights list holds, or None when it is not a list of strings."""
+    if not isinstance(value, list) or not all(isinstance(name, str) for name in value):
+        return None
+    return frozenset(value)
+
+
+@dataclass(frozen=True)
+class UserRights:
+    """What one bench user may do on this bench, as the users file's `roles`, `devices` and `deny` say (#1059).
+
+    An empty set grants nothing, so a user with no entry holds no rights at all."""
+
+    roles: frozenset[str] = frozenset()
+    devices: frozenset[str] = frozenset()
+    deny: frozenset[str] = frozenset()
+
+    def check_role(self, role: str) -> None:
+        """Refuse unless the user holds `role`."""
+        if role not in self.roles:
+            raise _forbidden()
+
+    def check_plan(self, test_config: TestConfig, config: AgenticHILConfig) -> None:
+        """Refuse unless every device and operation the plan reaches is one this user may use.
+
+        Every step is judged on the device the reactor would drive it on, so the
+        forms a plan reaches a device by (its own key, a debugger alias, a step
+        nested in a repeat) are judged alike. A device the user may not use and a
+        device the bench does not have get the same refusal, so this answers the
+        same whether or not the name is configured. An unnamed step that the
+        bench cannot tell apart from the others is refused, since nothing shows
+        the user may use the device it would reach."""
+        from agentic_hil.test_reactor import flatten_steps
+
+        for step in flatten_steps(test_config.steps):
+            if ("flash" in self.deny and _is_flash(step)) or not _may_reach(config, step, self.devices):
+                raise _forbidden()
 
 
 def users_file_path(config: AgenticHILConfig) -> Path:
@@ -115,6 +201,26 @@ class UsersFile:
             if hmac.compare_digest(presented, entry[_TOKEN_KEY]):
                 matched = name
         return matched
+
+    def rights(self, user: str) -> UserRights:
+        """The rights the users file grants `user`, read on every request (#1059).
+
+        A user with no entry holds nothing, and so does one whose entry cannot be
+        read as rights: a `roles`, `devices` or `deny` that is not a list of
+        strings, a `deny` word this bench does not know, or a file that is not a
+        users document. Nothing is widened by a file the bench cannot use."""
+        try:
+            entry = _load(self.path)[_USERS_KEY].get(user)
+        except (ConfigError, OSError):
+            return UserRights()
+        if not isinstance(entry, dict):
+            return UserRights()
+        roles = _name_list(entry.get(_ROLES_KEY, []))
+        devices = _name_list(entry.get(_DEVICES_KEY, []))
+        deny = _name_list(entry.get(_DENY_KEY, []))
+        if roles is None or devices is None or deny is None or not deny <= DENY_OPERATIONS:
+            return UserRights()
+        return UserRights(roles=roles, devices=devices, deny=deny)
 
 
 def add_token(config: AgenticHILConfig, user: str) -> tuple[str, bool]:

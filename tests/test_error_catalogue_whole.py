@@ -686,7 +686,8 @@ SCANNED_MODULE_COUNT = 66
 # The bench listener's TLS refusals (#1057) add `server_tls_required` and `server_tls_unusable`,
 # both written from `agentic_hil.httpserver`: the 263rd and the 264th.
 # The bench's bearer check (#1058) adds `unauthorized`, the 265th.
-COLLECTED_TYPE_COUNT = 265
+# The bench's per-user rights (#1059) add `forbidden_device`, the 266th.
+COLLECTED_TYPE_COUNT = 266
 # A producer is a type together with a function that writes it. A type many
 # functions write, such as `invalid_argument`, keeps its place among the types
 # when one of those functions drops out of the scan, so the type count alone
@@ -792,7 +793,8 @@ COLLECTED_TYPE_COUNT = 265
 # `agentic_hil.httpserver`, so the producer count moves by three.
 # The bench's users (#1058) add three producers, in `agentic_hil.serverusers` and
 # `agentic_hil.httpserver`, so the producer count moves by three more.
-PRODUCER_COUNT = 781
+# The bench's per-user rights (#1059) add one producer of `forbidden_device`, in `agentic_hil.serverusers`.
+PRODUCER_COUNT = 782
 
 
 def pin_problems(inventory: Inventory) -> list[str]:

@@ -790,6 +790,14 @@ ERROR_CATALOGUE: dict[str, ErrorRemedy] = {
         ),
         do_not=("Do not put the token in a URL, a query string or a command's arguments, and do not send a token that was issued to someone else.",),
     ),
+    "forbidden_device": ErrorRemedy(
+        meaning="The bench's users file does not give this user what the request needs: the submit role, each device the plan reaches, or a flash the user's deny list withholds. The bench refuses a device the user may not use and a device the bench does not have in the same way, so the refusal does not say which it is.",
+        remediation=(
+            "Ask the bench operator whether your user holds the submit role, the devices this plan reaches, and whether a deny entry withholds flash from you.",
+            "Send the plan again once the operator has granted what it needs; a plan that names only configured devices you hold is not refused for rights.",
+        ),
+        do_not=("Do not try other device names to learn which devices the bench has, and do not send a plan under another user's credential.",),
+    ),
     "job_token_invalid": ErrorRemedy(
         meaning="The job token in the Agentic-HIL-Job-Token header does not belong to this job.",
         remediation=("Use the job ID and token from the same submission response.",),

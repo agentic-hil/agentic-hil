@@ -53,6 +53,10 @@ MCP_HEADERS = {"Content-Type": "application/json", "Accept": "application/json, 
 USER = "fixture-user"
 USER_TOKEN = "fixture-user-token"
 UNKNOWN_CREDENTIAL = "fixture-unknown-credential"
+# Every device name the bench tests route a plan to (#1059), and the rights a fixture user holds: the submit role on all of them.
+GRANTED_DEVICES = ("dut", "other", "console", "shared", "feedback", "dut_can")
+GRANTED_RIGHTS = serverusers.UserRights(roles=frozenset({"submit"}), devices=frozenset(GRANTED_DEVICES))
+_GRANT_DOCUMENT = {"roles": ["submit"], "devices": list(GRANTED_DEVICES)}
 
 
 @dataclass(frozen=True)
@@ -98,17 +102,21 @@ class ScriptedJobService:
 
     def submit(
         self, plan: bytes, artifacts: Mapping[str, bytes], *,
-        idempotency_key: str | None, submitted_by: str | None,
+        idempotency_key: str | None, submitted_by: str | None, rights: serverusers.UserRights,
     ) -> JsonObject:
-        return self._call("submit", plan, dict(artifacts), idempotency_key=idempotency_key, submitted_by=submitted_by)
+        return self._call(
+            "submit", plan, dict(artifacts), idempotency_key=idempotency_key, submitted_by=submitted_by, rights=rights,
+        )
 
     def check_plan(
-        self, plan: bytes, artifacts: Mapping[str, bytes], *, submitted_by: str | None,
+        self, plan: bytes, artifacts: Mapping[str, bytes], *, submitted_by: str | None, rights: serverusers.UserRights,
     ) -> JsonObject:
-        return self._call("check_plan", plan, dict(artifacts), submitted_by=submitted_by)
+        return self._call("check_plan", plan, dict(artifacts), submitted_by=submitted_by, rights=rights)
 
-    def upload_artifact(self, job_id: str, path: str, body: bytes, *, job_token: str) -> JsonObject:
-        return self._call("upload_artifact", job_id, path, body, job_token=job_token)
+    def upload_artifact(
+        self, job_id: str, path: str, body: bytes, *, job_token: str, rights: serverusers.UserRights,
+    ) -> JsonObject:
+        return self._call("upload_artifact", job_id, path, body, job_token=job_token, rights=rights)
 
     def status(self, job_id: str) -> JobStatus:
         return self._call("status", job_id)
@@ -300,12 +308,20 @@ class FixtureUsers:
                 return name
         return None
 
+    def rights(self, user: str) -> serverusers.UserRights:
+        """The fixture grant for each user the fixture names, and nothing for anyone else (#1059)."""
+        return GRANTED_RIGHTS if user in self.tokens else serverusers.UserRights()
 
-def write_users_file(path: Path, tokens: Mapping[str, str], **extra: Any) -> Path:
+
+def write_users_file(path: Path, tokens: Mapping[str, str], *, grants: Mapping[str, Mapping[str, Any]] | None = None, **extra: Any) -> Path:
     """Write a users file the way `agentic-hil server token add` leaves it: each token only as its SHA-256 digest (#1058).
 
-    Keys beside `users` are kept as given. The file is owner-only, as the bench writes it."""
-    users = {name: {"token_sha256": hashlib.sha256(token.encode("utf-8")).hexdigest()} for name, token in tokens.items()}
+    Each user holds the fixture grant (#1059) unless `grants` gives that user its own roles, devices and deny. Keys
+    beside `users` are kept as given. The file is owner-only, as the bench writes it."""
+    users = {
+        name: {"token_sha256": hashlib.sha256(token.encode("utf-8")).hexdigest(), **(grants or {}).get(name, _GRANT_DOCUMENT)}
+        for name, token in tokens.items()
+    }
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(yaml.safe_dump({"users": users, **extra}), encoding="utf-8")
     path.chmod(0o600)
