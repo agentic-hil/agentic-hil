@@ -62,6 +62,7 @@ exclude tests/test_tool_definition_score_model.py
 exclude tests/test_withhold.py
 exclude tests/test_agent_registration_gate.py
 exclude tests/test_plugin_install_gate.py
+exclude tests/test_plugin_install_gate_harness.py
 # The battery is `tools/bench_battery.py`, so its test imports out of the same
 # directory and cannot collect from a distribution that does not carry it.
 exclude tests/test_bench_battery.py
