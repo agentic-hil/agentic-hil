@@ -219,6 +219,22 @@ def test_each_leg_uploads_its_junit_report_even_after_a_test_failure() -> None:
     assert settings.get("retention-days") == 14, settings
 
 
+@pytest.mark.parametrize("artifact", ["agent-registration-gate", "plugin-install-gate"])
+def test_agent_registration_evidence_always_uploads_and_errors_if_missing(artifact: str) -> None:
+    """Both gates must upload evidence even when a gate fails."""
+    steps = workflow_document(WORKFLOW)["jobs"]["agent-registration"]["steps"]
+    uploads = [
+        step for step in steps
+        if step.get("uses", "").startswith("actions/upload-artifact@")
+        and step.get("with", {}).get("name") == artifact
+    ]
+
+    assert len(uploads) == 1, uploads
+    upload = uploads[0]
+    assert upload.get("if") == "${{ always() }}", upload
+    assert upload["with"].get("if-no-files-found") == "error", upload
+
+
 def test_every_leg_names_its_worker_count() -> None:
     """pytest-xdist names the workers it started only at the default verbosity.
 

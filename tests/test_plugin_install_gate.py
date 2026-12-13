@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from evals.install.plugin_gate import REPORT_PREFIX
-from tools.test_plugin_install import main
+from tools.test_plugin_install import main, resolve_engine
 
 PREREQUISITES = {"claude": "2.1.218 (Claude Code)", "python3": "Python 3.12.3"}
 LAUNCH = {"command": "agentic-hil"}
@@ -141,6 +141,29 @@ def failing_report() -> dict:
     report["ok"] = False
     report["cases"][0] = {"name": "plugin-first-install", "status": "failed", "detail": FAILED_DETAIL, "seconds": 3.42}
     return report
+
+
+def test_missing_engine_has_a_report_before_resolution_and_leaves_failure_evidence_in_the_output_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The failure handler can create a report even if the initial write was lost."""
+    engine = tmp_path / "missing-engine"
+    output = tmp_path / "output"
+    report_path = output / "report.json"
+    report_before_resolution = False
+
+    def observe_resolution(value: str) -> Path:
+        nonlocal report_before_resolution
+        report_before_resolution = report_path.is_file()
+        return resolve_engine(value)
+
+    monkeypatch.setattr("tools.test_plugin_install.resolve_engine", observe_resolution)
+    assert main(["--engine", engine.as_posix(), "--output", str(output)]) == 1
+
+    assert report_before_resolution
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert report["ok"] is False
+    assert engine.name in report["error"]
 
 
 @pytest.mark.parametrize("engine_name", ["docker", "podman"])
