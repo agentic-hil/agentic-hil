@@ -242,6 +242,20 @@ def test_the_skill_sends_an_unregistered_server_to_agent_install() -> None:
         raise AssertionError("the skill does not send an unregistered server to agent-install")
 
 
+def test_update_row_routes_plugin_and_standalone_servers() -> None:
+    copies = (PLUGIN_SKILL.read_text(encoding="utf-8"), PACKAGED_SKILL.read_text(encoding="utf-8"))
+    for text in copies:
+        routing = _section(text, "## Route firmware work to these tools")
+        row = re.search(r"^\|\s*Update Agentic HIL itself to the newest release\s*\|([^|\n]+)\|", routing, re.MULTILINE)
+        route = " ".join(row[1].split()).lower() if row else ""
+        launch = r"(?:if|when) the claude code plugin (?:started|launched) (?:this|the) server"
+        if not re.fullmatch(rf"{launch}, (?:ask the operator to )?update the plugin(?: itself)?[.;] otherwise,? (?:use|call) `server_upgrade`\.?", route):
+            raise AssertionError(
+                "Both skills must direct the update request to a plugin update when the Claude Code plugin started "
+                "the server and to server_upgrade otherwise."
+            )
+
+
 def test_the_installation_guide_does_not_call_the_plugin_launch_a_uvx_launch() -> None:
     """The guide's paragraph on a persisted launch does not call the plugin's bundled launch a uvx launch.
 

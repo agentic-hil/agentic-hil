@@ -37,7 +37,7 @@ directly.
 | Create, read, or change this project's configuration | `project_config_create`, `project_config_describe`, `project_config_set`, `project_config_adopt_hardware`, `project_config_reload_description` |
 | Is the bench held, and does an open incident need signing | `hardware_lease_status` |
 | The bench is quarantined on a broken audit trail | `hardware_recover` |
-| Update Agentic HIL itself to the newest release | `server_upgrade` |
+| Update Agentic HIL itself to the newest release | If the Claude Code plugin started this server, ask the operator to update the plugin itself. Otherwise, use `server_upgrade`. |
 
 Declare a multi-step sequence before its first call: `bench_run_start` with
 `devices: [{"kind": "debugger"|"uart"|"can"|"power_supply", "id": "<config entry>"}]`
