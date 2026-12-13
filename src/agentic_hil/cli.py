@@ -6068,24 +6068,27 @@ PLUGIN_LAUNCHER = "claude-code-plugin"
 
 
 def _user_registration_beside_the_plugin(claude_code_plugin: bool) -> Path | None:
-    """Claude Code's user-level entry for this server, when the plugin started this process.
-
-    Only the plugin's launch argument marks a launch as the plugin's, so a server started
-    any other way never stands down, whatever the environment holds. A user configuration
-    that cannot be read counts as no registration, and the server answers as it would
-    without one.
-    """
+    """Find the user registration a Claude Code plugin launch can defer to."""
     if not claude_code_plugin:
         return None
+    config_dir = os.environ.get("CLAUDE_CONFIG_DIR")
     try:
-        path = _agent_mcp_config_path("claude-code")
+        if config_dir:
+            path = _external_user_path(Path(config_dir) / ".claude.json", "MCP user configuration")
+        else:
+            path = _agent_mcp_config_path("claude-code")
         document = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError, ConfigError):
         return None
     servers = document.get("mcpServers") if isinstance(document, dict) else None
-    if isinstance(servers, dict) and isinstance(servers.get("agentic-hil"), dict):
-        return path
-    return None
+    registration = servers.get("agentic-hil") if isinstance(servers, dict) else None
+    if not isinstance(registration, dict):
+        return None
+    if "command" in registration:
+        command = registration["command"]
+        return path if isinstance(command, str) and command and shutil.which(command) else None
+    url = registration.get("url")
+    return path if isinstance(url, str) and url else None
 
 
 def _stand_down(registration: Path) -> int:
@@ -6114,9 +6117,9 @@ def run_mcp_stdio(config_path: str | None = None, *, claude_code_plugin: bool = 
     hard stop: reading "broken" as "absent" would let a damaged file be replaced
     by a generated one, silently discarding the policy an operator wrote.
 
-    A server the Claude Code plugin started stands down when a user-level
-    registration exists: it writes one line to stderr and exits without answering
-    the handshake, so one Agentic HIL server answers the session."""
+    A server the Claude Code plugin started stands down when it finds a usable
+    user-level registration. It writes one line to stderr and exits without
+    answering the handshake, so one Agentic HIL server answers the session."""
     registration = _user_registration_beside_the_plugin(claude_code_plugin)
     if registration is not None:
         return _stand_down(registration)
