@@ -565,6 +565,110 @@ def test_the_plugin_skill_says_a_pending_server_is_installing_not_broken() -> No
         )
 
 
+PYTHON3_GUIDANCE_SENTENCE = "the `python3` guidance above applies to it"
+# One case per observed cause of a failed plugin server: the signature the server or the launcher shows,
+# the words the paragraph that carries it must hold (the step), the words it must not hold, and the
+# message raised when no paragraph does. The signatures are the strings observed on Claude Code on Linux
+# with the default layout, and the launcher's own log lines.
+FAILED_SERVER_CASES = (
+    pytest.param(
+        'Executable not found in $PATH: "stdio"',
+        (INSTALLATION_GUIDE, "restart"),
+        (),
+        "the plugin skill does not send a failed server with no usable python3 to the installation guide and a restart",
+        id="no-usable-python3",
+    ),
+    pytest.param(
+        '"deferred": true',
+        ("CONNECTION_CLOSED", "Connected", "intended"),
+        (INSTALLATION_GUIDE,),
+        "the plugin skill does not tell a stand-down beside a user-level registration apart as the intended result",
+        id="stand-down",
+    ),
+    pytest.param(
+        "connection timed out",
+        ("restart",),
+        (INSTALLATION_GUIDE,),
+        "the plugin skill does not send a timed-out first start to a restart",
+        id="timed-out-first-start",
+    ),
+    pytest.param(
+        '"step": "install"',
+        ("CONNECTION_CLOSED", "pypi.org", "files.pythonhosted.org"),
+        (INSTALLATION_GUIDE,),
+        "the plugin skill does not send a first-start install that could not reach the package index "
+        "to restoring network access",
+        id="failed-install-network",
+    ),
+    pytest.param(
+        '"step": "venv"',
+        ("python3-venv",),
+        (INSTALLATION_GUIDE,),
+        "the plugin skill does not send a first-start install without python3-venv to installing python3-venv",
+        id="missing-python3-venv",
+    ),
+)
+
+
+def _normalised_paragraphs(section: str) -> list[str]:
+    """The section's paragraphs, split on blank lines first, then with each one's whitespace collapsed and case folded."""
+    return [" ".join(block.split()).lower() for block in section.split("\n\n")]
+
+
+def _one_paragraph_routes_the_cause(
+    section: str, signature: str, required: tuple[str, ...], forbidden: tuple[str, ...]
+) -> bool:
+    """Whether one paragraph of the section holds the signature and every required word, and none of the forbidden ones."""
+    return any(
+        signature.lower() in paragraph
+        and all(word.lower() in paragraph for word in required)
+        and not any(word.lower() in paragraph for word in forbidden)
+        for paragraph in _normalised_paragraphs(section)
+    )
+
+
+@pytest.mark.parametrize(("signature", "required", "forbidden", "message"), FAILED_SERVER_CASES)
+def test_the_plugin_skill_routes_a_failed_server_by_its_cause(
+    signature: str, required: tuple[str, ...], forbidden: tuple[str, ...], message: str
+) -> None:
+    """Each observed cause of a failed plugin server has a paragraph that gives its signature and its step.
+
+    The section is split into paragraphs on blank lines, and the whitespace inside each paragraph is
+    normalised afterwards, so a signature the text wraps across lines still matches. The paragraph has
+    to carry the step's words, and must not send the user to the installation guide where the cause
+    does not need a reinstall.
+    """
+    text = PLUGIN_SKILL.read_text(encoding="utf-8")
+    section = _section(text, PLUGIN_SERVER_HEADING)
+    if not _one_paragraph_routes_the_cause(section, signature, required, forbidden):
+        raise AssertionError(message)
+
+
+def test_the_plugin_skill_says_the_log_holds_the_launchers_line_escaped() -> None:
+    """Claude Code writes the server's stderr into the `debug` text of a JSON log line, so its quotes are escaped.
+
+    A search for `"deferred": true` as the cause paragraphs print it finds nothing in that file. Observed
+    on the bench host for PR #1100: the stand-down's log holds `\\"deferred\\": true`. The section has
+    to say so once, with the escaped form of both lines it tells the agent to look for.
+    """
+    text = PLUGIN_SKILL.read_text(encoding="utf-8")
+    section = " ".join(_section(text, PLUGIN_SERVER_HEADING).split())
+    for escaped in ('\\"deferred\\": true', '\\"step\\": \\"install\\"'):
+        if escaped not in section:
+            raise AssertionError(f"the plugin skill does not give the log's escaped form {escaped}")
+
+def test_the_plugin_skill_no_longer_sends_every_failed_server_to_the_python3_guidance() -> None:
+    """The plugin-only section no longer sends every failed server to the python3 guidance.
+
+    That guidance is right only for a server with no usable python3. The sentence that applied it to
+    every failed server must be gone from every paragraph of the section, including where the text wraps.
+    """
+    text = PLUGIN_SKILL.read_text(encoding="utf-8")
+    section = _section(text, PLUGIN_SERVER_HEADING)
+    if any(PYTHON3_GUIDANCE_SENTENCE.lower() in paragraph for paragraph in _normalised_paragraphs(section)):
+        raise AssertionError("the plugin skill still sends every failed server to the python3 guidance")
+
+
 def _names_the_scoped_server(text: str) -> bool:
     """Whether the plugin-only section of this skill text names the server as Claude Code lists it."""
     return PLUGIN_SERVER_NAME in _section(text, PLUGIN_SERVER_HEADING)

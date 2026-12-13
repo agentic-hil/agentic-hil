@@ -451,8 +451,7 @@ release's code, with the dependencies named in `server/requirements.txt`. The fi
 needs Python 3.10 or newer as `python3`, and access to pypi.org and files.pythonhosted.org,
 because the launcher installs those dependencies into a private environment, checked against their
 SHA-256 hashes. Later starts reuse that environment. Without a usable `python3` the server
-does not start: point the user to the [installation guide](https://github.com/agentic-hil/agentic-hil/blob/master/docs/installation.md)
-and ask for a restart once it is in place.
+does not start. The causes of a failed server are set out below, and each has its own step.
 
 Claude Code lists the server as `plugin:agentic-hil:agentic-hil`. The registration check
 above runs `claude mcp get agentic-hil`, which does not list a plugin server, so look for
@@ -465,13 +464,63 @@ broken and not missing. For this case, do not apply the checks of "Reach the too
 the MCP server", do not send the user to the installation guide, and do not report the
 installation as failed. Tell the user that the first start is still installing, and ask them
 to check `/mcp` until `plugin:agentic-hil:agentic-hil` shows as connected. Its tools are
-usable once it does. A server shown as failed is a different case, and the `python3`
-guidance above applies to it.
+usable once it does. A server shown as failed is a different case, and the causes below tell
+it apart.
 
-If `agentic-hil` is also registered for your user account, the plugin's server stands
-down: it writes one line to stderr and exits without answering, and the user-level
-registration serves the tools. That is the intended result. Do not try to make the
-plugin's server answer beside it.
+Before you report the plugin's server as failed, find out which cause it has. Run
+`claude mcp list` in a trusted project folder, or ask the user to run it, and read the line for
+`plugin:agentic-hil:agentic-hil`. A failed server shows `Failed to connect`, followed by
+Claude Code's reason. The server's log is under
+`~/.cache/claude-cli-nodejs/<project folder with / replaced by ->/mcp-logs-plugin-agentic-hil-agentic-hil/<timestamp>.jsonl`,
+and the file with the latest timestamp is the one to read. Each line of that file is a JSON object,
+and the server's stderr sits inside its `debug` text with every quote escaped: the launcher's
+`"deferred": true` reads `\"deferred\": true` there, and `"step": "install"` reads
+`\"step\": \"install\"`. Search for the escaped form, or for the bare word `deferred` or the step's
+name, not for the quoted text as this section prints it. The display texts and the log path in
+this section were observed with Claude Code 2.1 on Linux, with the default layout (`~/.claude.json`,
+no `CLAUDE_CONFIG_DIR`). The `step` names are the launcher's own. On another platform or version,
+check the texts and the path before you rely on them. Do not apply the checks of "Reach the tools through the MCP server" to a failed plugin server: they
+read `claude mcp get agentic-hil`, which does not list a plugin server.
+
+No usable `python3`. The failed server shows `ENOENT: Executable not found in $PATH: "stdio"`.
+Claude Code names `stdio` in that message, not `python3`. A `python3` older than 3.10 is not
+usable either; the log then holds `"step": "python"`, and the step is the same. Tell the user
+that the server needs Python 3.10 or newer as `python3`: point them to the
+[installation guide](https://github.com/agentic-hil/agentic-hil/blob/master/docs/installation.md)
+and ask them to restart once it is in place. Only this cause gets the installation guide.
+
+If `agentic-hil` is also registered for the user account, the plugin's server stands down, and
+Claude Code can show it as failed. The plugin entry shows `CONNECTION_CLOSED: Connection closed`,
+the user-level `agentic-hil` entry shows `Connected`, and the log holds the line
+`"deferred": true`. The plugin's server writes that line to stderr and exits without answering,
+and the user-level registration serves the tools. That is the intended result: use the user-level
+server's tools, do not report a failure, and do not try to make the plugin's server answer beside
+it. Do not send the user to the installation guide for this case.
+
+A first start that outlasted Claude Code's connect timeout. The plugin entry shows
+`connection timed out after` followed by a number of milliseconds, and the log holds
+`connection timed out`. Claude Code stopped waiting before the first start finished installing the
+dependencies. The unfinished `server-<hash>-py<ver>.partial-<pid>` directory is never reused: the
+next start builds the environment again, and in the observed case the server then showed as
+connected. Tell the user to restart Claude Code, then check `/mcp` until
+`plugin:agentic-hil:agentic-hil` shows as connected. Do not send the user to the installation
+guide for this case.
+
+A first start that could not reach the package index. The plugin entry shows
+`CONNECTION_CLOSED: Connection closed`, and no user-level `agentic-hil` entry shows as connected.
+The log holds pip's own error, then `"step": "install"` with a summary that pip could not install
+the locked dependencies. Read pip's error before you choose the step. When it shows that
+pypi.org or files.pythonhosted.org could not be reached, with a connection, proxy or TLS error,
+tell the user to restore access to both hosts, then restart Claude Code. Otherwise, report what
+pip's error names, and do not send the user to restore network access.
+Do not send the user to the installation guide for this case: `python3` runs, since the launcher
+reached its install step, and the plugin installs its own dependencies on the next start.
+
+A first start without the `python3-venv` package. The log holds `"step": "venv"`, with a summary
+that the server environment could not be created and a hint to install `python3-venv` on Debian
+and Ubuntu. Tell the user to install the `python3-venv` package on Debian or Ubuntu, then restart
+Claude Code. Do not send the user to the installation guide for this case, because `python3`
+runs. How `claude mcp list` shows this cause was not observed, so identify it from the log line.
 
 For an unattended bench, or a server that must not change when the plugin updates, install a
 persistent copy as the installation guide describes, pinned to this release, then register it,
