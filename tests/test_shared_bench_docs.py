@@ -16,6 +16,9 @@ import re
 from pathlib import Path
 
 import yaml
+from test_remote_client import nonloopback_bench_example_schemes, remote_action_help
+
+from agentic_hil import cli
 
 REPO = Path(__file__).resolve().parents[1]
 # The addresses a page may show: loopback, the wildcard, the private ranges and the documentation ranges.
@@ -137,6 +140,25 @@ def test_readme_names_the_shared_bench() -> None:
     if "shared bench" not in words(readme) or "docs/shared-bench.md" not in readme:
         raise AssertionError("README.md does not name the shared bench")
     assert missing_from(readme, ("curl", "mcp", "http")) == []
+
+
+def test_root_shared_bench_paragraphs_match_remote_submit_help_on_nonloopback_schemes() -> None:
+    help_schemes = nonloopback_bench_example_schemes(remote_action_help(cli.build_parser(), "submit"))
+    schemes_by_file = {}
+    for path in ("README.md", "AGENTS.md", "CLAUDE.md"):
+        paragraphs = (words(paragraph) for paragraph in re.split(r"\n[ \t]*\n", read(path)))
+        schemes_by_file[path] = {
+            scheme
+            for paragraph in paragraphs
+            if "`agentic-hil serve`" in paragraph and "docs/shared-bench.md" in paragraph
+            for scheme in re.findall(r"\b(?:over|via|using|uses?) (https?)\b", paragraph)
+        }
+
+    if help_schemes != {"https"} or any(schemes != help_schemes for schemes in schemes_by_file.values()):
+        raise AssertionError(
+            "The shared-bench submission paragraphs in README.md, AGENTS.md and CLAUDE.md "
+            "must each agree with the rendered remote submit --bench help on HTTPS for non-loopback benches"
+        )
 
 
 def test_security_design_states_the_shared_bench_boundary() -> None:
