@@ -44,6 +44,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from test_plugin_route import INSTALLATION_GUIDE
 from test_server_upgrade import upgradable_config
 
 from agentic_hil import __version__
@@ -824,7 +825,6 @@ def test_an_upgrade_failure_renders_the_standing_what_to_do_from_the_catalogue(m
     # sees a rendering at all.
     assert result["remediation"] and result["do_not"]
     assert any("install.stderr" in step for step in result["remediation"])
-    assert any("install.sh" in step for step in result["remediation"])
     # And a failure that met no proxy is never told to install one's CA. The
     # imperative was an unconditional remediation item, so a resolver error with
     # no `certificates` evidence still read "install the proxy's own CA
@@ -839,6 +839,9 @@ def test_an_upgrade_failure_renders_the_standing_what_to_do_from_the_catalogue(m
     assert "What to do" in rendered
     assert "Do not" in rendered
     assert "install.stderr" in rendered
+
+    if not any(INSTALLATION_GUIDE in step for step in result["remediation"]):
+        raise AssertionError("The failed upgrade must include the installation guide link in its repair steps")
 
 
 def test_the_standing_proxy_remedy_is_said_once_and_the_measured_one_beside_it(monkeypatch: pytest.MonkeyPatch) -> None:

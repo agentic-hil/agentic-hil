@@ -27,6 +27,8 @@ from support import (
     wait_until_process_ended,
 )
 
+from agentic_hil.knowledge import catalogue_entry
+
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 
 PLUGIN_ROOT = REPOSITORY_ROOT / "plugins"
@@ -183,6 +185,30 @@ def test_plugin_files_link_to_the_guide_without_direct_installer_commands() -> N
     for path in _plugin_text_files():
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
             assert not FETCH_AND_EXECUTE.search(line), f"{path}:{number} pipes a download into a shell: {line.strip()}"
+
+
+@pytest.mark.parametrize(
+    ("error_type", "recovery_details"),
+    [
+        pytest.param("upgrade_failed", ("install.stderr", "`certificates`"), id="upgrade_failed"),
+        pytest.param(
+            "config_schema_invalid",
+            ("src/agentic_hil/schemas/config.schema.json", "agentic-hil doctor"),
+            id="config_schema_invalid",
+        ),
+    ],
+)
+def test_catalogue_repair_steps_link_to_the_guide_without_installer_pipelines(
+    error_type: str, recovery_details: tuple[str, ...]
+) -> None:
+    entry = catalogue_entry(error_type)
+    assert entry is not None
+    remediation = "\n".join(entry["remediation"])
+
+    for detail in recovery_details:
+        assert detail in remediation
+    if INSTALLATION_GUIDE not in remediation or FETCH_AND_EXECUTE.search(remediation):
+        raise AssertionError(f"{error_type} remediation must link to the installation guide without piping a download into a shell")
 
 
 def test_the_guard_catches_every_fetch_and_execute_spelling() -> None:
