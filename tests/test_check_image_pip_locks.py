@@ -92,7 +92,7 @@ def test_each_base_uses_its_python_then_replaces_pip_before_resolving_the_other_
             {"python3", "python-unversioned-command"} if image.startswith("fedora")
             else {"python3", "python3-venv", "python-is-python3"}
         )
-    assert state["pip"] == "26.3"
+    assert state["pip"] == "26.3.1"
     assert state["removed"] is True
 
 
@@ -125,7 +125,7 @@ def test_a_failed_lock_names_the_image_lock_and_current_pip_and_removes_the_cont
     state["fail_lock"] = f"requirements/{lock}.txt"
     runtime.write_text(json.dumps(state))
     assert checker.main([]) == 1
-    assert f"image=default lock=requirements/{lock}.txt pip=pip 26.3" in capsys.readouterr().err
+    assert f"image=default lock=requirements/{lock}.txt pip=pip 26.3.1" in capsys.readouterr().err
     assert json.loads(runtime.read_text())["removed"] is True
 
 
