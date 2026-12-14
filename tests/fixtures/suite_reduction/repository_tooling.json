@@ -6410,6 +6410,15 @@
       }
     },
     {
+      "module": "tests/test_docs_flash_verdicts.py",
+      "tests_before": null,
+      "tests_after": null,
+      "seconds_before": null,
+      "seconds_after": null,
+      "status_before": "absent",
+      "status_after": "absent"
+    },
+    {
       "module": "tests/test_docs_stlink_download_failure.py",
       "tests_before": 3,
       "tests_after": 3,
