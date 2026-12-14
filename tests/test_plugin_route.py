@@ -16,6 +16,7 @@ import re
 import signal
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from types import SimpleNamespace
@@ -29,6 +30,7 @@ from support import (
     wait_until_process_ended,
 )
 
+from agentic_hil import canbroker
 from agentic_hil.knowledge import catalogue_entry
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
@@ -1084,6 +1086,52 @@ def test_plugin_bootstrap_succeeds_with_venv_pip_and_server_stand_ins_that_rejec
     assert list(settings_seen) == ["venv", "pip", "server"]
     assert settings_seen["pip"] == wheelhouse
     assert settings_seen["server"] == server_config
+
+
+@pytest.mark.parametrize("runtime_kind", ["valid", "absent", "empty", "relative", "nonexistent"])
+def test_plugin_bootstrap_can_broker_socket_root(
+    runtime_kind: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    launch = _load_launcher()
+    monkeypatch.setenv("CLAUDE_PLUGIN_DATA", str(tmp_path / "plugin-data"))
+    # Use the suite's short per-test sandbox so both filesystem addresses fit.
+    temp_root = Path(tempfile.gettempdir())
+    runtime_root = temp_root.with_name("run")
+    runtime_root.mkdir(mode=0o700)
+    monkeypatch.chdir(runtime_root.parent)
+    runtime_values = {
+        "valid": str(runtime_root),
+        "empty": "",
+        "relative": runtime_root.name,
+        "nonexistent": str(temp_root.with_name("missing")),
+    }
+    if runtime_kind == "absent":
+        monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
+    else:
+        monkeypatch.setenv("XDG_RUNTIME_DIR", runtime_values[runtime_kind])
+
+    server_environments: list[dict[str, str]] = []
+
+    def capture_server(command: list[str], effective: Mapping[str, str]) -> bool:
+        if launch.SERVE in command:
+            server_environments.append(dict(effective))
+        return True
+
+    status, _ = _start_with_stand_ins(launch, monkeypatch, accepts=capture_server)
+    assert status == 0
+    (server_environment,) = server_environments
+    with monkeypatch.context() as server:
+        server.setattr(os, "environ", server_environment)
+        server.setattr(tempfile, "tempdir", None)
+        endpoint = canbroker.endpoint_address("bench", tmp_path)
+
+    if os.name == "nt":
+        assert endpoint.startswith(r"\\.\pipe\agentic-hil-can-")
+    elif runtime_kind == "valid":
+        if Path(endpoint).parent.parent != runtime_root:
+            raise AssertionError("The plugin-launched CAN broker did not select the valid XDG_RUNTIME_DIR for its socket.")
+    else:
+        assert Path(endpoint).parent.parent == temp_root
 
 
 @pytest.mark.parametrize("state", ["absent", "ready"])
