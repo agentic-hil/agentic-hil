@@ -2763,6 +2763,48 @@ steps:
     assert sum(name == "com_read" for name, _ in service.calls) == 2
 
 
+def test_uart_expect_keeps_only_bounded_overlap_and_partial_utf16_byte_after_each_miss(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = uart_config(tmp_path)
+    plan_path = write_test_config(
+        tmp_path,
+        """version: 2
+steps:
+  - {port_id: dut_uart, action: uart_open}
+  - {port_id: dut_uart, action: uart_expect, pattern: 'Ωx{255}!', timeout_s: 5}
+  - {port_id: dut_uart, action: uart_close}
+""",
+    )
+    stream = codecs.BOM_UTF16_BE + ("Ж" + "a" * 256 + "Ω" + "x" * 255 + "!").encode("utf-16-be")
+    # Each oversized read ends on an odd offset. The second trim leaves the
+    # first byte of Ω in the decoder. The last read supplies the final byte of !.
+    first_end, second_end = 515, 1029
+    service = RecordingService(
+        uart_reads=[stream[:first_end], stream[first_end:second_end], stream[second_end:]],
+        uart_encoding="utf-16",
+    )
+    retained: list[tuple[bytes, str, bytes]] = []
+    trim = test_reactor.UartReadBuffer.trim
+
+    def observe_trim(buffer: test_reactor.UartReadBuffer, window: int, *, retain_unread: bool) -> None:
+        trim(buffer, window, retain_unread=retain_unread)
+        partial = buffer.decoder.getstate()[0] if buffer.decoder is not None else b""
+        retained.append((bytes(buffer.raw), buffer.pending_text, partial))
+
+    monkeypatch.setattr(test_reactor.UartReadBuffer, "trim", observe_trim)
+    result = TestReactor(config, service).run(load_test_config(str(plan_path), str(tmp_path)))  # type: ignore[arg-type]
+
+    assert len(retained) == 2, result
+    for end, (raw, pending_text, partial) in zip((first_end, second_end), retained, strict=True):
+        start = end - 512
+        assert raw == stream[start:end], f"Expected the last 512 bytes at offset {end}, retained {len(raw)} bytes"
+        assert pending_text == ""
+        assert partial == stream[start - 1:start]
+    assert result["ok"] is True, result
+    assert result["steps"][1]["result"]["reads"] == 3
+
+
 def test_uart_open_hands_the_plans_clean_buffer_choice_to_the_session(tmp_path: Path) -> None:
     # What the plan says about starting clean must reach `com_session_start`,
     # because that is the only thing standing between "the banner I matched came
