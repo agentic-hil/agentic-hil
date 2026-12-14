@@ -7,10 +7,11 @@ standard library, because it runs before any dependency is installed.
 The first start creates a virtual environment in the plugin's data directory, or in a
 fixed directory under the user's home when Claude Code names none, and installs the
 dependencies in `server/requirements.txt`: exactly those wheels, each checked against
-its SHA-256 hash, and none built from source. Later starts reuse that environment. Every
-start also removes the partial environments that earlier starts left beside it, once their
-processes have ended, and leaves those of processes still running. The server itself always
-comes from this plugin folder, never from the environment.
+its SHA-256 hash, and none built from source. Later starts reuse that environment while
+its interpreter is usable and rebuild it otherwise. Every start also removes the partial
+environments left by earlier starts whose processes have ended and leaves those of processes
+still running. The server itself always comes from this plugin folder, never from the
+environment.
 
 Standard output carries only the server's MCP messages. Progress goes to standard
 error, and a failed step ends with one JSON line on standard error that names the step.
@@ -56,6 +57,30 @@ def interpreter(environment: Path) -> Path:
     if os.name == "nt":
         return environment / "Scripts" / "python.exe"
     return environment / "bin" / "python"
+
+
+def interpreter_is_usable(environment: Path) -> bool:
+    """Check that the interpreter is present and, on Windows, can start."""
+    executable = interpreter(environment)
+    if not executable.is_file():
+        return False
+    if os.name != "nt":
+        return True
+
+    from agentic_hil.childenv import child_environment
+
+    # The Windows launcher can remain in place after its base Python is removed.
+    try:
+        probe = subprocess.run(
+            [str(executable), "-I", "-c", "pass"],
+            env=child_environment(),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except OSError:
+        return False
+    return probe.returncode == 0
 
 
 def install(environment: Path) -> int | None:
@@ -112,7 +137,7 @@ def install(environment: Path) -> int | None:
     try:
         os.rename(partial, environment)
     except OSError:
-        if not interpreter(environment).is_file():
+        if not interpreter_is_usable(environment):
             # The directory standing at the environment's name is unusable, so the rename
             # failed on it. Set it aside under this start's own name, then retry the rename.
             stale = environment.with_name(f"{environment.name}.stale-{os.getpid()}")
@@ -123,7 +148,7 @@ def install(environment: Path) -> int | None:
                 os.rename(partial, environment)
             shutil.rmtree(stale, ignore_errors=True)
         shutil.rmtree(partial, ignore_errors=True)
-        if not interpreter(environment).is_file():
+        if not interpreter_is_usable(environment):
             return fail("install", f"could not move the server environment into {environment}")
     return None
 
@@ -227,7 +252,7 @@ def bootstrap(argv: list[str]) -> int:
         return fail("lock", f"server/requirements.txt cannot be read: {error}")
     environment = environment_directory(digest)
     remove_ended_partials(environment)
-    if not interpreter(environment).is_file():
+    if not interpreter_is_usable(environment):
         status = install(environment)
         if status is not None:
             return status
