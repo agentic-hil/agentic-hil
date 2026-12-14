@@ -14,6 +14,7 @@ from agentic_hil.backends.common import (
     NOT_CONTACTED,
     READ_ONLY_TOOLS,
     CompletedCommand,
+    FlashOutput,
     command_for_log,
     contains_any,
     contains_failure_text,
@@ -975,13 +976,16 @@ class PyOCDBackend:
         audit_error = self._write_log(log_path, args, completed.stdout, completed.stderr, completed.returncode, completed.timed_out)
         if completed.timed_out:
             return self._finish_log_audit({"ok": False, "tool": tool, "backend": self.backend_name, "started_at": started_at, "finished_at": finished_at, "elapsed_ms": elapsed_ms, "error_type": "timeout", "summary": "Debugger command timed out.", "likely_causes": self._likely_causes("timeout"), "log_path": display_path(self.config, log_path)}, audit_error)
-        output = f"{completed.stdout}{completed.stderr}"
+        # The flash command puts the image last. The post-flash reset uses commander.
+        flash_output = FlashOutput(completed, action_args[-1]) if len(action_args) > 1 and action_args[0] == "flash" else None
+        output = flash_output.text if flash_output is not None else f"{completed.stdout}{completed.stderr}"
         if completed.returncode == 0:
             backend_error_type = self._backend_error_from_output(output, classify_as or tool)
             if backend_error_type is not None:
-                return self._finish_log_audit(self._failure_result(tool, started_at, finished_at, elapsed_ms, backend_error_type, log_path, completed), audit_error)
+                return self._finish_log_audit(self._failure_result(tool, started_at, finished_at, elapsed_ms, backend_error_type, log_path, completed, flash_output=flash_output), audit_error)
             return self._finish_log_audit({"ok": True, "tool": tool, "backend": self.backend_name, "started_at": started_at, "finished_at": finished_at, "elapsed_ms": elapsed_ms, "summary": "pyOCD command completed successfully.", "log_path": display_path(self.config, log_path)}, audit_error)
-        return self._finish_log_audit(self._failure_result(tool, started_at, finished_at, elapsed_ms, self._confirm_target_support(self._classify_output(output, classify_as or tool)), log_path, completed), audit_error)
+        backend_error_type = self._confirm_target_support(self._classify_output(output, classify_as or tool))
+        return self._finish_log_audit(self._failure_result(tool, started_at, finished_at, elapsed_ms, backend_error_type, log_path, completed, flash_output=flash_output), audit_error)
 
     def _prepare_symbol_read(self, tool: str, symbol: str, symbol_elf: JsonObject | None) -> JsonObject:
         """Everything both memory reads settle before a probe is opened.
@@ -1295,7 +1299,7 @@ class PyOCDBackend:
         # into `side_effect_status: unknown` and a cleanup-required lease.
         return tool in (READ_ONLY_TOOLS | SESSIONLESS_DEBUG_READS) and backend_error_type in self.READ_ONLY_PRE_CONTACT_BACKEND_ERRORS
 
-    def _failure_result(self, tool: str, started_at: str, finished_at: str, elapsed_ms: int, backend_error_type: str, log_path: str, completed: CompletedCommand) -> JsonObject:
+    def _failure_result(self, tool: str, started_at: str, finished_at: str, elapsed_ms: int, backend_error_type: str, log_path: str, completed: CompletedCommand, *, flash_output: FlashOutput | None = None) -> JsonObject:
         # likely_causes says what may be wrong; remediation says what to check
         # next, scoped to this backend. target_type_invalid is the case that
         # cost the most: without the fix in the result, the caller has to work
@@ -1306,6 +1310,8 @@ class PyOCDBackend:
         # lines that led up to it, and that is what the classification, the
         # summary and the causes were all read out of.
         result = {"ok": False, "tool": tool, "backend": self.backend_name, "started_at": started_at, "finished_at": finished_at, "elapsed_ms": elapsed_ms, "error_type": error_type, "backend_error_type": backend_error_type, "summary": self._summary_for_error(error_type), "likely_causes": self._likely_causes(error_type), **remediation_fields(error_type, self.backend_name), "log_path": display_path(self.config, log_path), **programmer_output_fields(completed)}
+        if flash_output is not None:
+            result.update(flash_output.failure_fields(backend_error_type, lambda line: self._classify_output(line, tool)))
         target_type = self.config.debugger.target_type if self.config.debugger else None
         if error_type == "target_type_invalid" and target_type:
             # The refusal carries the command that fixes it, with the configured

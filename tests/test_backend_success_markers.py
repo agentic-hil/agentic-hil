@@ -243,3 +243,50 @@ def test_a_quiet_success_carries_no_warnings_field(tmp_path: Path, monkeypatch: 
     assert reset["ok"] is True, reset
     assert "backend_warnings" not in reset
     assert reset["summary"] == "Target reset with mode 'run'."
+
+
+def test_confirmed_flash_ignores_echoed_image_paths_and_basenames_in_backend_warnings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    backend = openocd_backend.OpenOCDBackend(load_config(str(write_config(tmp_path, auto_probe_ids=False))))
+    names = ("firmware.elf", "firmware-failure.elf", "firmware-failed.elf", "firmware-error:.elf", "firmware-mismatch.elf")
+    images = [tmp_path / "build" / name for name in names]
+    echoes = [(image, echo) for image in images for echo in (image.as_posix(), image.name)]
+    image_in_failure_directory = tmp_path / "FAILURE" / "firmware.elf"
+    echoes.append((image_in_failure_directory, image_in_failure_directory.as_posix()))
+
+    verdicts = {}
+    for image, echo in echoes:
+        transcript = (
+            "AGENTIC_HIL_STAGE:init:ok\n"
+            "** Programming Started **\n"
+            f"wrote 1024 bytes from file {echo} in 0.1s\n"
+            "** Programming Finished **\n"
+            "** Verify Started **\n"
+            "** Verified OK **\n"
+            "AGENTIC_HIL_RESULT:flash_firmware:ok\n"
+        )
+        openocd_answering(monkeypatch, transcript, 0)
+
+        result = backend.flash_firmware({"resolved_path": str(image)})
+        verdicts[echo] = (result.get("ok"), result.get("success_confirmed"), bool(result.get("backend_warnings")))
+
+    if verdicts != dict.fromkeys((echo for _, echo in echoes), (True, True, False)):
+        raise AssertionError(
+            "OpenOCD must confirm the same marked flash without path-derived warnings for neutral, failure, failed, "
+            "error: and mismatch image names and the echoed full path ending in FAILURE/firmware.elf"
+        )
+
+
+def test_flash_preserves_nonzero_exit_and_reports_the_real_erase_failure_line_naming_the_image(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    backend = openocd_backend.OpenOCDBackend(load_config(str(write_config(tmp_path, auto_probe_ids=False))))
+    image = tmp_path / "build" / "firmware-failure.elf"
+    diagnostic = f"Error: failed erasing sectors 0 to 5 while programming {image.name}"
+    transcript = FLASH_ERASE_REFUSED_TRANSCRIPT.replace("Error: failed erasing sectors 0 to 5", diagnostic)
+    verdicts = {}
+    for returncode in (0, 1):
+        openocd_answering(monkeypatch, transcript, returncode)
+
+        result = backend.flash_firmware({"resolved_path": str(image)})
+        verdicts[returncode] = (result.get("ok"), result.get("error_type"), result.get("backend_error_type"), result.get("backend_error"))
+
+    if verdicts != dict.fromkeys((0, 1), (False, "flash_erase_failed", "flash_erase_failed", diagnostic)):
+        raise AssertionError("OpenOCD must preserve flash_erase_failed and report the original erase refusal in backend_error")

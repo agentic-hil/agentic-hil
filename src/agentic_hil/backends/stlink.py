@@ -15,6 +15,7 @@ from agentic_hil.backends.common import (
     NOT_CONTACTED,
     READ_ONLY_TOOLS,
     CompletedCommand,
+    FlashOutput,
     command_for_log,
     contains_any,
     contains_failure_text,
@@ -516,7 +517,7 @@ class STLinkBackend:
                 return {"ok": False, "tool": "flash_firmware", "backend": self.backend_name, "error_type": "invalid_argument", "summary": "Flashing .bin artifacts with STM32CubeProgrammer requires debuggers.<name>.flash_address.", "artifact": {"source": artifact.get("source", "path"), "path": artifact.get("path"), "sha256": artifact.get("sha256")}}
             write_args.append(self.config.debugger.flash_address)
         reset_args = ["-rst"] if reset_after_flash else []
-        result = self._run_stlink("flash_firmware", [*self._connection_args(self._flash_connect_mode()), *write_args, "-v", *reset_args])
+        result = self._run_stlink("flash_firmware", [*self._connection_args(self._flash_connect_mode()), *write_args, "-v", *reset_args], image_path=artifact_path)
         result["artifact"] = {"source": artifact.get("source", "path"), "path": artifact.get("path"), "sha256": artifact.get("sha256")}
         result["verify"] = True
         result["reset_after_flash"] = reset_after_flash
@@ -840,7 +841,7 @@ class STLinkBackend:
             return dict(STLINK_NOT_FOUND)
         return {"ok": True, "executable": found, "executable_path": found}
 
-    def _run_stlink(self, tool: str, action_args: list[str], success_text: list[str] | None = None) -> JsonObject:
+    def _run_stlink(self, tool: str, action_args: list[str], success_text: list[str] | None = None, *, image_path: str | None = None) -> JsonObject:
         started_at = utc_now_iso()
         start = time.perf_counter()
         resolved = self._resolve_executable()
@@ -867,11 +868,12 @@ class STLinkBackend:
         audit_error = self._write_log(log_path, args, completed.stdout, completed.stderr, completed.returncode, completed.timed_out)
         if completed.timed_out:
             return self._finish_log_audit({"ok": False, "tool": tool, "backend": self.backend_name, "started_at": started_at, "finished_at": finished_at, "elapsed_ms": elapsed_ms, "error_type": "timeout", "summary": "Debugger command timed out.", "likely_causes": self._likely_causes("timeout"), "log_path": display_path(self.config, log_path)}, audit_error)
-        output = f"{completed.stdout}{completed.stderr}"
+        flash_output = FlashOutput(completed, image_path) if image_path is not None else None
+        output = flash_output.text if flash_output is not None else f"{completed.stdout}{completed.stderr}"
         if completed.returncode == 0:
             backend_error_type = self._backend_error_from_output(output, tool)
             if backend_error_type is not None:
-                return self._finish_log_audit(self._failure_result(tool, started_at, finished_at, elapsed_ms, backend_error_type, log_path, completed), audit_error)
+                return self._finish_log_audit(self._failure_result(tool, started_at, finished_at, elapsed_ms, backend_error_type, log_path, completed, flash_output=flash_output), audit_error)
             confirmation = self._confirm_operation_success(output, STLINK_SUCCESS_CONFIRMATION.get(tool, []) if success_text is None else success_text)
             if not confirmation["confirmed"]:
                 # Confirmation is all-or-nothing here, so this branch is also
@@ -882,7 +884,7 @@ class STLinkBackend:
                 # to read the worst case out of the error_type.
                 return self._finish_log_audit(self._failure_result(tool, started_at, finished_at, elapsed_ms, self._unconfirmed_backend_error_type(tool), log_path, completed, {"confirmed": False, "expected_success_text": confirmation["expected"], "matched_success_text": confirmation["matched"]}), audit_error)
             return self._finish_log_audit({"ok": True, "tool": tool, "backend": self.backend_name, "started_at": started_at, "finished_at": finished_at, "elapsed_ms": elapsed_ms, "success_confirmed": True, "operation_result": {"confirmed": True, "matched_success_text": confirmation["matched"]}, "summary": "STM32CubeProgrammer CLI command completed successfully.", "log_path": display_path(self.config, log_path)}, audit_error)
-        return self._finish_log_audit(self._failure_result(tool, started_at, finished_at, elapsed_ms, self._classify_output(output, tool), log_path, completed), audit_error)
+        return self._finish_log_audit(self._failure_result(tool, started_at, finished_at, elapsed_ms, self._classify_output(output, tool), log_path, completed, flash_output=flash_output), audit_error)
 
     def _connection_args(self, mode: Literal["HOTPLUG", "NORMAL", "UR"]) -> list[str]:
         args = ["-c", f"port={self.config.debugger.interface}", f"mode={mode}"]
@@ -971,7 +973,7 @@ class STLinkBackend:
         # retry-safe refusal the CLI's own words prove it is.
         return tool in (READ_ONLY_TOOLS | SESSIONLESS_DEBUG_READS) and backend_error_type in self.READ_ONLY_PRE_CONTACT_BACKEND_ERRORS
 
-    def _failure_result(self, tool: str, started_at: str, finished_at: str, elapsed_ms: int, backend_error_type: str, log_path: str, completed: CompletedCommand, operation_result: JsonObject | None = None) -> JsonObject:
+    def _failure_result(self, tool: str, started_at: str, finished_at: str, elapsed_ms: int, backend_error_type: str, log_path: str, completed: CompletedCommand, operation_result: JsonObject | None = None, *, flash_output: FlashOutput | None = None) -> JsonObject:
         # likely_causes says what may be wrong; remediation says what to check
         # next, scoped to this backend, because the checks differ per tool: an
         # ST-Link transport is chosen with `interface`, an OpenOCD one with
@@ -980,7 +982,7 @@ class STLinkBackend:
         # The whole transcript, which two of the readings below take: the erase
         # abort point and the no-contact claim both answer their question out of
         # what the CLI printed, and both have to see every stream it printed on.
-        output = f"{completed.stdout}{completed.stderr}"
+        output = flash_output.text if flash_output is not None else f"{completed.stdout}{completed.stderr}"
         # `programmer_output` on every classified failure, not only on the erase
         # refusal that first carried it (#334). Whatever this run failed at, the
         # CLI wrote a line about it, and that line is what the classification,
@@ -988,6 +990,8 @@ class STLinkBackend:
         result = {"ok": False, "tool": tool, "backend": self.backend_name, "started_at": started_at, "finished_at": finished_at, "elapsed_ms": elapsed_ms, "error_type": error_type, "backend_error_type": backend_error_type, "summary": self._summary_for_error(error_type), "likely_causes": self._likely_causes(error_type), **remediation_fields(error_type, self.backend_name), "log_path": display_path(self.config, log_path), **programmer_output_fields(completed)}
         if operation_result is not None:
             result["operation_result"] = operation_result
+        if flash_output is not None:
+            result.update(flash_output.failure_fields(backend_error_type, lambda line: self._classify_output(line, tool)))
         if backend_error_type == "flash_erase_failed":
             # The one failure that reads its own transcript for more than the
             # classification. `erase_abort_point` is carried for the operator and
@@ -995,7 +999,7 @@ class STLinkBackend:
             # unconfirmed, so no reading attaches a `hardware_state`/`retry_safe`
             # verdict and the coordination layer quarantines the incident as it
             # does any other unconfirmed effect.
-            abort_point = erase_abort_point(output)
+            abort_point = erase_abort_point(output, flash_output=flash_output)
             result["erase_abort_point"] = abort_point
             # The generic `_summary_for_error` string cannot say more than "could
             # not erase", but the transcript reading can, and one of its readings
@@ -1321,7 +1325,7 @@ class STLinkBackend:
         return {"target_not_detected": ["DUT is not powered", "wrong SWD/JTAG interface selection", "SWD/JTAG wiring issue", "debug probe already in use"], "target_state_unconfirmed": ["STM32CubeProgrammer exited successfully without printing every line that confirms the operation; operation_result names which of them did print","debuggers.<name>.executable is a wrapper that discards the CLI's output", "this STM32CubeProgrammer version words its confirmation differently"], "adapter_usb_error": ["an ST-LINK_gdbserver killed while it held the probe's USB itself left it refusing (recorded after session stops without stlink-server)", "the USB link to the probe failed"], "probe_server_open_failed": ["stlink-server was ended or restarted right after a GDB server reaching the probe through it was killed, before it had released the probe's USB (recorded after such ends, never after one half a second later)", "another program is ending or restarting stlink-server while sessions use it"], "adapter_not_found": ["debug probe is not connected", "debuggers.<name>.probe_id does not match a connected ST-Link serial number", "debug probe driver is missing", "debug probe is already in use"], "verify_failed": ["flash write did not persist correctly", "firmware image does not match target memory layout"], "flash_failed": ["target flash is locked", "firmware image is invalid for this target", "debuggers.<name>.flash_address is wrong"], "flash_erase_failed": ["the core was running from flash when the programmer connected under hot plug, so it defeated the erase; an immediate retry usually succeeds", "the sectors this image covers are protected (write protection, PCROP, or a read-out protection level that refuses the erase)", "an earlier flash operation had not finished and left the flash controller busy"], "reset_failed": ["reset line wiring issue", "target is not responding"], "memory_read_failed": ["STM32CubeProgrammer exited without printing 'Data read successfully', so the read is unconfirmed", "the symbol's address is not readable memory on this target", "debug probe or target stopped responding mid-read"], "timeout": ["debugger stopped responding", "debug probe or target is stuck", "timeout_s is too low for this operation"], "debugger_not_found": ["debuggers.<name>.executable is not configured", "STM32CubeProgrammer is not installed", "STM32_Programmer_CLI executable is not in PATH"], "config_file_not_found": ["firmware artifact path is missing", "STM32CubeProgrammer CLI path is incomplete"]}.get(error_type, ["inspect the debugger log for details"])
 
 
-def erase_abort_point(output: str) -> JsonObject:
+def erase_abort_point(output: str, *, flash_output: FlashOutput | None = None) -> JsonObject:
     """How far a refused erase can be placed, read off the programmer's transcript.
 
     This reads the transcript for the operator, not to clear the incident. A
@@ -1355,19 +1359,22 @@ def erase_abort_point(output: str) -> JsonObject:
     the programmer printed, because "this is as far as the transcript goes and
     it does not say" is the evidence in that case.
     """
-    lines = [line.strip() for line in output.splitlines() if line.strip()]
-    change = next((line for line in reversed(lines) if contains_any(line.lower(), STLINK_FLASH_CHANGE_MARKERS)), None)
+    if flash_output is None:
+        lines = [(line.strip(), line) for line in output.splitlines() if line.strip()]
+    else:
+        lines = [(original.strip(), evaluated) for original, evaluated in flash_output.lines if original.strip()]
+    change = next((original for original, evaluated in reversed(lines) if contains_any(evaluated.lower(), STLINK_FLASH_CHANGE_MARKERS)), None)
     if change is not None:
         return {
             "reading": FLASH_CHANGE_UNDERWAY,
             "evidence_line": change,
             "evidence_rule": "STM32CubeProgrammer prints this line only after the phase it names has started, so flash was being changed when the failure hit and what it holds now is unknown.",
         }
-    refusal = next((line for line in reversed(lines) if contains_any(line.lower(), STLINK_ERASE_REFUSAL_MARKERS)), None)
+    refusal = next((original for original, evaluated in reversed(lines) if contains_any(evaluated.lower(), STLINK_ERASE_REFUSAL_MARKERS)), None)
     if refusal is None:
         return {
             "reading": ERASE_ABORT_POINT_UNREADABLE,
-            "evidence_line": lines[-1] if lines else "",
+            "evidence_line": lines[-1][0] if lines else "",
             "evidence_rule": "The transcript carries no line placing the failure before or after the first flash operation, so where it stopped is not established and the quarantine stands.",
         }
     return {
