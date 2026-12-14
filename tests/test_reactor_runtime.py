@@ -170,22 +170,28 @@ def test_a_worker_that_never_publishes_gets_a_stop_planted_under_its_handle(tmp_
 def test_an_unresponsive_worker_gets_a_planted_stop_that_ends_it_when_it_wakes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, detached_runs) -> None:  # noqa: F811
     """The promise the planted stop makes, kept by a real worker that wakes late.
 
-    The child sleeps past the publication window and then runs the real worker
-    command in-process. The start answers unresponsive with the stop planted;
-    the worker then takes the handle, reads the stop before its first step, and
-    ends `stopped` having run nothing, instead of running the whole plan behind
-    a caller who was told the start had failed."""
+    The child waits for the parent to verify the unresponsive result and the
+    planted stop. Once released, it runs the real worker command in-process.
+    The worker takes the handle, reads the stop before its first step, and ends
+    `stopped` without executing any steps."""
     from agentic_hil.process import spawn_detached_process
 
     workspace, plan = bench_workspace(tmp_path, monkeypatch, LONG_DELAY_PLAN)
     config = load_authoritative_config(workspace)
     monkeypatch.setattr(runlifecycle, "WORKER_PUBLISH_TIMEOUT_S", 0.5)
+    release_worker = tmp_path / "release-worker"
 
     def late_worker(inner_config, handle: str, test_config_path: str, *, wait_s: float) -> subprocess.Popen:
         arguments = ["test-reactor", "--test-config", test_config_path, "--wait-s", str(wait_s), "--run-handle", handle]
         script = (
             "import runpy, sys, time\n"
-            "time.sleep(2.0)\n"
+            "from pathlib import Path\n"
+            f"release_worker = Path({str(release_worker)!r})\n"
+            "deadline = time.monotonic() + 30.0\n"
+            "while not release_worker.exists():\n"
+            "    if time.monotonic() >= deadline:\n"
+            "        raise SystemExit('Timed out waiting for the parent to release the late worker')\n"
+            "    time.sleep(0.05)\n"
             f"sys.argv = ['agentic_hil', *{arguments!r}]\n"
             "runpy.run_module('agentic_hil', run_name='__main__', alter_sys=True)\n"
         )
@@ -201,6 +207,7 @@ def test_an_unresponsive_worker_gets_a_planted_stop_that_ends_it_when_it_wakes(t
     assert result["error_type"] == "run_worker_unresponsive", result
     assert result["retry_safe"] is False, result
     assert runlifecycle.stop_path(config, handle).exists()
+    release_worker.touch()
     ended = wait_for_state(config, handle, {"finished", "stopped", "worker_gone"})
     assert ended["state"] == "stopped", f"{ended.get('summary')!r}; the worker printed:\n{worker_log(config, handle)}"
     assert ended["error_type"] == "run_stopped", ended
