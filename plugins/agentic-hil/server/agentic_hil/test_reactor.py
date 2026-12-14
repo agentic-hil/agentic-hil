@@ -3775,9 +3775,9 @@ class TestReactor:
             result["step_error_type"] = step_error_type
             result["error_type"] = "cleanup_failed" if not cleanup_ok else step_error_type
             if result["error_type"] == step_error_type:
-                for field in ("remediation", "do_not"):
-                    if field in failure:
-                        result[field] = failure[field]
+                for detail in ("remediation", "do_not"):
+                    if detail in failure:
+                        result[detail] = failure[detail]
             # A CAN broker's incident names its bus by the configured id; the
             # run names it by its lock key as well, read from this bench's own
             # configuration, which is the key every participant's lock starts

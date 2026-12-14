@@ -415,11 +415,11 @@ class Reader:
             calls = _calls_to(scope.source, scope.function.name)
             if not calls:
                 raise UnreadableValue(f"{scope.source.name}:{scope.function.name}: parameter {name} has no caller in the module")
-            for call in calls:
-                argument = _argument(call, scope.function, name)
+            for caller in calls:
+                argument = _argument(caller, scope.function, name)
                 if argument is None:
-                    raise UnreadableValue(f"{scope.source.name}:{call.lineno}: no {name} passed to {scope.function.name}")
-                values |= self.values(argument, Scope(scope.source, scope.source.enclosing_function(call)))
+                    raise UnreadableValue(f"{scope.source.name}:{caller.lineno}: no {name} passed to {scope.function.name}")
+                values |= self.values(argument, Scope(scope.source, scope.source.enclosing_function(caller)))
             return values
         finally:
             self._active.discard(key)
