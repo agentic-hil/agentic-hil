@@ -290,3 +290,25 @@ def test_flash_preserves_nonzero_exit_and_reports_the_real_erase_failure_line_na
 
     if verdicts != dict.fromkeys((0, 1), (False, "flash_erase_failed", "flash_erase_failed", diagnostic)):
         raise AssertionError("OpenOCD must preserve flash_erase_failed and report the original erase refusal in backend_error")
+
+
+def test_zero_exit_flash_without_success_marker_reports_original_generic_failure_after_image_echo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    backend = openocd_backend.OpenOCDBackend(load_config(str(write_config(tmp_path, auto_probe_ids=False))))
+    image = tmp_path / "build" / "firmware-failure.elf"
+    diagnostic = f"Programming failure at 0x08004000 for {image.name}"
+    transcript = (
+        "AGENTIC_HIL_STAGE:init:ok\n"
+        "** Programming Started **\n"
+        f"wrote 1024 bytes from file {image.as_posix()} in 0.1s\n"
+        f"{diagnostic}\n"
+    )
+    openocd_answering(monkeypatch, transcript, 0)
+
+    result = backend.flash_firmware({"resolved_path": str(image)})
+
+    assert result["ok"] is False
+    assert result["error_type"] == "debugger_error"
+    assert result["backend_error_type"] == "unknown_debugger_error"
+    assert result["backend_error"] == diagnostic
