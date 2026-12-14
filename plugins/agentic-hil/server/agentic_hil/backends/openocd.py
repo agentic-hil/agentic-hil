@@ -14,6 +14,7 @@ from agentic_hil.backends.common import (
     NOT_CONTACTED,
     READ_ONLY_TOOLS,
     CompletedCommand,
+    FlashOutput,
     command_for_log,
     contains_any,
     contains_failure_text,
@@ -747,7 +748,8 @@ class OpenOCDBackend:
             if self.config.debugger.flash_address is None:
                 return {"ok": False, "tool": "flash_firmware", "backend": self.backend_name, "error_type": "invalid_argument", "summary": "Flashing .bin artifacts with OpenOCD requires debuggers.<name>.flash_address.", "artifact": {"source": artifact.get("source", "path"), "path": artifact.get("path"), "sha256": artifact.get("sha256")}}
             offset = f" {self.config.debugger.flash_address}"
-        command_path = escape_tcl_double_quoted_word(openocd_path_for_command(str(artifact["resolved_path"])))
+        image_path = openocd_path_for_command(str(artifact["resolved_path"]))
+        command_path = escape_tcl_double_quoted_word(image_path)
         marker = OPENOCD_SUCCESS_MARKERS["flash_firmware"]
         reset_command = " reset" if reset_after_flash else ""
         # `program` runs `init` itself, so the explicit prefix changes nothing
@@ -756,7 +758,10 @@ class OpenOCDBackend:
         # stopped before adapter_init opened the probe, which is what lets a
         # missing config script or an absent adapter refuse instead of
         # quarantining the bench (see _failure_result).
-        result = self._run_openocd("flash_firmware", f'{OPENOCD_INIT_PREFIX}program "{command_path}"{offset} verify{reset_command}; echo "{marker}"; shutdown', marker)
+        result = self._run_openocd(
+            "flash_firmware", f'{OPENOCD_INIT_PREFIX}program "{command_path}"{offset} verify{reset_command}; echo "{marker}"; shutdown',
+            marker, image_paths=(str(artifact["resolved_path"]), image_path, command_path),
+        )
         result["artifact"] = {"source": artifact.get("source", "path"), "path": artifact.get("path"), "sha256": artifact.get("sha256")}
         result["verify"] = True
         result["reset_after_flash"] = reset_after_flash
@@ -1020,7 +1025,7 @@ class OpenOCDBackend:
         self._debug_probe_selection = ((executable_path, self.config.debugger.interface_cfg, self.config.debugger.probe_id), selection)
         return resolved
 
-    def _run_openocd(self, tool: str, openocd_command: str, success_marker: str | None = None) -> JsonObject:
+    def _run_openocd(self, tool: str, openocd_command: str, success_marker: str | None = None, *, image_paths: tuple[str, ...] = ()) -> JsonObject:
         """One OpenOCD call, carrying a configuration-stage read that failed on the way to it.
 
         The two reads that decide which selector this call gets run before it and
@@ -1033,14 +1038,14 @@ class OpenOCDBackend:
         it is not this call's error, and it is why this call has one.
         """
         self._selection_read_failure = None
-        result = self._run_openocd_call(tool, openocd_command, success_marker)
+        result = self._run_openocd_call(tool, openocd_command, success_marker, image_paths=image_paths)
         failure = self._selection_read_failure
         if failure and result.get("ok") is not True:
             result["probe_selection_read_failure"] = failure
             result["likely_causes"] = [failure, *(result.get("likely_causes") or [])]
         return result
 
-    def _run_openocd_call(self, tool: str, openocd_command: str, success_marker: str | None = None) -> JsonObject:
+    def _run_openocd_call(self, tool: str, openocd_command: str, success_marker: str | None = None, *, image_paths: tuple[str, ...] = ()) -> JsonObject:
         started_at = utc_now_iso()
         start = time.perf_counter()
         resolved = self._resolve_executable()
@@ -1090,7 +1095,8 @@ class OpenOCDBackend:
         if completed.timed_out:
             return self._finish_log_audit({"ok": False, "tool": tool, "backend": self.backend_name, "started_at": started_at, "finished_at": finished_at, "elapsed_ms": elapsed_ms, "error_type": "timeout", "summary": "Debugger command timed out.", "likely_causes": self._likely_causes("timeout"), "log_path": display_path(self.config, log_path)}, audit_error)
 
-        output = f"{completed.stdout}{completed.stderr}"
+        flash_output = FlashOutput(completed, *image_paths) if image_paths else None
+        output = flash_output.text if flash_output is not None else f"{completed.stdout}{completed.stderr}"
         # The probe selection's own `-c` values, which OpenOCD evaluates before
         # the target script and before `openocd_command`.
         rejected = rejected_openocd_commands(openocd_command, output, tuple(probe_selection[1::2]))
@@ -1099,7 +1105,7 @@ class OpenOCDBackend:
             marker_printed = success_marker is not None and success_marker in output
             backend_error_type = self._backend_error_from_output(output, tool, marker_printed=marker_printed)
             if backend_error_type is not None:
-                return self._finish_log_audit(self._failure_result(tool, started_at, finished_at, elapsed_ms, backend_error_type, log_path, completed, rejected, init_reached=init_reached), audit_error)
+                return self._finish_log_audit(self._failure_result(tool, started_at, finished_at, elapsed_ms, backend_error_type, log_path, completed, rejected, init_reached=init_reached, flash_output=flash_output), audit_error)
             if success_marker is not None and not marker_printed:
                 # Only the success marker decides this branch, so the init-stage
                 # marker may well be in the output beside it: a run that
@@ -1134,12 +1140,12 @@ class OpenOCDBackend:
                 # chasing a slow or noisy bench needs it (`Error setting register
                 # pc` on OpenOCD 0.12 over hla_swd is the measured one, #425), and
                 # the log at `log_path` keeps holding the whole capture besides.
-                warnings = failure_text_lines(output)
+                warnings = flash_output.matching_lines(contains_failure_text) if flash_output is not None else failure_text_lines(output)
                 if warnings:
                     result["backend_warnings"] = warnings
                     result["summary"] = summary_with_carried_warnings(result, result["summary"])
             return self._finish_log_audit(result, audit_error)
-        return self._finish_log_audit(self._failure_result(tool, started_at, finished_at, elapsed_ms, self._classify_output(output, tool), log_path, completed, rejected, init_reached=init_reached), audit_error)
+        return self._finish_log_audit(self._failure_result(tool, started_at, finished_at, elapsed_ms, self._classify_output(output, tool), log_path, completed, rejected, init_reached=init_reached, flash_output=flash_output), audit_error)
 
     # Failures whose classification already names the phase before the adapter
     # opens. Config scripts load at the configuration stage, and the adapter is
@@ -1190,7 +1196,7 @@ class OpenOCDBackend:
         expected = [OPENOCD_INIT_STAGE_MARKER, success_marker]
         return {"confirmed": False, "expected_success_text": expected, "matched_success_text": [marker for marker in expected if marker in output]}
 
-    def _failure_result(self, tool: str, started_at: str, finished_at: str, elapsed_ms: int, backend_error_type: str, log_path: str, completed: CompletedCommand, rejected_commands: list[str] | None = None, *, init_reached: bool = True, operation_result: JsonObject | None = None) -> JsonObject:
+    def _failure_result(self, tool: str, started_at: str, finished_at: str, elapsed_ms: int, backend_error_type: str, log_path: str, completed: CompletedCommand, rejected_commands: list[str] | None = None, *, init_reached: bool = True, operation_result: JsonObject | None = None, flash_output: FlashOutput | None = None) -> JsonObject:
         # likely_causes says what may be wrong; remediation says what to check
         # next, scoped to this backend, because the checks differ per tool: an
         # OpenOCD target is selected by target_cfg, a pyOCD one by target_type.
@@ -1205,6 +1211,8 @@ class OpenOCDBackend:
         result = {"ok": False, "tool": tool, "backend": self.backend_name, "started_at": started_at, "finished_at": finished_at, "elapsed_ms": elapsed_ms, "error_type": error_type, "backend_error_type": backend_error_type, "summary": self._failure_summary(backend_error_type, error_type), "likely_causes": OPENOCD_CAUSES_BY_BACKEND_ERROR.get(backend_error_type) or self._likely_causes(error_type), **remediation_fields(error_type, self.backend_name), "log_path": display_path(self.config, log_path), **programmer_output_fields(completed)}
         if operation_result is not None:
             result["operation_result"] = operation_result
+        if flash_output is not None and not rejected_commands:
+            result.update(flash_output.failure_fields(backend_error_type, lambda line: self._classify_output(line, tool)))
         if rejected_commands:
             # OpenOCD stopped inside its own interpreter, before it opened the
             # probe: this call never reached the bench. That is a failed call,
