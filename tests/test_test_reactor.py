@@ -2680,6 +2680,33 @@ steps:
     assert [arguments["port_id"] for name, arguments in service.calls if name == "com_read"] == ["dut_uart"] * 3
 
 
+def test_uart_expect_matches_three_consecutive_lines_from_one_3949_byte_read(tmp_path: Path) -> None:
+    config = uart_config(tmp_path)
+    plan_path = write_test_config(
+        tmp_path,
+        r"""version: 2
+steps:
+  - {port_id: dut_uart, action: uart_open}
+  - {port_id: dut_uart, action: uart_expect, text: "boot ready", timeout_s: 0.1}
+  - {port_id: dut_uart, action: uart_expect, pattern: 'clock=\d+ MHz', timeout_s: 0.1}
+  - {port_id: dut_uart, action: uart_expect, text: "self-test passed", timeout_s: 0.1}
+  - {port_id: dut_uart, action: uart_close}
+""",
+    )
+    burst = b"boot ready\r\nclock=48 MHz\r\nself-test passed\r\n".ljust(3949, b"x")
+    service = RecordingService(uart_reads=[burst])
+
+    result = TestReactor(config, service).run(load_test_config(str(plan_path), str(tmp_path)))  # type: ignore[arg-type]
+
+    if result.get("failed_step") == 2 and result.get("step_error_type") == "uart_expect_timeout":
+        assert result["steps"][1]["result"]["bytes_received"] == len(burst)
+        raise AssertionError("uart_expect timed out on the boot line at the start of the only 3949-byte read")
+    assert result["ok"] is True, result
+    expectations = [step["result"] for step in result["steps"] if step["action"] == "uart_expect"]
+    assert [step["ok"] for step in expectations] == [True, True, True]
+    assert sum(name == "com_read" for name, _ in service.calls) == 1
+
+
 def test_uart_expect_reassembles_a_character_split_across_two_reads(tmp_path: Path) -> None:
     # The seam a decoded-text buffer cannot survive: one code point arrives half
     # in one read and half in the next. Decoding each read on its own turns both
@@ -2729,6 +2756,60 @@ steps:
     assert result["ok"] is True, result
     opens = [arguments for name, arguments in service.calls if name == "com_session_start"]
     assert opens == [{"clear_buffer": True, "port_id": "dut_uart"}, {"clear_buffer": False, "port_id": "aux_uart"}]
+
+
+def _assert_uart_expect_discards_unread_marker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, close_before_reopen: bool,
+) -> None:
+    device = "COM_REACTOR_EXPECT_CLOSE" if close_before_reopen else "COM_REACTOR_EXPECT_CLEAR"
+    config_path = write_config(tmp_path, com_ports_yaml=f"com_ports:\n  dut_uart:\n    device: {device}\n")
+    config = load_config(str(config_path))
+    board = Board()
+    monkeypatch.setitem(sys.modules, "serial", SimpleNamespace(Serial=board.construct))
+    service = AgenticHILToolService(config, backend=BoardBackend(board, banner=b""))
+    reactor = TestReactor(config, service)
+
+    def step(action: str, **arguments: object) -> JsonObject:
+        return reactor.execute_step(build_test_step({"action": action, "port_id": "dut_uart", **arguments}))
+
+    timeout_s = scaled_time_bound(0.2)
+    try:
+        opened = step("uart_open", clear_buffer=False)
+        assert opened["ok"] is True, opened
+        burst = b"boot ready\r\nstale marker\r\n"
+        board.transmit(burst)
+        first = step("uart_expect", text="boot ready", timeout_s=timeout_s)
+        assert first["ok"] is True, first
+        assert first["reads"] == 1
+        assert first["bytes_received"] == len(burst)
+
+        if close_before_reopen:
+            closed = step("uart_close")
+            assert closed["ok"] is True, closed
+        reopened = step("uart_open", clear_buffer=not close_before_reopen)
+        assert reopened["ok"] is True, reopened
+        assert reopened["already_active"] is not close_before_reopen
+
+        result = step("uart_expect", text="stale marker", timeout_s=timeout_s)
+        assert result["ok"] is False, result
+        assert result["error_type"] == "uart_expect_timeout", result
+    finally:
+        try:
+            reactor.close()
+        finally:
+            service.close()
+
+
+def test_uart_expect_discards_unread_marker_when_reopening_active_session_with_clear_buffer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _assert_uart_expect_discards_unread_marker(tmp_path, monkeypatch, close_before_reopen=False)
+
+
+def test_uart_expect_discards_unread_marker_after_close_and_reopen_without_clear(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _assert_uart_expect_discards_unread_marker(tmp_path, monkeypatch, close_before_reopen=True)
 
 
 def test_uart_open_refuses_a_non_boolean_clean_buffer(tmp_path: Path) -> None:
