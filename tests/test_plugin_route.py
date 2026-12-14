@@ -869,7 +869,6 @@ def test_a_sigterm_to_the_plugin_launcher_ends_its_server(tmp_path: Path, monkey
         stderr=subprocess.DEVNULL,
         cwd=tmp_path,
     )
-    server_pid: int | None = None
     try:
         server_pid = int(read_when_published(pid_file, scaled_time_bound(SERVER_START_S)))
         launcher_process.send_signal(signal.SIGTERM)
@@ -878,15 +877,13 @@ def test_a_sigterm_to_the_plugin_launcher_ends_its_server(tmp_path: Path, monkey
         if not _ended_within(server_pid, scaled_time_bound(SERVER_END_S)):
             raise AssertionError(PLUGIN_SERVER_KEPT_RUNNING)
     finally:
-        # Closing standard input ends the stand-in's read, so a server left running by the
-        # launcher exits on its own; the kill below is only for one that did not.
+        # Closing standard input ends the stand-in's read. Its alarm bounds its lifetime
+        # if it does not exit on its own.
         if launcher_process.stdin is not None:
             launcher_process.stdin.close()
         if launcher_process.poll() is None:
             launcher_process.kill()
             launcher_process.wait(timeout=scaled_time_bound(SERVER_END_S))
-        if server_pid is not None and process_is_running(server_pid):
-            os.kill(server_pid, signal.SIGKILL)
 
 
 LAUNCHER = PLUGIN_ROOT / "agentic-hil" / "server" / "launch.py"
