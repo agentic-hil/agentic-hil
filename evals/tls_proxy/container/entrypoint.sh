@@ -51,8 +51,8 @@ RELEASES_LATEST=https://github.com/agentic-hil/agentic-hil/releases/latest
 # digest is that release's own install.sh.sha256, which is also `sha256sum` of
 # install.sh at its tag. A version without its digest fails proof 3, which is
 # the intended failure mode and not a thing to work around.
-INSTALLER_RELEASE=0.29.0
-INSTALLER_SHA256=7bd03df9b607b821269abce7be8487f783e01e1dcfabc070c5f792d659cf16ee
+INSTALLER_RELEASE=0.30.0
+INSTALLER_SHA256=add2e8268c1e66cc2bac172883c67910db5772514f8b9971120cd166b3aa4b70
 INSTALLER_URL="https://github.com/agentic-hil/agentic-hil/releases/download/v$INSTALLER_RELEASE/install.sh"
 INSTALLER_SCRIPT=/tmp/released-install.sh
 
