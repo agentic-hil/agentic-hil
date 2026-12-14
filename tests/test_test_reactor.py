@@ -2732,6 +2732,36 @@ steps:
     assert result["steps"][1]["result"]["bytes_received"] == len(banner)
 
 
+def test_uart_expect_preserves_utf16_across_odd_byte_trim_and_retains_output(tmp_path: Path) -> None:
+    config = uart_config(tmp_path)
+    plan_path = write_test_config(
+        tmp_path,
+        """version: 2
+steps:
+  - {port_id: dut_uart, action: uart_open}
+  - {port_id: dut_uart, action: uart_expect, pattern: 'Ωx{255}!', timeout_s: 0.5}
+  - {port_id: dut_uart, action: uart_expect, text: "β", timeout_s: 0.5}
+  - {port_id: dut_uart, action: uart_expect, text: "γ", timeout_s: 0.5}
+  - {port_id: dut_uart, action: uart_close}
+""",
+    )
+    stream = ("Ω" + "x" * 255 + "!βγ").encode("utf-16")
+    # Trimming the first 515-byte read to 512 drops the BOM and the first
+    # byte of Ω. The first byte of ! ends that read.
+    service = RecordingService(uart_reads=[stream[:515], stream[515:]], uart_encoding="utf-16")
+
+    result = TestReactor(config, service).run(load_test_config(str(plan_path), str(tmp_path)))  # type: ignore[arg-type]
+
+    if result.get("failed_step") == 2 and result.get("step_error_type") == "uart_expect_timeout":
+        assert result["steps"][1]["result"]["bytes_received"] == len(stream)
+        raise AssertionError("uart_expect timed out on the UTF-16 pattern spanning two reads after an odd-byte trim")
+    assert result["ok"] is True, result
+    expectations = [step["result"] for step in result["steps"] if step["action"] == "uart_expect"]
+    assert [step["ok"] for step in expectations] == [True, True, True]
+    assert [step["reads"] for step in expectations] == [2, 0, 0]
+    assert sum(name == "com_read" for name, _ in service.calls) == 2
+
+
 def test_uart_open_hands_the_plans_clean_buffer_choice_to_the_session(tmp_path: Path) -> None:
     # What the plan says about starting clean must reach `com_session_start`,
     # because that is the only thing standing between "the banner I matched came
