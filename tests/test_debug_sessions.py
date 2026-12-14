@@ -23,6 +23,7 @@ from conftest import (
     write_config,
 )
 from parameter_rows import check_parameter_rows, parameter_rows
+from support import set_fake_child_controls
 
 from agentic_hil.backends.common import command_for_log
 from agentic_hil.backends.gdbdebug import GDB_AUTODETECT_CANDIDATES as BACKEND_GDB_CANDIDATES
@@ -2539,7 +2540,7 @@ PYOCD_CORE_STATE_VARIABLE = "AGENTIC_HIL_FAKE_PYOCD_CORE_STATE"
 
 
 def pyocd_core_state_service(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AgenticHILToolService:
-    monkeypatch.setenv(PYOCD_CORE_STATE_VARIABLE, str(tmp_path / "core-state.json"))
+    set_fake_child_controls(monkeypatch, FAKE_PYOCD_HALT_RECORDED, {PYOCD_CORE_STATE_VARIABLE: str(tmp_path / "core-state.json")})
     return pyocd_read_service(tmp_path, debugger_executable=FAKE_PYOCD_HALT_RECORDED)
 
 

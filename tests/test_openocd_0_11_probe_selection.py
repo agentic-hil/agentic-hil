@@ -25,16 +25,15 @@ by the fake, so each command line below is the one the bench ran.
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 
 import pytest
-from conftest import write_config
+from conftest import FAKE_OPENOCD, write_config
+from support import set_fake_child_controls
 from test_bootstrap import NUCLEO_VCP
 from test_debug_sessions import debug_service, start_debug_session
 from test_openocd_0_11_refusals import blocking_record_states
 
-from agentic_hil.backends import common
 from agentic_hil.backends import openocd as openocd_backend
 from agentic_hil.backends.common import NOT_CONTACTED, CompletedCommand, command_for_log, invocation
 from agentic_hil.bootstrap import discover_attached_hardware
@@ -71,12 +70,18 @@ def replay(
 ) -> Path:
     """Name the recording each kind of run is answered with, and where the runs are logged."""
     argv_log = tmp_path / "openocd-runs.jsonl"
-    monkeypatch.setenv("AGENTIC_HIL_FAKE_OPENOCD_ARGV_LOG", str(argv_log))
-    for variable, name in (("VERSION", version), ("ADAPTER_DRIVER", adapter_driver), ("CALL", call), ("SCRATCH", scratch)):
-        if name is None:
-            monkeypatch.delenv(f"AGENTIC_HIL_FAKE_OPENOCD_{variable}", raising=False)
-        else:
-            monkeypatch.setenv(f"AGENTIC_HIL_FAKE_OPENOCD_{variable}", name)
+    controls = {
+        f"AGENTIC_HIL_FAKE_OPENOCD_{key}": value
+        for key, value in {
+            "ARGV_LOG": str(argv_log),
+            "VERSION": version,
+            "ADAPTER_DRIVER": adapter_driver,
+            "CALL": call,
+            "SCRATCH": scratch,
+        }.items()
+        if value is not None
+    }
+    set_fake_child_controls(monkeypatch, FAKE_RECORDED, controls)
     return argv_log
 
 
@@ -284,8 +289,11 @@ def test_a_selector_openocd_refuses_is_a_command_rejected_before_init() -> None:
         ("reset_target", {"mode": "run"}, 'reset run; echo "AGENTIC_HIL_RESULT:reset_target:ok"; shutdown'),
     ],
 )
-def test_on_openocd_0_12_the_command_line_is_byte_for_byte_the_one_it_always_was(tmp_path: Path, tool: str, arguments: dict, command: str) -> None:
+def test_on_openocd_0_12_the_command_line_is_byte_for_byte_the_one_it_always_was(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str, arguments: dict, command: str,
+) -> None:
     """fake_openocd.py answers `--version` the way 0.12 does, and nothing about the call moves."""
+    set_fake_child_controls(monkeypatch, FAKE_OPENOCD, {})
     config = load_config(str(write_config(tmp_path, probe_id=SERIAL)))
     service = AgenticHILToolService(config)
     try:
@@ -316,7 +324,8 @@ def test_on_openocd_0_12_the_command_line_is_byte_for_byte_the_one_it_always_was
     )
 
 
-def test_on_openocd_0_12_the_debug_server_is_started_exactly_as_it_always_was(tmp_path: Path) -> None:
+def test_on_openocd_0_12_the_debug_server_is_started_exactly_as_it_always_was(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    set_fake_child_controls(monkeypatch, FAKE_OPENOCD, {})
     service = debug_service(tmp_path, probe_id=SERIAL)
     try:
         started = start_debug_session(service)
@@ -418,25 +427,12 @@ def discovery_on_a_host_with_openocd_0_11(
     two configuration-stage reads before it go to the recorded OpenOCD.
     """
     target_reads: list[list[str]] = []
-    argv_log = tmp_path / "openocd-runs.jsonl"
-    fixture_command = invocation(str(FAKE_RECORDED))
-    spawn_process = common.spawn_managed_process
+    argv_log = replay(monkeypatch, tmp_path, adapter_driver=adapter_driver)
 
-    def replay_child(command: list[str], *, env: dict[str, str] | None = None, **options):
-        if command[:len(fixture_command)] == fixture_command:
-            env = {
-                **(os.environ if env is None else env),
-                "AGENTIC_HIL_FAKE_OPENOCD_ARGV_LOG": str(argv_log),
-                "AGENTIC_HIL_FAKE_OPENOCD_VERSION": "version",
-                "AGENTIC_HIL_FAKE_OPENOCD_ADAPTER_DRIVER": adapter_driver,
-            }
-        return spawn_process(command, env=env, **options)
-
-    def capture(command: list[str], cwd: str, timeout_s: float, env: dict[str, str] | None = None) -> CompletedCommand:
+    def capture(command: list[str], cwd: str, timeout_s: float) -> CompletedCommand:
         target_reads.append(command)
         return CompletedCommand("", "", 0, False, False)
 
-    monkeypatch.setattr(common, "spawn_managed_process", replay_child)
     monkeypatch.setattr("agentic_hil.bootstrap.find_stm32_programmer_cli", lambda: None)
     monkeypatch.setattr("agentic_hil.bootstrap.find_openocd", lambda: str(FAKE_RECORDED))
     monkeypatch.setattr("agentic_hil.bootstrap.spawn_command", capture)

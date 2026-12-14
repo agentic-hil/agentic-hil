@@ -33,6 +33,7 @@ from pathlib import Path
 
 import pytest
 from conftest import write_config
+from support import set_fake_child_controls
 
 import agentic_hil.backends.openocd as openocd_backend
 from agentic_hil.backends.common import NOT_CONTACTED
@@ -57,10 +58,11 @@ ACCESS_REFUSED = {"stdout": "", "stderr": "Open On-Chip Debugger 0.11.0\nError: 
 
 def play(monkeypatch: pytest.MonkeyPatch, recorded: dict) -> None:
     """Have the transcript fake play one recorded run, byte for byte."""
-    monkeypatch.delenv("AGENTIC_HIL_FAKE_TRANSCRIPT_RECORDING", raising=False)
-    monkeypatch.setenv("AGENTIC_HIL_FAKE_TRANSCRIPT_STDOUT", recorded["stdout"])
-    monkeypatch.setenv("AGENTIC_HIL_FAKE_TRANSCRIPT_STDERR", recorded["stderr"])
-    monkeypatch.setenv("AGENTIC_HIL_FAKE_TRANSCRIPT_EXIT", str(recorded["returncode"]))
+    set_fake_child_controls(monkeypatch, FAKE_TRANSCRIPT, {
+        "AGENTIC_HIL_FAKE_TRANSCRIPT_STDOUT": recorded["stdout"],
+        "AGENTIC_HIL_FAKE_TRANSCRIPT_STDERR": recorded["stderr"],
+        "AGENTIC_HIL_FAKE_TRANSCRIPT_EXIT": str(recorded["returncode"]),
+    })
 
 
 def reset(workspace: Path, probe_id: str | None) -> tuple[dict, object]:
