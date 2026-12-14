@@ -132,6 +132,22 @@ def test_flash_preserves_nonzero_exit_and_reports_the_real_program_page_failure_
         raise AssertionError("pyOCD must preserve flash_failed and report the original flash program page failure in backend_error")
 
 
+def test_zero_exit_flash_reports_original_generic_mismatch_after_image_echo(
+    backend: PyOCDBackend, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    image = tmp_path / "build" / "firmware-failure.elf"
+    diagnostic = f"0001845 C Data mismatch at 0x08004000 for {image.name} [loader]"
+    transcript = f"0000912 I Loading {image} [load_cmd]\n{diagnostic}\n"
+    _pyocd_flash_answering(backend, monkeypatch, image, transcript, 0)
+
+    result = backend.flash_firmware({"resolved_path": str(image)})
+
+    assert result["ok"] is False
+    assert result["error_type"] == "debugger_error"
+    assert result["backend_error_type"] == "unknown_debugger_error"
+    assert result["backend_error"] == diagnostic
+
+
 @pytest.mark.parametrize(
     "line",
     [

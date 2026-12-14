@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import codecs
 import errno
 import json
 import math
@@ -4360,6 +4361,38 @@ steps:
     assert read["matched_text"]["text"] == "READY v2.4"
     assert read["matched_text"]["hex"] == b"READY v2.4".hex()
     assert read["matched_text_truncated"] is False
+
+
+def test_uart_read_comparator_matches_utf16_after_odd_byte_trim_and_reports_wire_bytes(tmp_path: Path) -> None:
+    config = uart_config(tmp_path)
+    plan_path = write_test_config(
+        tmp_path,
+        """version: 3
+steps:
+  - {device: dut_uart, action: uart_open}
+  - {device: dut_uart, action: uart_read, comparator: {pattern: '(?<=Ωx{254})x!β'}, timeout_s: 0.5}
+""",
+    )
+    payload = "Ω" + "x" * 255 + "!βγ"
+    # Once the BOM is trimmed, native byte order would decode this stream incorrectly.
+    if sys.byteorder == "little":
+        stream = codecs.BOM_UTF16_BE + payload.encode("utf-16-be")
+    else:
+        stream = codecs.BOM_UTF16_LE + payload.encode("utf-16-le")
+    # Trimming the 515-byte read to 512 removes the BOM and the first byte
+    # of Ω, which the lookbehind needs. The read itself ends halfway through !.
+    service = RecordingService(uart_reads=[stream[:515], stream[515:]], uart_encoding="utf-16")
+
+    result = TestReactor(config, service).run(load_test_config(str(plan_path), str(tmp_path)))  # type: ignore[arg-type]
+
+    if result.get("failed_step") == 2 and result.get("step_error_type") == "comparator_unmet":
+        assert result["steps"][1]["result"]["bytes_received"] == len(stream)
+        raise AssertionError("uart_read comparator missed the UTF-16 pattern spanning two reads after an odd-byte trim")
+    assert result["ok"] is True, result
+    read = result["steps"][1]["result"]
+    assert read["reads"] == 2
+    assert read["matched_text"]["text"] == "x!β"
+    assert read["matched_text"]["hex"] == stream[512:518].hex()
 
 
 def test_a_met_pattern_over_invalid_utf8_reports_the_bytes_that_were_on_the_wire(tmp_path: Path) -> None:

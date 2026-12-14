@@ -17,9 +17,11 @@ import socket
 import ssl
 import stat
 from dataclasses import dataclass
+from ipaddress import ip_address
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 from bench_job_fakes import (
@@ -198,6 +200,7 @@ def test_remote_refuses_user_or_job_credentials_over_nonloopback_http_before_sen
         raise AssertionError("The remote client sent credentials over plaintext HTTP outside loopback.")
     for code, result, output in (user_refusal, job_refusal):
         assert code != 0 and result["ok"] is False
+        assert result["error_type"] == "bench_credentials_require_https"
         assert USER_TOKEN not in output
         assert SAVED_JOB_TOKEN not in output
 
@@ -228,6 +231,7 @@ def test_fetch_and_withdraw_refuse_a_different_saved_bench_scheme_host_effective
         raise AssertionError("The remote client sent a saved job token to a different bench endpoint.")
     for code, result, output in outcomes:
         assert code != 0 and result["ok"] is False
+        assert result["error_type"] == "job_token_bench_mismatch"
         assert SAVED_JOB_TOKEN not in output
 
 
@@ -440,19 +444,47 @@ def test_refusals_and_transport_errors_exit_1_and_usage_errors_exit_2(tmp_path: 
     capsys.readouterr()
 
 
-def remote_submit_help(parser: argparse.ArgumentParser) -> str:
-    """`agentic-hil remote submit --help`, or nothing where the program has no such command."""
+def remote_action_help(parser: argparse.ArgumentParser, action_name: str) -> str:
+    """Render a remote action's help with the CLI's own parser."""
     commands = next((action for action in parser._actions if isinstance(action, argparse._SubParsersAction)), None)
     remote_parser = commands.choices.get("remote") if commands is not None else None
     if remote_parser is None:
         return ""
     actions = next((action for action in remote_parser._actions if isinstance(action, argparse._SubParsersAction)), None)
-    submit = actions.choices.get("submit") if actions is not None else None
-    return submit.format_help() if submit is not None else ""
+    action = actions.choices.get(action_name) if actions is not None else None
+    return action.format_help() if action is not None else ""
+
+
+def is_loopback_host(host: str) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def nonloopback_bench_example_schemes(help_text: str) -> set[str]:
+    flat = " ".join(help_text.lower().split())
+    examples = re.findall(r"""\bhttps?://[^\s`"'()]+""", flat)
+    schemes = set()
+    for example in examples:
+        address = urlsplit(example.rstrip(".,;:"))
+        if not is_loopback_host(address.hostname or ""):
+            schemes.add(address.scheme)
+    return schemes
+
+
+@pytest.mark.parametrize("action_name", ("submit", "status", "withdraw", "queue", "fetch"))
+def test_remote_bench_help_shows_https_and_limits_http_examples_to_loopback(action_name: str) -> None:
+    help_text = remote_action_help(cli.build_parser(), action_name)
+    if nonloopback_bench_example_schemes(help_text) != {"https"}:
+        raise AssertionError(f"remote {action_name} --help must show an HTTPS bench example and limit HTTP examples to loopback")
+    assert "AGENTIC_HIL_BENCH_URL" in help_text
 
 
 def test_submit_help_says_the_login_name_is_sent_and_seen() -> None:
-    help_text = " ".join(remote_submit_help(cli.build_parser()).split()).lower()
+    help_text = " ".join(remote_action_help(cli.build_parser(), "submit").split()).lower()
     if not all(words in help_text for words in ("--user", "login name", "self-declared", "everyone", "queue", "report")):
         raise AssertionError("remote submit --help does not say that the login name is sent by default and seen by everyone who reaches the bench")
 
@@ -475,3 +507,37 @@ def test_from_is_the_login_name_unless_user_names_another(tmp_path: Path, monkey
     # One submission each: the plan and every image it names.
     assert all(call.args == (plan_bytes, {IMAGE_PATH: IMAGE}) for call in submitted), submitted
     assert token_file(client, SCRIPTED_JOB)["job_token"] == accepted(SCRIPTED_JOB)["job_token"]
+
+
+def test_remote_refuses_credentials_when_localhost_connects_to_a_nonloopback_peer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    client_workspace(tmp_path, monkeypatch, plan_bytes=plan(name="localhost peer check"), image=False)
+    sent: list[str] = []
+
+    class Connection:
+        """A localhost connection whose name resolved to an address outside loopback."""
+
+        def __init__(self, host: str, port: int, **kwargs: object) -> None:
+            self.sock: SimpleNamespace | None = None
+
+        def connect(self) -> None:
+            self.sock = SimpleNamespace(getpeername=lambda: ("192.0.2.10", 8765))
+
+        def request(self, method, path, *, headers, body=None):
+            sent.append(method)
+
+        def getresponse(self):
+            raise AssertionError("The remote client read an answer from a nonloopback peer.")
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(http.client, "HTTPConnection", Connection)
+
+    code, result, output = remote(capsys, "queue", "--bench", "http://localhost:8765/gateway")
+
+    assert sent == [], "The remote client sent credentials to a nonloopback peer of localhost."
+    assert code != 0 and result["ok"] is False
+    assert result["error_type"] == "bench_credentials_require_https"
+    assert USER_TOKEN not in output
