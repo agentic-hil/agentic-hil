@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -272,6 +273,7 @@ def pytest_runtest_call(item: pytest.Item) -> Generator[None, object, object]:
     """
     assert_still_sandboxed(f"before {item.nodeid} ran")
     is_can_read_until_timing_test = item.nodeid == "tests/test_read_until.py::test_can_read_until_id_waits_as_reads_each_within_the_bus_timeout"
+    is_launcher_sigterm_test = item.nodeid == "tests/test_plugin_route.py::test_a_sigterm_to_the_plugin_launcher_ends_its_server"
     try:
         if is_can_read_until_timing_test:
 
@@ -286,6 +288,23 @@ def pytest_runtest_call(item: pytest.Item) -> Generator[None, object, object]:
                     result = yield
                 except Exception as error:
                     raise AssertionError("CAN repeated-read test depends on frame-arrival scheduling") from error
+        elif is_launcher_sigterm_test:
+            # Simulate the published PID being reused after the launcher was reaped.
+            # Only intercept calls made directly by the test module.
+            class LauncherTestOS:
+                def __getattr__(self, name: str) -> object:
+                    return getattr(os, name)
+
+                @staticmethod
+                def kill(pid: int, sig: int) -> None:
+                    if sig == signal.SIGKILL:
+                        raise AssertionError("the plugin SIGTERM test cleanup tried to kill the stand-in by bare PID")
+                    os.kill(pid, sig)
+
+            with pytest.MonkeyPatch.context() as patch:
+                patch.setattr(item.module, "process_is_running", lambda _pid: True)
+                patch.setattr(item.module, "os", LauncherTestOS())
+                result = yield
         else:
             result = yield
     finally:
