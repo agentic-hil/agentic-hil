@@ -1049,6 +1049,93 @@ def _start_with_stand_ins(
     return (replaced_status if status is None else status), commands
 
 
+@pytest.mark.parametrize(
+    "concurrent_install",
+    [
+        pytest.param(False, id="nonzero-probe-rebuild"),
+        pytest.param(True, id="probe-oserror-concurrent-install"),
+    ],
+)
+def test_windows_bootstrap_recovers_a_present_but_unusable_interpreter(
+    concurrent_install: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A present Windows interpreter can fail to start even though its file is still there."""
+    launch = _load_launcher()
+    monkeypatch.setenv("CLAUDE_PLUGIN_DATA", str(tmp_path / "plugin-data"))
+    environment = launch.environment_directory(hashlib.sha256(launch.LOCK.read_bytes()).hexdigest())
+    interpreter = environment / "Scripts" / "python.exe"
+    stale, rebuilt, concurrent = b"stale", b"rebuilt", b"concurrent"
+    interpreter.parent.mkdir(parents=True)
+    interpreter.write_bytes(stale)
+    expected_image = concurrent if concurrent_install else rebuilt
+    expected_status = 23 if concurrent_install else 0
+    steps = []
+    argv = ["mcp-stdio", "--claude-code-plugin"]
+    server_command = [str(interpreter), "-I", "-B", str(launch.THIS_FILE), launch.SERVE, *argv]
+
+    def rename(source: Path, destination: Path) -> None:
+        # Publish another start's usable interpreter just before our rename collides with it.
+        if (
+            concurrent_install and destination == environment
+            and interpreter.is_file() and interpreter.read_bytes() == stale
+        ):
+            winner = tmp_path / "concurrent-environment"
+            winner_interpreter = winner / "Scripts" / "python.exe"
+            winner_interpreter.parent.mkdir(parents=True)
+            winner_interpreter.write_bytes(concurrent)
+            os.rename(environment, tmp_path / "environment-moved-by-concurrent-start")
+            os.rename(winner, environment)
+        os.rename(source, destination)
+
+    def stand_in(command, *, check=False, **_options):
+        status = 0
+        if command[2:4] == ["-m", "venv"]:
+            python = Path(command[4]) / "Scripts" / "python.exe"
+            python.parent.mkdir(parents=True)
+            python.write_bytes(rebuilt)
+            steps.append("venv")
+        elif command[2:4] == ["-m", "pip"]:
+            if Path(command[0]).read_bytes() == rebuilt and command[-2:] == ["-r", str(launch.LOCK)]:
+                steps.append("locked install")
+        elif launch.SERVE in command:
+            image = Path(command[0]).read_bytes()
+            steps.append(("serve", command, image))
+            status = 97 if image == stale else expected_status
+        else:
+            assert command == [str(interpreter), "-I", "-c", "pass"]
+            if interpreter.read_bytes() == stale:
+                if concurrent_install:
+                    raise OSError("the Windows interpreter could not start")
+                status = 1
+        if status and check:
+            raise subprocess.CalledProcessError(status, command)
+        return subprocess.CompletedProcess(command, status)
+
+    # Keep Path and pytest on the host's real OS even when exercising Windows on POSIX.
+    monkeypatch.setattr(launch, "os", SimpleNamespace(**(vars(os) | {"name": "nt", "rename": rename})))
+    monkeypatch.setattr(launch, "subprocess", SimpleNamespace(**(vars(subprocess) | {"run": stand_in})))
+
+    status = launch.bootstrap(argv)
+
+    expected_steps = ["venv", "locked install", ("serve", server_command, expected_image)]
+    if (
+        status == expected_status
+        and steps == expected_steps
+        and interpreter.is_file()
+        and interpreter.read_bytes() == expected_image
+    ):
+        return
+    if concurrent_install:
+        raise AssertionError(
+            "Windows bootstrap did not retain the usable concurrent installation "
+            "and return the server's nonzero exit status without reinstalling"
+        )
+    raise AssertionError(
+        "Windows bootstrap did not replace the unusable interpreter, install the locked dependencies "
+        "and serve once from the replacement during the same startup"
+    )
+
+
 def test_plugin_bootstrap_succeeds_with_venv_pip_and_server_stand_ins_that_reject_ambient_credentials(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
