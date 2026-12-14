@@ -198,6 +198,7 @@ def test_remote_refuses_user_or_job_credentials_over_nonloopback_http_before_sen
         raise AssertionError("The remote client sent credentials over plaintext HTTP outside loopback.")
     for code, result, output in (user_refusal, job_refusal):
         assert code != 0 and result["ok"] is False
+        assert result["error_type"] == "bench_credentials_require_https"
         assert USER_TOKEN not in output
         assert SAVED_JOB_TOKEN not in output
 
@@ -228,6 +229,7 @@ def test_fetch_and_withdraw_refuse_a_different_saved_bench_scheme_host_effective
         raise AssertionError("The remote client sent a saved job token to a different bench endpoint.")
     for code, result, output in outcomes:
         assert code != 0 and result["ok"] is False
+        assert result["error_type"] == "job_token_bench_mismatch"
         assert SAVED_JOB_TOKEN not in output
 
 
