@@ -345,7 +345,12 @@ def read_failure_reason(completed: CompletedCommand, what: str, timeout_s: float
     return f"the {what} exited 0 without {expected}" + (f"; its last line was: {line}" if line else " and wrote nothing at all")
 
 
-def openocd_version(executable_path: str, timeout_s: float) -> tuple[OpenOCDRelease | None, str | None]:
+def openocd_version(
+    executable_path: str,
+    timeout_s: float,
+    *,
+    run_command: Callable[[list[str], str, float], CompletedCommand] | None = None,
+) -> tuple[OpenOCDRelease | None, str | None]:
     """The release the OpenOCD at this path says it is, from its own `--version`, or why it did not say.
 
     Exactly one of the two is set. The second is the whole reason this returns a
@@ -353,7 +358,8 @@ def openocd_version(executable_path: str, timeout_s: float) -> tuple[OpenOCDRele
     a read that failed sends the call to `adapter serial` for a reason that has
     nothing to do with the release, which is a wrapper the repo explicitly
     supports (`debuggers.<name>.executable` may be one) swallowing `--version`."""
-    completed = spawn_command([*invocation(executable_path), "--version"], str(Path(executable_path).parent), timeout_s)
+    run_openocd = run_command or spawn_command
+    completed = run_openocd([*invocation(executable_path), "--version"], str(Path(executable_path).parent), timeout_s)
     reason = "OpenOCD release read (`--version`)"
     if completed.not_found or completed.not_executable or completed.timed_out or completed.returncode != 0:
         return None, read_failure_reason(completed, reason, timeout_s, "naming a release")
@@ -375,7 +381,13 @@ def parse_openocd_adapter_driver(output: str) -> str | None:
     return answers.pop() or None
 
 
-def openocd_adapter_driver(executable_path: str, interface_cfg: str, timeout_s: float) -> tuple[str | None, str | None]:
+def openocd_adapter_driver(
+    executable_path: str,
+    interface_cfg: str,
+    timeout_s: float,
+    *,
+    run_command: Callable[[list[str], str, float], CompletedCommand] | None = None,
+) -> tuple[str | None, str | None]:
     """The adapter driver this interface script loads on the OpenOCD at this path, or why it could not be read.
 
     OpenOCD loads the script, echoes `adapter name` and shuts down, all at its
@@ -383,7 +395,8 @@ def openocd_adapter_driver(executable_path: str, interface_cfg: str, timeout_s: 
     second half of the pair is why nothing was read, for the reason
     `openocd_version` returns one: a failed read here sends the call to `adapter
     serial` too, and on 0.11 that is refused."""
-    completed = spawn_command(
+    run_openocd = run_command or spawn_command
+    completed = run_openocd(
         [*invocation(executable_path), "-f", interface_cfg, "-c", OPENOCD_ADAPTER_DRIVER_QUERY, "-c", "shutdown"],
         str(Path(executable_path).parent),
         timeout_s,
@@ -430,7 +443,8 @@ def openocd_probe_selection(
     probe_id: str | None,
     timeout_s: float,
     *,
-    read_release: Callable[[str, float], tuple[OpenOCDRelease | None, str | None]] = openocd_version,
+    read_release: Callable[[str, float], tuple[OpenOCDRelease | None, str | None]] | None = None,
+    run_command: Callable[[list[str], str, float], CompletedCommand] | None = None,
 ) -> OpenOCDProbeSelection:
     """How the OpenOCD at this path is told which probe to open.
 
@@ -452,17 +466,22 @@ def openocd_probe_selection(
     traced to it. Nothing about the choice changes: a release without the command
     refuses it before `init`, and that is still the safe answer.
 
-    `read_release` reads the release; the backend passes one that remembers it."""
+    The backend supplies a cached `read_release`. Discovery supplies `run_command`
+    to give both configuration reads the same environment policy as its target read.
+    """
     if probe_id is None:
         return OpenOCDProbeSelection((), None, None, True)
     generic = ("-c", f"adapter serial {probe_id}")
-    release, release_failure = read_release(executable_path, timeout_s)
+    if read_release is None:
+        release, release_failure = openocd_version(executable_path, timeout_s, run_command=run_command)
+    else:
+        release, release_failure = read_release(executable_path, timeout_s)
     if release is None:
         return OpenOCDProbeSelection(generic, None, None, True, release_failure)
     version, numbers = release
     if numbers >= OPENOCD_ADAPTER_SERIAL_SINCE:
         return OpenOCDProbeSelection(generic, version, None, True)
-    driver, driver_failure = openocd_adapter_driver(executable_path, interface_cfg, timeout_s)
+    driver, driver_failure = openocd_adapter_driver(executable_path, interface_cfg, timeout_s, run_command=run_command)
     if driver is None:
         return OpenOCDProbeSelection(generic, version, None, True, driver_failure)
     selector = OPENOCD_0_11_SERIAL_SELECTORS.get(driver)

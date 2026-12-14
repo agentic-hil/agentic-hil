@@ -25,6 +25,7 @@ by the fake, so each command line below is the one the bench ran.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -33,6 +34,7 @@ from test_bootstrap import NUCLEO_VCP
 from test_debug_sessions import debug_service, start_debug_session
 from test_openocd_0_11_refusals import blocking_record_states
 
+from agentic_hil.backends import common
 from agentic_hil.backends import openocd as openocd_backend
 from agentic_hil.backends.common import NOT_CONTACTED, CompletedCommand, command_for_log, invocation
 from agentic_hil.bootstrap import discover_attached_hardware
@@ -407,29 +409,45 @@ def test_a_debug_session_on_openocd_0_11_with_no_selector_for_the_driver_is_refu
     assert status.get("active") is not True, status
 
 
-def discovery_on_a_host_with_openocd_0_11(monkeypatch: pytest.MonkeyPatch, profile: dict) -> tuple[dict, list[list[str]]]:
+def discovery_on_a_host_with_openocd_0_11(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, profile: dict, *, adapter_driver: str,
+) -> tuple[dict, list[list[str]], Path]:
     """Bootstrap's target read, with OpenOCD resolving to the recorded 0.11 and the read itself captured.
 
     The read's answer is not what is under test, so it answers with nothing; the
     two configuration-stage reads before it go to the recorded OpenOCD.
     """
     target_reads: list[list[str]] = []
+    argv_log = tmp_path / "openocd-runs.jsonl"
+    fixture_command = invocation(str(FAKE_RECORDED))
+    spawn_process = common.spawn_managed_process
 
-    def capture(command: list[str], cwd: str, timeout_s: float) -> CompletedCommand:
+    def replay_child(command: list[str], *, env: dict[str, str] | None = None, **options):
+        if command[:len(fixture_command)] == fixture_command:
+            env = {
+                **(os.environ if env is None else env),
+                "AGENTIC_HIL_FAKE_OPENOCD_ARGV_LOG": str(argv_log),
+                "AGENTIC_HIL_FAKE_OPENOCD_VERSION": "version",
+                "AGENTIC_HIL_FAKE_OPENOCD_ADAPTER_DRIVER": adapter_driver,
+            }
+        return spawn_process(command, env=env, **options)
+
+    def capture(command: list[str], cwd: str, timeout_s: float, env: dict[str, str] | None = None) -> CompletedCommand:
         target_reads.append(command)
         return CompletedCommand("", "", 0, False, False)
 
+    monkeypatch.setattr(common, "spawn_managed_process", replay_child)
     monkeypatch.setattr("agentic_hil.bootstrap.find_stm32_programmer_cli", lambda: None)
     monkeypatch.setattr("agentic_hil.bootstrap.find_openocd", lambda: str(FAKE_RECORDED))
     monkeypatch.setattr("agentic_hil.bootstrap.spawn_command", capture)
     monkeypatch.setattr("agentic_hil.bootstrap.list_available_com_ports", lambda tool: {"ok": True, "tool": tool, "ports": [NUCLEO_VCP]})
-    return discover_attached_hardware(probe_id=SERIAL, profile=profile), target_reads
+    return discover_attached_hardware(probe_id=SERIAL, profile=profile), target_reads, argv_log
 
 
 def test_bootstrap_reads_the_target_on_openocd_0_11_through_hla_serial(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    argv_log = replay(monkeypatch, tmp_path, adapter_driver="adapter_driver_hla")
-
-    _, target_reads = discovery_on_a_host_with_openocd_0_11(monkeypatch, {"target": {"name": "demo"}})
+    _, target_reads, argv_log = discovery_on_a_host_with_openocd_0_11(
+        monkeypatch, tmp_path, {"target": {"name": "demo"}}, adapter_driver="adapter_driver_hla",
+    )
 
     assert runs(argv_log) == [["--version"], recorded_argv("adapter_driver_hla")]
     assert target_reads == [
@@ -452,10 +470,11 @@ def test_bootstrap_reads_the_target_on_openocd_0_11_through_hla_serial(tmp_path:
 
 
 def test_bootstrap_on_openocd_0_11_says_nothing_to_a_board_whose_driver_has_no_selector(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    argv_log = replay(monkeypatch, tmp_path, adapter_driver="adapter_driver_jlink")
     profile = {"target": {"name": "demo"}, "debuggers": {"dut": {"interface_cfg": "interface/jlink.cfg"}}}
 
-    result, target_reads = discovery_on_a_host_with_openocd_0_11(monkeypatch, profile)
+    result, target_reads, argv_log = discovery_on_a_host_with_openocd_0_11(
+        monkeypatch, tmp_path, profile, adapter_driver="adapter_driver_jlink",
+    )
 
     assert runs(argv_log) == [["--version"], recorded_argv("adapter_driver_jlink")]
     assert target_reads == []

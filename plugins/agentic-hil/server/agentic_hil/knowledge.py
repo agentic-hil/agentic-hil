@@ -781,6 +781,13 @@ ERROR_CATALOGUE: dict[str, ErrorRemedy] = {
         remediation=("Send that job's token in the Agentic-HIL-Job-Token header for uploads, withdrawal and private results, beside the user's Authorization: Bearer.",),
         do_not=("Do not place the token in a URL or query string.",),
     ),
+    "job_token_bench_mismatch": ErrorRemedy(
+        meaning="The saved job token has no valid bench address or was saved for a different endpoint. The remote client did not send the token.",
+        remediation=(
+            "For fetch or withdrawal, set `--bench` or `AGENTIC_HIL_BENCH_URL` to the bench that accepted the job, using the same scheme, host, effective port and base path.",
+        ),
+        do_not=("Do not edit the saved bench address to send the token to another endpoint.",),
+    ),
     "unauthorized": ErrorRemedy(
         meaning="The request carries no Authorization: Bearer token of a bench user, or one the bench does not hold, so nothing on this resource is answered. Every request is answered this way while the bench's users file is one other accounts can read, or is not a users document.",
         remediation=(
@@ -864,6 +871,14 @@ ERROR_CATALOGUE: dict[str, ErrorRemedy] = {
             "Do not read an unreachable bench as a failed run; nothing was submitted, or the job runs on and its status says how.",
             "Do not switch off certificate or host name verification to reach an `https://` bench; fix the certificate, the address or the CA file.",
         ),
+    ),
+    "bench_credentials_require_https": ErrorRemedy(
+        meaning="The remote client refused to send a bench user or job token over plain HTTP to a peer outside loopback.",
+        remediation=(
+            "Set `--bench` or `AGENTIC_HIL_BENCH_URL` to the bench's HTTPS address. If the bench uses a private CA, set `AGENTIC_HIL_BENCH_CA_FILE` to its CA certificate file.",
+            "If the bench is on this machine and listens on loopback without TLS, use its loopback HTTP address.",
+        ),
+        do_not=("Do not send bench credentials over plain HTTP outside loopback or disable certificate verification.",),
     ),
     "remote_artifact_missing": ErrorRemedy(
         meaning="The plan names an artifact that is not a file inside the directory it is submitted from, so `agentic-hil remote submit` sent nothing.",

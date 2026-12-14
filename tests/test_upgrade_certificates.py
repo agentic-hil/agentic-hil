@@ -36,18 +36,21 @@ on a host that has no `/etc/ssl` at all.
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
 import subprocess
 import sys
 from pathlib import Path
+from urllib.request import Request
 
 import pytest
+from conftest import read_the_release_index
 from test_plugin_route import INSTALLATION_GUIDE
 from test_server_upgrade import upgradable_config
 
-from agentic_hil import __version__
+from agentic_hil import __version__, upgrade
 from agentic_hil.cli import upgrade_installation
 from agentic_hil.humanize import render_result
 from agentic_hil.tools import AgenticHILToolService
@@ -211,6 +214,68 @@ def _no_inherited_certificate_variables(monkeypatch: pytest.MonkeyPatch) -> None
     """
     monkeypatch.delenv("UV_SYSTEM_CERTS", raising=False)
     monkeypatch.delenv("PIP_CERT", raising=False)
+
+
+def test_release_index_request_excludes_pip_cert_and_ambient_credentials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    local_bundle = str(tmp_path / "fixture-manager-trust.pem")
+    credentials = ("fixture-index-bench-token", "fixture-index-api-key")
+    monkeypatch.setenv("PIP_CERT", local_bundle)
+    monkeypatch.setenv("AGENTIC_HIL_BENCH_TOKEN", credentials[0])
+    monkeypatch.setenv("OPENAI_API_KEY", credentials[1])
+    requests: list[Request] = []
+
+    def index(request: Request, **options):
+        requests.append(request)
+        return io.BytesIO(b'{"info":{"version":"9.9.9"}}')
+
+    monkeypatch.setattr(upgrade, "urlopen", index)
+
+    assert read_the_release_index() == "9.9.9"
+    [request] = requests
+    assert request.full_url == "https://pypi.org/pypi/agentic-hil/json"
+    assert request.get_method() == "GET"
+    assert request.data is None
+    headers = {name.lower(): value for name, value in request.header_items()}
+    assert headers["accept"] == "application/json"
+    assert headers["user-agent"] == f"agentic-hil/{__version__}"
+    for value in (local_bundle, *credentials):
+        assert value not in repr(headers)
+
+
+def test_manager_and_certificate_retry_keep_trust_settings_without_inheriting_unrelated_credentials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    configured_bundle = str(tmp_path / "configured-ca.pem")
+    system_bundle = str(tmp_path / "system-ca.pem")
+    credentials = {"AGENTIC_HIL_BENCH_TOKEN": "fixture-manager-bench-token", "OPENAI_API_KEY": "fixture-manager-api-key"}
+    for name, value in credentials.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(upgrade, "_system_cert_bundle", lambda: system_bundle)
+    observed_bundles: list[str | None] = []
+    leaks: list[bool] = []
+    answers = iter([MANAGER_INSTALLED, PIP_TRUST_FAILURE, MANAGER_INSTALLED])
+
+    def manager(argv, *, env=None, **options):
+        assert argv == PIP_UPGRADE
+        effective = os.environ if env is None else env
+        observed_bundles.append(effective.get("PIP_CERT"))
+        leaks.append(not set(credentials.values()).isdisjoint(effective.values()))
+        return next(answers)
+
+    monkeypatch.setattr(upgrade.subprocess, "run", manager)
+    monkeypatch.setenv("PIP_CERT", configured_bundle)
+    initial, _, _ = upgrade._manager_run("pip", PIP_UPGRADE)
+    monkeypatch.delenv("PIP_CERT")
+    after_retry, _, _ = upgrade._manager_run("pip", PIP_UPGRADE)
+
+    assert initial.returncode == after_retry.returncode == 0
+    assert observed_bundles == [configured_bundle, None, system_bundle]
+    if any(leaks):
+        raise AssertionError("The package manager received an unrelated credential on the initial attempt or certificate retry.")
+    assert "PIP_CERT" not in os.environ
+    assert {name: os.environ[name] for name in credentials} == credentials
 
 
 # ---------------------------------------------------------------------------

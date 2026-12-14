@@ -289,7 +289,9 @@ An `https://` bench is verified: its certificate must name the address, and it
 must chain to the system trust store or to the CA file that
 `AGENTIC_HIL_BENCH_CA_FILE` names. Set that variable to the bench's CA file when
 the bench's certificate is not in the system trust store. Verification is never
-switched off.
+switched off. The client refuses to send a user or job token over plain HTTP
+unless the bench address is localhost or a loopback IP address
+(`bench_credentials_require_https`).
 
 `submit` reads the plan, sends it with every artifact it names in one
 submission, and refuses before sending anything when one of them is missing
@@ -305,7 +307,11 @@ The job's token is kept in `.agentic-hil/remote/<job_id>.json` under the
 directory the command ran in, readable by this account alone where the platform
 can say so, so `agentic-hil remote withdraw --job <job_id>` and
 `agentic-hil remote fetch --job <job_id> --into <directory>` from the same
-directory find it. `agentic-hil remote status --job <job_id>` and
+directory find it. These commands send the job token only to the same scheme,
+host, effective port and base path recorded at submission. An explicit default
+port, such as `:443` for HTTPS, matches an omitted port. If the addresses
+differ, select the original bench to resolve `job_token_bench_mismatch`.
+`agentic-hil remote status --job <job_id>` and
 `agentic-hil remote queue` need the user's token and no job token. A bench that does
 not answer is `bench_unreachable`.
 

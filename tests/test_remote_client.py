@@ -9,12 +9,16 @@ failures are answered by the scripted service or by a port nothing listens on.
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import re
 import socket
+import ssl
 import stat
+from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -78,6 +82,153 @@ def token_file(client: Path, job_id: str) -> JsonObject:
     stored = json.loads((client / ".agentic-hil" / "remote" / f"{job_id}.json").read_text(encoding="utf-8"))
     assert isinstance(stored, dict)
     return stored
+
+
+@dataclass
+class BenchRequest:
+    scheme: str
+    host: str
+    port: int
+    method: str
+    path: str
+    headers: dict[str, str]
+    body: bytes | None
+
+
+@pytest.fixture
+def bench_transport(monkeypatch: pytest.MonkeyPatch) -> tuple[list[BenchRequest], list[str | None]]:
+    """Capture outgoing HTTP requests before any connection or certificate-file access."""
+    requests: list[BenchRequest] = []
+    ca_files: list[str | None] = []
+
+    class Connection:
+        def __init__(self, scheme: str, host: str, port: int) -> None:
+            self.scheme, self.host, self.port = scheme, host, port
+
+        def request(self, method, path, *, headers, body=None):
+            normalized = {name.lower(): value for name, value in headers.items()}
+            requests.append(BenchRequest(self.scheme, self.host, self.port, method, path, normalized, body))
+
+        def getresponse(self):
+            # Withdraw is the positive job-token request. Queue is the positive
+            # user-only request. A fetch that reaches the double stops here.
+            request = requests[-1]
+            if request.method == "DELETE":
+                status, body = 204, b""
+            elif request.path.endswith("/v1/queue"):
+                status, body = 200, b'{"entries":[]}'
+            else:
+                status, body = 403, b'{"ok":false}'
+            return SimpleNamespace(status=status, getheaders=list, read=lambda: body)
+
+        def close(self):
+            pass
+
+    def trust_context(*, cafile=None):
+        ca_files.append(cafile)
+        return ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+
+    monkeypatch.setattr(ssl, "create_default_context", trust_context)
+    monkeypatch.setattr(http.client, "HTTPConnection", lambda host, port, **kwargs: Connection("http", host, port))
+    monkeypatch.setattr(http.client, "HTTPSConnection", lambda host, port, **kwargs: Connection("https", host, port))
+    return requests, ca_files
+
+
+SAVED_JOB_TOKEN = "fixture-saved-job-token"
+
+
+def save_job_token(client: Path, bench: str) -> None:
+    path = client / ".agentic-hil" / "remote" / f"{SCRIPTED_JOB}.json"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps({"bench": bench, "job_id": SCRIPTED_JOB, "job_token": SAVED_JOB_TOKEN}), encoding="utf-8")
+    if os.name != "nt":
+        path.chmod(0o600)
+
+
+def test_selected_https_bench_receives_only_the_intended_user_and_job_headers_without_printing_credentials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], bench_transport,
+) -> None:
+    client = client_workspace(tmp_path, monkeypatch, plan_bytes=plan(name="HTTPS authentication"), image=False)
+    ca_file = str(tmp_path / "bench-trust.pem")
+    api_key = "fixture-remote-api-key"
+    monkeypatch.setenv("AGENTIC_HIL_BENCH_URL", "https://other.example.test/other")
+    monkeypatch.setenv("AGENTIC_HIL_BENCH_CA_FILE", ca_file)
+    monkeypatch.setenv("OPENAI_API_KEY", api_key)
+    save_job_token(client, "https://bench.example.test:443/gateway")
+    selected = "https://bench.example.test/gateway"
+    requests, ca_files = bench_transport
+
+    queue_code, queue, queue_output = remote(capsys, "queue", "--bench", selected)
+    withdraw_code, withdrawn, withdraw_output = remote(capsys, "withdraw", "--bench", selected, "--job", SCRIPTED_JOB)
+
+    assert queue_code == 0, queue
+    assert withdraw_code == 0, withdrawn
+    assert ca_files == [ca_file, ca_file]
+    queued, withdrawn_request = requests
+    for request in requests:
+        assert (request.scheme, request.host, request.port) == ("https", "bench.example.test", 443)
+        assert request.headers["authorization"] == f"Bearer {USER_TOKEN}"
+        ordinary_headers = {
+            name: value for name, value in request.headers.items() if name not in {"authorization", "agentic-hil-job-token"}
+        }
+        ordinary_fields = repr((request.path, request.body, ordinary_headers))
+        for value in (USER_TOKEN, SAVED_JOB_TOKEN, ca_file, api_key):
+            assert value not in ordinary_fields
+    assert (queued.method, queued.path) == ("GET", "/gateway/v1/queue")
+    assert "agentic-hil-job-token" not in queued.headers
+    assert (withdrawn_request.method, withdrawn_request.path) == ("DELETE", f"/gateway/v1/jobs/{SCRIPTED_JOB}")
+    assert withdrawn_request.headers["agentic-hil-job-token"] == SAVED_JOB_TOKEN
+    for credential in (USER_TOKEN, SAVED_JOB_TOKEN, api_key):
+        assert credential not in queue_output + withdraw_output
+
+
+def test_remote_refuses_user_or_job_credentials_over_nonloopback_http_before_sending(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], bench_transport,
+) -> None:
+    client = client_workspace(tmp_path, monkeypatch, plan_bytes=plan(name="plaintext authentication"), image=False)
+    selected = "http://bench.example.test:8765/gateway"
+    save_job_token(client, selected)
+    requests, _ = bench_transport
+
+    user_refusal = remote(capsys, "queue", "--bench", selected)
+    monkeypatch.delenv("AGENTIC_HIL_BENCH_TOKEN")
+    job_refusal = remote(capsys, "withdraw", "--bench", selected, "--job", SCRIPTED_JOB)
+
+    if requests:
+        raise AssertionError("The remote client sent credentials over plaintext HTTP outside loopback.")
+    for code, result, output in (user_refusal, job_refusal):
+        assert code != 0 and result["ok"] is False
+        assert USER_TOKEN not in output
+        assert SAVED_JOB_TOKEN not in output
+
+
+def test_fetch_and_withdraw_refuse_a_different_saved_bench_scheme_host_effective_port_or_base_path_before_sending(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], bench_transport,
+) -> None:
+    client = client_workspace(tmp_path, monkeypatch, plan_bytes=plan(name="job token destination"), image=False)
+    monkeypatch.delenv("AGENTIC_HIL_BENCH_TOKEN")
+    selected = "https://bench.example.test/gateway"
+    requests, _ = bench_transport
+    outcomes = []
+    # Keep the selected destination on HTTPS in every case so a plaintext
+    # guard cannot hide a missing scheme comparison.
+    for saved in (
+        "http://bench.example.test:443/gateway",
+        "https://other.example.test/gateway",
+        "https://bench.example.test:8443/gateway",
+        "https://bench.example.test/other",
+    ):
+        save_job_token(client, saved)
+        outcomes.extend((
+            remote(capsys, "fetch", "--bench", selected, "--job", SCRIPTED_JOB, "--into", "reports"),
+            remote(capsys, "withdraw", "--bench", selected, "--job", SCRIPTED_JOB),
+        ))
+
+    if requests:
+        raise AssertionError("The remote client sent a saved job token to a different bench endpoint.")
+    for code, result, output in outcomes:
+        assert code != 0 and result["ok"] is False
+        assert SAVED_JOB_TOKEN not in output
 
 
 def test_remote_sends_the_bench_token_on_every_request_and_never_shows_it(

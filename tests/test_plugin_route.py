@@ -16,6 +16,7 @@ import re
 import signal
 import subprocess
 import sys
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 import pytest
@@ -966,30 +967,82 @@ def _partial_beside(environment: Path, pid: int) -> Path:
     return environment.with_name(f"{environment.name}.partial-{pid}")
 
 
-def _start_with_stand_ins(launch, monkeypatch: pytest.MonkeyPatch) -> tuple[object, list[list[str]]]:
+def _start_with_stand_ins(
+    launch, monkeypatch: pytest.MonkeyPatch, *, accepts: Callable[[list[str], Mapping[str, str]], bool] | None = None,
+) -> tuple[object, list[list[str]]]:
     """Run `launch.bootstrap` with its venv, pip and server calls stood in; return what it returned and every command it ran.
 
     Nothing is downloaded or run. The venv stand-in creates the interpreter file where a real venv
     would, the pip stand-in only records its command, and the server start is recorded where the
-    launcher makes it. On POSIX that is an exec, which never returns for real, so its stand-in
-    returns and `bootstrap` returns None. On Windows the server runs as a child that returns 0.
+    launcher makes it. On POSIX the process replacement stand-in records the server's status.
     """
     commands: list[list[str]] = []
+    replaced_status = None
 
-    def stand_in(command, **_options):
-        commands.append([str(part) for part in command])
+    def exit_status(command, env):
+        argv = [str(part) for part in command]
+        commands.append(argv)
+        effective = os.environ if env is None else env
+        return 1 if accepts is not None and not accepts(argv, effective) else 0
+
+    def stand_in(command, *, env=None, check=False, **_options):
+        status = exit_status(command, env)
+        if status:
+            if check:
+                raise subprocess.CalledProcessError(status, command)
+            return subprocess.CompletedProcess(command, status)
         if command[2:4] == ["-m", "venv"]:
             python = launch.interpreter(Path(command[4]))
             python.parent.mkdir(parents=True)
             python.write_text("", encoding="utf-8")
         return subprocess.CompletedProcess(command, 0)
 
-    def exec_stand_in(path, command):
-        commands.append([str(part) for part in command])
+    def exec_stand_in(path, command, env=None):
+        nonlocal replaced_status
+        replaced_status = exit_status(command, env)
 
     monkeypatch.setattr(launch.subprocess, "run", stand_in)
     monkeypatch.setattr(launch.os, "execv", exec_stand_in)
-    return launch.bootstrap([]), commands
+    monkeypatch.setattr(launch.os, "execve", exec_stand_in)
+    status = launch.bootstrap([])
+    return (replaced_status if status is None else status), commands
+
+
+def test_plugin_bootstrap_succeeds_with_venv_pip_and_server_stand_ins_that_reject_ambient_credentials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    launch = _load_launcher()
+    monkeypatch.setenv("CLAUDE_PLUGIN_DATA", str(tmp_path / "plugin-data"))
+    wheelhouse = {"PIP_NO_INDEX": "1", "PIP_FIND_LINKS": str(tmp_path / "wheelhouse")}
+    server_config = {"AGENTIC_HIL_CONFIG": str(tmp_path / "bench.yaml"), "CLAUDE_CONFIG_DIR": str(tmp_path / "claude")}
+    credentials = {"AGENTIC_HIL_BENCH_TOKEN": "fixture-plugin-bench-token", "OPENAI_API_KEY": "fixture-plugin-api-key"}
+    for name, value in {**wheelhouse, **server_config, **credentials}.items():
+        monkeypatch.setenv(name, value)
+    settings_seen: dict[str, dict[str, str | None]] = {}
+    refused = []
+
+    def accepts(command: list[str], effective: Mapping[str, str]) -> bool:
+        if launch.SERVE in command:
+            kind = "server"
+        else:
+            assert command[2:4] in (["-m", "venv"], ["-m", "pip"])
+            kind = command[3]
+        settings = {"pip": wheelhouse, "server": server_config}
+        settings_seen[kind] = {name: effective.get(name) for name in settings.get(kind, {})}
+        if not set(credentials.values()).isdisjoint(effective.values()):
+            refused.append(kind)
+            return False
+        return True
+
+    status, commands = _start_with_stand_ins(launch, monkeypatch, accepts=accepts)
+
+    if refused:
+        raise AssertionError("The plugin bootstrap forwarded an unrelated credential to the environment installer or bundled server.")
+    assert status == 0
+    assert len(commands) == 3
+    assert list(settings_seen) == ["venv", "pip", "server"]
+    assert settings_seen["pip"] == wheelhouse
+    assert settings_seen["server"] == server_config
 
 
 @pytest.mark.parametrize("state", ["absent", "ready"])

@@ -8,7 +8,9 @@ from pathlib import Path
 
 import yaml
 
-from agentic_hil.backends.common import find_stm32_programmer_cli, invocation, spawn_command
+from agentic_hil.backends import common
+from agentic_hil.backends.common import find_stm32_programmer_cli, invocation
+from agentic_hil.backends.common import spawn_discovery_command as spawn_command
 from agentic_hil.backends.openocd import openocd_probe_selection, probe_selection_unsupported_reason
 from agentic_hil.backends.stlink import stlink_empty_result, stlink_probe_ids, stlink_target_info
 from agentic_hil.comports import (
@@ -447,7 +449,7 @@ def _openocd_target_identity(
             "summary": f"The target was named by this workspace's {PROJECT_PROFILE} rather than read off the board.",
         }
     interface_cfg, target_cfg = profile_openocd_scripts(profile)
-    selection = openocd_probe_selection(executable, interface_cfg, probe_id, timeout_s)
+    selection = openocd_probe_selection(executable, interface_cfg, probe_id, timeout_s, run_command=common.spawn_discovery_command)
     if not selection.supported:
         # Never read without a selector: OpenOCD would open whichever probe it
         # found first, which need not be the one this discovery is about. The

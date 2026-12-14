@@ -37,6 +37,7 @@ from agentic_hil.bootstrap import (
     enumerate_attached_probes,
     load_project_profile,
 )
+from agentic_hil.childenv import PYTHON_INSTALL_ENV, child_environment
 from agentic_hil.comports import list_available_com_ports, port_identity_fields, port_names_device
 from agentic_hil.comstdio import run_com_stdio
 from agentic_hil.config import (
@@ -3970,9 +3971,8 @@ def mcp_server_command() -> str:
 
 
 def _verify_mcp_command_startup(command: str) -> None:
-    env = os.environ.copy()
     # A source checkout on PYTHONPATH can hide a missing package in the launcher's installation.
-    env.pop("PYTHONPATH", None)
+    env = child_environment(PYTHON_INSTALL_ENV)
     try:
         probe = subprocess.run(
             [command, "--version"],

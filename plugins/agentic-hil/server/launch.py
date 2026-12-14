@@ -69,12 +69,15 @@ def install(environment: Path) -> int | None:
     a start leaves behind when its process ends without reaching the cleanup below is removed
     by a later start; see `remove_ended_partials`.
     """
+    from agentic_hil.childenv import PIP_ENV, child_environment
+
     partial = environment.with_name(f"{environment.name}.partial-{os.getpid()}")
     environment.parent.mkdir(parents=True, exist_ok=True)
     shutil.rmtree(partial, ignore_errors=True)
     try:
         subprocess.run(
             [sys.executable, "-I", "-m", "venv", str(partial)],
+            env=child_environment(),
             check=True,
             stdin=subprocess.DEVNULL,
             stdout=sys.stderr,
@@ -98,6 +101,7 @@ def install(environment: Path) -> int | None:
                 "-r",
                 str(LOCK),
             ],
+            env=child_environment(PIP_ENV),
             check=True,
             stdin=subprocess.DEVNULL,
             stdout=sys.stderr,
@@ -215,6 +219,8 @@ def _windows_process_is_running(pid: int) -> bool:
 def bootstrap(argv: list[str]) -> int:
     if sys.version_info[:2] < MINIMUM_PYTHON:
         return fail("python", f"Python {MINIMUM_PYTHON[0]}.{MINIMUM_PYTHON[1]} or later is required, not {sys.version.split()[0]}")
+    from agentic_hil.childenv import PLUGIN_SERVER_ENV, child_environment
+
     try:
         digest = hashlib.sha256(LOCK.read_bytes()).hexdigest()
     except OSError as error:
@@ -228,25 +234,29 @@ def bootstrap(argv: list[str]) -> int:
     # -I keeps the working directory, which is the user's project, off the import path;
     # -B keeps bytecode out of the plugin folder. The server is imported from this folder.
     command = [str(interpreter(environment)), "-I", "-B", str(THIS_FILE), SERVE, *argv]
+    env = child_environment(PLUGIN_SERVER_ENV)
     if os.name == "nt":
-        completed = subprocess.run(command)
+        completed = subprocess.run(command, env=env)
         return completed.returncode
     # On POSIX the server replaces this process instead of running as its child. A signal sent
     # to the launcher then reaches the server, which may hold a device lease, and ends it.
     # Buffered text would be lost by the exec, so flush it first; nothing here writes to stdout.
     sys.stdout.flush()
     sys.stderr.flush()
-    os.execv(command[0], command)
+    os.execve(command[0], command, env)
 
 
 def serve(argv: list[str]) -> int:
-    sys.path.insert(0, str(SERVER_DIRECTORY))
     from agentic_hil.cli import entrypoint
 
     return entrypoint(argv)
 
 
 def main(argv: list[str]) -> int:
+    # Isolated Python omits the script directory. Load the bundled package from
+    # the plugin's own files for both bootstrap settings and the server.
+    sys.path.insert(0, str(SERVER_DIRECTORY))
+    sys.dont_write_bytecode = True
     if argv[:1] == [SERVE]:
         return serve(argv[1:])
     return bootstrap(argv)
