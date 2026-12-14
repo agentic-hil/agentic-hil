@@ -414,6 +414,23 @@ class UartReadBuffer:
     encoding: str = "utf-8"
     decoder: codecs.IncrementalDecoder | None = None
     pending_text: str = ""
+    utf16_comparator_encoding: str | None = None
+
+    def _utf16_encoding_and_bom_size(self) -> tuple[str | None, int]:
+        """Resolve the wire byte order before the comparison window loses its BOM."""
+        try:
+            encoding = codecs.lookup(self.encoding).name
+        except LookupError:
+            return None, 0
+        if encoding in ("utf-16-le", "utf-16-be"):
+            return encoding, 0
+        if encoding != "utf-16":
+            return None, 0
+        if self.raw.startswith(codecs.BOM_UTF16_LE):
+            return "utf-16-le", len(codecs.BOM_UTF16_LE)
+        if self.raw.startswith(codecs.BOM_UTF16_BE):
+            return "utf-16-be", len(codecs.BOM_UTF16_BE)
+        return ("utf-16-le" if sys.byteorder == "little" else "utf-16-be"), 0
 
     def _decoder(self) -> codecs.IncrementalDecoder:
         if self.decoder is None:
@@ -460,16 +477,37 @@ class UartReadBuffer:
         self.pending_text = decoder.decode(b"", final=True)[remaining:]
         self.raw.clear()
 
-    def trim(self, window: int, *, keep_decoder_state: bool) -> None:
+    def trim(self, window: int, *, retain_unread: bool) -> None:
         excess = len(self.raw) - window
         if excess <= 0:
             return
-        if keep_decoder_state:
+        if not retain_unread and self.decoder is None:
+            encoding, bom_size = self._utf16_encoding_and_bom_size()
+            if encoding is not None:
+                # The explicit codec keeps the wire byte order after the trim.
+                # Remove the BOM as a unit, even if the trim cuts through it.
+                self.utf16_comparator_encoding = encoding
+                self.decoder = codecs.getincrementaldecoder(encoding)(errors="replace")
+                del self.raw[:bom_size]
+                excess = max(0, excess - bom_size)
+        if retain_unread or self.decoder is not None:
             decoder = self._decoder()
             # Discard decoded prefix text and let the decoder keep any partial character.
             decoder.decode(self.raw[:excess])
             self.pending_text = ""
         del self.raw[:excess]
+
+    def comparator_match_bytes(self, span: tuple[int, int]) -> tuple[bytes | None, str]:
+        """Slice the original bytes using the alignment and codec of the comparison."""
+        if self.decoder is not None and self.utf16_comparator_encoding is not None:
+            buffered, _ = self.decoder.getstate()
+            raw = buffered + self.raw
+            encoding = self.utf16_comparator_encoding
+        else:
+            utf16_encoding, bom_size = self._utf16_encoding_and_bom_size()
+            raw = bytes(self.raw)[bom_size:]
+            encoding = utf16_encoding or self.encoding
+        return matched_span_bytes(raw, encoding, span), encoding
 
 
 @dataclass(frozen=True)
@@ -492,6 +530,7 @@ class UartReadOutcome:
     # the port never sent. None when there was no match, or when the encoding's
     # byte span could not be established (see `matched_span_bytes`).
     matched_raw: bytes | None = None
+    matched_encoding: str | None = None
 
     @property
     def tail_result(self) -> JsonObject:
@@ -525,7 +564,9 @@ class UartReadOutcome:
             return {}
         if self.matched_raw is not None:
             kept = self.matched_raw[:UART_EXPECT_TAIL_BYTES]
-            return {"matched_text": data_result(kept, self.encoding), "matched_text_truncated": len(kept) < len(self.matched_raw)}
+            data = data_result(kept, self.matched_encoding or self.encoding)
+            data["encoding"] = self.encoding
+            return {"matched_text": data, "matched_text_truncated": len(kept) < len(self.matched_raw)}
         kept_text = matched[:UART_EXPECT_TAIL_BYTES]
         return {
             "matched_text": {"text": kept_text, "encoding": self.encoding},
@@ -2420,16 +2461,19 @@ class UartRunner(SessionDevice):
             span = find_match(received.decode(), expired)
             if span is not None:
                 tail = bytes(received.raw[-UART_EXPECT_TAIL_BYTES:])
-                matched_raw = None
                 if not retain_unread:
-                    matched_raw = matched_span_bytes(bytes(received.raw), received.encoding, span)
-                elif binding is not None:
+                    matched_raw, matched_encoding = received.comparator_match_bytes(span)
+                    return UartReadOutcome(
+                        True, reads, received_bytes, tail, received.encoding,
+                        matched_raw=matched_raw, matched_encoding=matched_encoding,
+                    )
+                if binding is not None:
                     received.consume(span[1])
                     self._uart_unread = binding, received
-                return UartReadOutcome(True, reads, received_bytes, tail, received.encoding, matched_raw=matched_raw)
+                return UartReadOutcome(True, reads, received_bytes, tail, received.encoding)
             if expired:
                 return UartReadOutcome(False, reads, received_bytes, bytes(received.raw[-UART_EXPECT_TAIL_BYTES:]), received.encoding)
-            received.trim(window, keep_decoder_state=retain_unread)
+            received.trim(window, retain_unread=retain_unread)
             if chunk == b"":
                 # A read that returned nothing while time was left had its own
                 # wait cut short (`com_read` ends its wait at once on a session
