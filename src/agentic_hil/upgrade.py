@@ -77,6 +77,7 @@ from typing import NamedTuple
 from urllib.request import Request, urlopen
 
 from agentic_hil import __version__
+from agentic_hil.childenv import UPGRADE_ENV, child_environment
 from agentic_hil.config import ConfigError
 from agentic_hil.configwrite import NOT_STARTED
 from agentic_hil.knowledge import INSTALL_THE_PROXY_CA, remediation_fields
@@ -1768,12 +1769,9 @@ def _with_unrecovered_launchers(outcome: JsonObject, restore: _RestoredLaunchers
 def _run_upgrade_process(command: list[str], *, cwd: str | None = None, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
     """One child process, output captured, wait bounded.
 
-    `env` is the environment the child is given, and `None` is the
-    inheritance every call but the certificate retry wants. The retry hands in a
-    copy of this process's environment with one variable added rather than
-    exporting that variable here: `os.environ` belongs to the process the
-    operator started, and a module that wrote to it would change every later
-    child of this run and every caller that shares the interpreter.
+    `env` is the source of the child's allowlisted settings. The default reads
+    the current environment, and certificate retries supply a copy with the
+    trust setting changed. Neither path modifies this process's environment.
 
     Every child also gets PYYAML_FORCE_LIBYAML=0, the installers' switch, unless
     the operator set it. On a Python PyYAML publishes no wheel for, the manager
@@ -1782,7 +1780,7 @@ def _run_upgrade_process(command: list[str], *, cwd: str | None = None, env: dic
     PyYAML's pure-Python loader and dumper alone, and where a wheel exists the
     switch changes nothing.
     """
-    child = dict(os.environ if env is None else env)
+    child = child_environment(UPGRADE_ENV, source=env)
     if not child.get("PYYAML_FORCE_LIBYAML"):
         child["PYYAML_FORCE_LIBYAML"] = "0"
     return subprocess.run(command, cwd=cwd, env=child, capture_output=True, text=True, timeout=600, check=False)

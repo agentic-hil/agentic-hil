@@ -10,6 +10,7 @@ import re
 import shlex
 import shutil
 import signal
+import socket
 import stat
 import subprocess
 import sys
@@ -57,6 +58,7 @@ from agentic_hil.can import CanFrame, ProcessCanAdapterSession, open_python_can_
 from agentic_hil.cli import (
     _posix_filesystem_path,
     _smooth_user_permissions,
+    _verify_mcp_command_startup,
     build_parser,
     debugger_probes,
     doctor,
@@ -67,6 +69,7 @@ from agentic_hil.cli import (
     install_agent,
     install_skill,
     is_agentic_hil_setup_skill,
+    load_cli_authoritative_config,
     mcp_config,
     mcp_server_command,
     register_agent_mcp,
@@ -84,6 +87,7 @@ from agentic_hil.config import (
     CONFIG_ENV,
     ConfigError,
     authoritative_config_target,
+    config_schema,
     debugger_is_placeholder,
     is_user_private_group,
     load_authoritative_config,
@@ -5469,6 +5473,56 @@ def test_setup_preserves_absolute_config_override_as_only_authority(
     assert result["steps"]["config"]["skipped"] is True
     assert override.read_bytes() == before
     assert not project_config_path(workspace).exists()
+
+
+def test_cli_help_and_config_paths_use_the_bundled_schema_without_network_access(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    def network_attempt(*args, **kwargs):
+        pytest.fail("Rendering help or loading a local configuration tried to access the network")
+
+    monkeypatch.setattr(socket, "getaddrinfo", network_attempt)
+    monkeypatch.setattr(socket.socket, "connect", network_attempt)
+    monkeypatch.setattr(socket.socket, "connect_ex", network_attempt)
+    workspace = tmp_path / "workspace"
+    config_path = write_authoritative_config(workspace, monkeypatch)
+    override = config_path.rename(config_path.with_name("chosen-policy.yaml"))
+    monkeypatch.setenv(CONFIG_ENV, str(override))
+    monkeypatch.chdir(workspace)
+
+    with pytest.raises(SystemExit) as help_exit:
+        entrypoint(["remote", "submit", "--help"])
+
+    assert help_exit.value.code == 0
+    assert "https://<bench>:8765" in capsys.readouterr().out
+    assert config_schema()["$id"] == "https://agentic-hil.local/schemas/config.schema.json"
+    loaded = load_cli_authoritative_config()
+    assert Path(loaded.config_path) == override.resolve()
+    assert Path(loaded.work_dir) == workspace.resolve()
+
+
+def test_mcp_version_check_succeeds_with_a_launcher_that_rejects_inherited_bench_tokens_and_api_keys(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    command = str(tmp_path / "agentic-hil")
+    credentials = {"AGENTIC_HIL_BENCH_TOKEN": "fixture-launcher-bench-token", "OPENAI_API_KEY": "fixture-launcher-api-key"}
+    for name, value in credentials.items():
+        monkeypatch.setenv(name, value)
+    calls = []
+
+    def launcher(argv, *, env=None, **options):
+        calls.append(argv)
+        effective = os.environ if env is None else env
+        if not set(credentials.values()).isdisjoint(effective.values()):
+            return subprocess.CompletedProcess(argv, 1, "", "")
+        return subprocess.CompletedProcess(argv, 0, f"{__version__}\n", "")
+
+    monkeypatch.setattr("agentic_hil.cli.subprocess.run", launcher)
+
+    _verify_mcp_command_startup(command)
+
+    assert calls == [[command, "--version"]]
+    assert {name: os.environ[name] for name in credentials} == credentials
 
 
 def _claude_skill_path() -> Path:

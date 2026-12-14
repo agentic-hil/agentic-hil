@@ -32,6 +32,7 @@ import json
 import os
 import shutil
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -40,6 +41,7 @@ from conftest import DEFAULT_TEST_PERMISSIONS, FAKE_GDB, FAKE_STLINK, write_auth
 from test_agent_provisioning import _regenerable_bench
 from test_implicit_single_action_run import fail_every_release, named_incidents
 
+from agentic_hil import bootstrap
 from agentic_hil.adopt import (
     PROJECT_CONFIG_ADOPT,
     _release_refusal,
@@ -47,6 +49,7 @@ from agentic_hil.adopt import (
     plan_adoption,
     project_config_adopt_hardware,
 )
+from agentic_hil.backends import common
 from agentic_hil.bench import BenchMutex
 from agentic_hil.bootstrap import (
     DEFAULT_PROJECT_PROFILE,
@@ -162,6 +165,103 @@ def placeholder_bench(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, config
 
 def service(workspace: Path) -> AgenticHILToolService:
     return AgenticHILToolService(load_authoritative_config(workspace), frontend="mcp")
+
+
+def test_programmer_discovery_keeps_the_executable_path_and_excludes_ambient_credentials_from_the_child(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    program_files = tmp_path / "Program Files"
+    programmer = program_files / "STMicroelectronics" / "STM32Cube" / "STM32CubeProgrammer" / "bin" / "STM32_Programmer_CLI.exe"
+    programmer.parent.mkdir(parents=True)
+    programmer.touch()
+    monkeypatch.setenv("ProgramFiles", str(program_files))
+    monkeypatch.setenv("ProgramFiles(x86)", str(tmp_path / "Program Files (x86)"))
+    monkeypatch.setattr(common, "which", lambda name: None)
+    monkeypatch.setattr(common, "cube_ide_bundled_programmer_paths", lambda root: [])
+    monkeypatch.setattr(common, "cube_clt_programmer_paths", lambda root: [])
+    monkeypatch.setattr(bootstrap, "find_stm32_programmer_cli", common.find_stm32_programmer_cli)
+    credentials = {"AGENTIC_HIL_BENCH_TOKEN": "fixture-discovery-bench-token", "OPENAI_API_KEY": "fixture-discovery-api-key"}
+    for name, value in credentials.items():
+        monkeypatch.setenv(name, value)
+    launched = []
+
+    def spawn(argv, *, cwd, env=None, **options):
+        effective = os.environ if env is None else env
+        leaked = not set(credentials.values()).isdisjoint(effective.values())
+        launched.append((argv, cwd, leaked))
+        return SimpleNamespace(communicate=lambda **kwargs: (f"ST-LINK SN : {PROBE_SERIAL}\n", ""), returncode=0)
+
+    monkeypatch.setattr(common, "spawn_managed_process", spawn)
+    monkeypatch.setattr(common, "terminate_process_tree", lambda *args: None)
+
+    result = bootstrap.enumerate_attached_probes(com_ports={})
+
+    assert result["ok"] is True
+    assert result["executable"] == str(programmer)
+    assert result["probes"] == [{"probe_id": PROBE_SERIAL}]
+    [(argv, cwd, leaked)] = launched
+    assert argv == [str(programmer), "-q", "-l", "st-link-only"]
+    assert cwd == str(programmer.parent)
+    if leaked:
+        raise AssertionError("The discovery child received an unrelated credential through its effective environment.")
+    assert {name: os.environ[name] for name in credentials} == credentials
+
+
+def test_discovery_target_reads_exclude_ambient_credentials_from_every_child(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    programmer = tmp_path / "cube" / "STM32_Programmer_CLI.exe"
+    openocd = tmp_path / "openocd-bin" / "openocd"
+    probe_listing = f"ST-LINK SN : {PROBE_SERIAL}\n"
+    interface = "interface/stlink.cfg"
+    target = "target/stm32f4x.cfg"
+    # OpenOCD 0.11 queries both the version and the interface's adapter driver
+    # before it reads the target using the driver-specific serial selector.
+    responses = {
+        (str(programmer), "-q", "-l", "st-link-only"): probe_listing,
+        (str(programmer), "-q", "-c", "port=SWD", "mode=HOTPLUG", f"sn={PROBE_SERIAL}"): (
+            f"{probe_listing}Device name : STM32F446RE\n"
+        ),
+        (str(openocd), "--version"): "Open On-Chip Debugger 0.11.0\n",
+        (str(openocd), "-f", interface, "-c", 'echo "AGENTIC_HIL_ADAPTER_DRIVER:[adapter name]"', "-c", "shutdown"): (
+            "AGENTIC_HIL_ADAPTER_DRIVER:hla\n"
+        ),
+        (str(openocd), "-f", interface, "-c", f"hla_serial {PROBE_SERIAL}", "-f", target, "-c", "init", "-c", "targets", "-c", "shutdown"): (
+            " 0* stm32f4x.cpu cortex_m little stm32f4x.cpu halted\n"
+        ),
+    }
+    credentials = {"AGENTIC_HIL_BENCH_TOKEN": "fixture-target-bench-token", "OPENAI_API_KEY": "fixture-target-api-key"}
+    for name, value in credentials.items():
+        monkeypatch.setenv(name, value)
+    launched = []
+    credential_exposures = []
+
+    def spawn(argv, *, cwd, env=None, **options):
+        command = tuple(argv)
+        launched.append((command, cwd))
+        effective = os.environ if env is None else env
+        if not set(credentials.values()).isdisjoint(effective.values()):
+            credential_exposures.append(command)
+        stdout = responses[command]
+        return SimpleNamespace(communicate=lambda **kwargs: (stdout, ""), returncode=0)
+
+    monkeypatch.setattr(common, "spawn_managed_process", spawn)
+    monkeypatch.setattr(common, "terminate_process_tree", lambda *args: None)
+    port = {"device": "/dev/ttyACM0", "vid": 0x0483, "pid": 0x374B, "serial_number": PROBE_SERIAL}
+    monkeypatch.setattr(bootstrap, "list_available_com_ports", lambda tool: {"ok": True, "ports": [port]})
+    monkeypatch.setattr(bootstrap, "find_openocd", lambda: str(openocd))
+    monkeypatch.setattr(bootstrap, "find_stm32_programmer_cli", lambda: str(programmer))
+    cube_discovery = bootstrap.discover_attached_hardware(probe_id=PROBE_SERIAL)
+    monkeypatch.setattr(bootstrap, "find_stm32_programmer_cli", lambda: None)
+    openocd_discovery = bootstrap.discover_attached_hardware(probe_id=PROBE_SERIAL)
+
+    assert cube_discovery["ok"] is True, cube_discovery
+    assert cube_discovery["target"] == {"controller": "STM32F446RE", "probe_id": PROBE_SERIAL}
+    assert openocd_discovery["ok"] is True, openocd_discovery
+    assert openocd_discovery["target"] == {"controller": "stm32f4x", "probe_id": PROBE_SERIAL, "source": "openocd"}
+    assert launched == [(command, str(Path(command[0]).parent)) for command in responses]
+    if credential_exposures:
+        raise AssertionError("A discovery target-read child received an unrelated credential through its effective environment.")
 
 
 def document_of(path: Path) -> dict:

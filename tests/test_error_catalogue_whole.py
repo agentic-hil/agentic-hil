@@ -656,7 +656,8 @@ def blocks(function: ast.FunctionDef) -> Iterator[list[ast.stmt]]:
 # Picotool (#917) adds a module before its first refusal is implemented.
 # The bench's users (#1058) add `agentic_hil.serverusers`, the 66th.
 # The verified principal (#1060) adds no module, so the count stays 66.
-SCANNED_MODULE_COUNT = 66
+# Credential isolation (#1052) adds `agentic_hil.childenv`, the 67th.
+SCANNED_MODULE_COUNT = 67
 # The power supply tools (#733) add seven, the 220th to the 226th: the six
 # `power_supply_*` refusals (`limit_exceeded`, `identity_unknown`,
 # `identity_mismatch`, `no_reply`, `readback_mismatch`, `protection_not_armed`)
@@ -690,7 +691,9 @@ SCANNED_MODULE_COUNT = 66
 # The bench's per-user rights (#1059) add `forbidden_device`, the 266th.
 # The verified principal (#1060) takes away `admin_loopback_only`, which `httpread._require_loopback` wrote, and
 # adds `principal_unverified`, which `benchjobs._unverified_expiry` writes: still the 266th.
-COLLECTED_TYPE_COUNT = 266
+# The remote credential checks (#1052) add `job_token_bench_mismatch` and
+# `bench_credentials_require_https`.
+COLLECTED_TYPE_COUNT = 268
 # A producer is a type together with a function that writes it. A type many
 # functions write, such as `invalid_argument`, keeps its place among the types
 # when one of those functions drops out of the scan, so the type count alone
@@ -800,7 +803,9 @@ COLLECTED_TYPE_COUNT = 266
 # The verified principal (#1060) takes away one producer, `admin_loopback_only` in `httpread._require_loopback`, and
 # adds two: `forbidden_device` in `httpread._admin_refusal` and `principal_unverified` in `benchjobs._unverified_expiry`.
 # That is 782 - 1 + 2 = 783.
-PRODUCER_COUNT = 783
+# For #1052, `remote._stored_token` adds `job_token_bench_mismatch`, and
+# `remote._credentials_require_https` adds `bench_credentials_require_https`.
+PRODUCER_COUNT = 785
 
 
 def pin_problems(inventory: Inventory) -> list[str]:

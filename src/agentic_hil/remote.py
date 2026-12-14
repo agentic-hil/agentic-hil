@@ -23,6 +23,7 @@ import secrets
 import ssl
 import time
 from dataclasses import dataclass
+from ipaddress import ip_address
 from pathlib import Path, PurePosixPath
 from urllib.parse import quote, unquote, urlsplit
 
@@ -111,18 +112,27 @@ def _missing_artifact(relative: str, plan: str) -> ConfigError:
     )
 
 
-def _stored_token(job_id: str) -> str:
+def _stored_token(bench: str, job_id: str) -> str:
     path = _token_path(job_id)
     try:
         stored = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         stored = None
-    token = stored.get("job_token") if isinstance(stored, dict) else None
+    if not isinstance(stored, dict):
+        stored = {}
+    token = stored.get("job_token")
     if not isinstance(token, str) or not token:
         raise ConfigError(
             "job_token_missing",
             "This machine holds no token for that job: only the directory it was submitted from can withdraw it or fetch what it produced.",
             {"job_id": job_id, "token_file": str(path)},
+        )
+    saved_bench = _bench_endpoint(stored.get("bench"))
+    if saved_bench is None or saved_bench != _bench_endpoint(bench):
+        raise ConfigError(
+            "job_token_bench_mismatch",
+            "The saved job token belongs to a different shared bench or has no valid bench address. Select the bench that accepted the job.",
+            {"job_id": job_id},
         )
     return token
 
@@ -154,9 +164,22 @@ def _connection(bench: str) -> http.client.HTTPConnection:
 
 def _request(bench: str, method: str, path: str, *, body: bytes | None = None, headers: dict[str, str] | None = None) -> _Answer:
     split = urlsplit(bench)
+    outgoing = {**_user_authorization(), **(headers or {})}
+    plaintext_credentials = split.scheme == "http" and any(
+        name.lower() in {"authorization", JOB_TOKEN_HEADER.lower()} for name in outgoing
+    )
+    host = split.hostname or ""
+    if plaintext_credentials and host != "localhost" and not _is_loopback_ip(host):
+        raise _credentials_require_https()
     connection = _connection(bench)
     try:
-        connection.request(method, split.path.rstrip("/") + path, body=body, headers={**_user_authorization(), **(headers or {})})
+        if plaintext_credentials and host == "localhost":
+            # Confirm the connected peer before writing headers. Local name
+            # resolution can be configured independently of the URL.
+            connection.connect()
+            if connection.sock is None or not _is_loopback_ip(connection.sock.getpeername()[0]):
+                raise _credentials_require_https()
+        connection.request(method, split.path.rstrip("/") + path, body=body, headers=outgoing)
         response = connection.getresponse()
         return _Answer(response.status, {name.lower(): value for name, value in response.getheaders()}, response.read())
     except (OSError, http.client.HTTPException) as error:
@@ -201,6 +224,34 @@ def _has_valid_port(bench: str) -> bool:
     except ValueError:
         return False
     return port is None or port > 0
+
+
+def _bench_endpoint(bench: object) -> tuple[str, str, int, str] | None:
+    """Compare the scheme, host, port and path that the client uses for its requests."""
+    if not isinstance(bench, str):
+        return None
+    try:
+        split = urlsplit(bench)
+        host, port = split.hostname, split.port
+    except ValueError:
+        return None
+    if split.scheme not in ("http", "https") or not host or port == 0:
+        return None
+    return split.scheme, host, port or (443 if split.scheme == "https" else 80), split.path.rstrip("/")
+
+
+def _is_loopback_ip(host: str) -> bool:
+    try:
+        return ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _credentials_require_https() -> ConfigError:
+    return ConfigError(
+        "bench_credentials_require_https",
+        "The remote client only sends bench credentials over verified HTTPS or loopback HTTP. Select an HTTPS bench.",
+    )
 
 
 def _sendable(name: str) -> bool:
@@ -345,7 +396,7 @@ def _queue(bench: str) -> JsonObject:
 
 
 def _withdraw(bench: str, job_id: str) -> JsonObject:
-    token = _stored_token(job_id)
+    token = _stored_token(bench, job_id)
     answer = _request(bench, "DELETE", _job_path(job_id), headers=_job_token_header(token))
     if answer.status == 204:
         return {"ok": True, "tool": "remote_withdraw", "bench": bench, "job_id": job_id, "state": "withdrawn", "started": False}
@@ -371,7 +422,7 @@ def _request_report(bench: str, job_path: str, token: str, *, verbose: bool) -> 
 
 
 def _fetch(bench: str, job_id: str, into: str, *, verbose: bool) -> JsonObject:
-    token = _stored_token(job_id)
+    token = _stored_token(bench, job_id)
     path = _job_path(job_id)
     answered = _request_report(bench, path, token, verbose=verbose)
     report = _document(bench, answered)

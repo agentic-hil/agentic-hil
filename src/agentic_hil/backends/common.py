@@ -9,6 +9,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from agentic_hil.childenv import TOOLCHAIN_ENV, child_environment
 from agentic_hil.knowledge import remediation_fields
 from agentic_hil.process import (
     CHILD_REAP_TIMEOUT_S,
@@ -199,11 +200,7 @@ class CompletedCommand:
 def spawn_command(command: list[str], cwd: str, timeout_seconds: float, env: dict[str, str] | None = None) -> CompletedCommand:
     """Run `command` to completion and hand back what it printed.
 
-    `env` replaces the child's environment when it is given and inherits this
-    server's when it is not, which is what every backend but one wants. The one
-    is esptool, which reads its chip, port, baud rate and a configuration file
-    from variables of its own, so a variable left in the operator's shell would
-    otherwise decide which port a flash opens.
+    An explicit `env` replaces this process's environment for the child.
     """
     try:
         child = spawn_managed_process(
@@ -261,6 +258,11 @@ def spawn_command(command: list[str], cwd: str, timeout_seconds: float, env: dic
         timed_out=timed_out,
         not_found=False,
     )
+
+
+def spawn_discovery_command(command: list[str], cwd: str, timeout_seconds: float) -> CompletedCommand:
+    """Run a discovery read with the platform and toolchain settings it needs."""
+    return spawn_command(command, cwd, timeout_seconds, env=child_environment(TOOLCHAIN_ENV))
 
 
 NOT_EXECUTABLE_LIKELY_CAUSES: dict[str, list[str]] = {
