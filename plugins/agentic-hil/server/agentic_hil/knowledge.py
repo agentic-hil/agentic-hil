@@ -1053,11 +1053,11 @@ ERROR_CATALOGUE: dict[str, ErrorRemedy] = {
             "no trust store is the answer to it.",
             "Otherwise deal with the reason `install.stderr` gives and run the upgrade again. Nothing was removed, so "
             "there is nothing to undo first and the second attempt starts exactly where the first one did.",
-            "If it keeps failing, the one-line installer is the repair path, and on a machine that already has an "
-            "installation it repairs in place: `curl -LsSf https://agentic-hil.github.io/install.sh | sh`, or in "
-            "PowerShell `irm https://agentic-hil.github.io/install.ps1 | iex`. It goes through the package manager "
-            "again, recognises the same certificate signatures and retries against this machine's own store by "
-            "itself, and re-registers the agent halves out of the fresh copy. Run it with the agent host closed.",
+            "If the upgrade keeps failing, close the agent host and follow the "
+            "[installation guide](https://github.com/agentic-hil/agentic-hil/blob/master/docs/installation.md) "
+            "to repair the installation in place. The installer uses the package manager again, recognises the "
+            "same certificate signatures, retries against this machine's own store, and re-registers the agents "
+            "from the repaired installation.",
         ),
         do_not=(
             "Do not report this as a broken or a half-replaced installation. Those are two other answers, "
@@ -1391,9 +1391,8 @@ ERROR_CATALOGUE: dict[str, ErrorRemedy] = {
         ),
         remediation=(
             "Reinstall Agentic HIL through the package manager that installed it, with the extras it was installed "
-            "with. The one-line installer repairs an existing installation in place: `curl -LsSf "
-            "https://agentic-hil.github.io/install.sh | sh`, or in PowerShell `irm "
-            "https://agentic-hil.github.io/install.ps1 | iex`.",
+            "with. The [installation guide](https://github.com/agentic-hil/agentic-hil/blob/master/docs/installation.md) "
+            "explains how to repair an existing installation in place.",
             "In a development checkout, restore `src/agentic_hil/schemas/config.schema.json` from version control; "
             "`schema_error` names what in it fails.",
             "Then run `agentic-hil doctor`, which validates the configuration against the repaired schema.",
