@@ -26,6 +26,7 @@ nav:
   - Shared bench: shared-bench.md
   - Safety model: safety-model.md
   - Security design: security-design.md
+  - Plugin credential flows: plugin-credential-flows.md
   - Designs:
       - CAN as a service: can-service-design.md
       - GitHub Action: github-action-design.md
