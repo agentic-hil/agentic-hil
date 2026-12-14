@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import codecs
 import hashlib
 import math
 import re
+import sys
 import time
 from collections import deque
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -402,6 +404,74 @@ def comparator_pattern_refusal(location: StepLocation, step: TestStep) -> JsonOb
         "Test step's comparator pattern is not a valid Python regular expression.",
         needs_capture=comparator.get("range") is not None,
     )
+
+
+@dataclass
+class UartReadBuffer:
+    """Bytes still available for comparison, with the codec state at their start."""
+
+    raw: bytearray = field(default_factory=bytearray)
+    encoding: str = "utf-8"
+    decoder: codecs.IncrementalDecoder | None = None
+    pending_text: str = ""
+
+    def _decoder(self) -> codecs.IncrementalDecoder:
+        if self.decoder is None:
+            try:
+                encoding = codecs.lookup(self.encoding).name
+            except LookupError:
+                encoding = "utf-8"
+            # The one-shot UTF-16/32 decoders accept a stream without a BOM
+            # in native byte order. Their incremental counterparts require one.
+            if encoding == "utf-16" and not self.raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+                encoding = "utf-16-le" if sys.byteorder == "little" else "utf-16-be"
+            elif encoding == "utf-32" and not self.raw.startswith((codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE)):
+                encoding = "utf-32-le" if sys.byteorder == "little" else "utf-32-be"
+            self.decoder = codecs.getincrementaldecoder(encoding)(errors="replace")
+        return self.decoder
+
+    def decode(self) -> str:
+        if self.decoder is None:
+            return decode_bytes(bytes(self.raw), self.encoding)
+        # A comparison may see an incomplete character at the end of a read.
+        # The next comparison still needs the original decoder state and bytes.
+        state = self.decoder.getstate()
+        try:
+            return self.pending_text + self.decoder.decode(self.raw, final=True)
+        finally:
+            self.decoder.setstate(state)
+
+    def consume(self, end: int) -> None:
+        """Consume through a character offset without re-encoding the text."""
+        remaining = end - len(self.pending_text)
+        if remaining <= 0:
+            self.pending_text = self.pending_text[end:]
+            return
+        decoder = self._decoder()
+        for offset in range(1, len(self.raw) + 1):
+            output = decoder.decode(self.raw[offset - 1 : offset])
+            if len(output) >= remaining:
+                # Some codecs emit several characters at once. Keep any
+                # unmatched text from that emission beside the raw suffix.
+                self.pending_text = output[remaining:]
+                del self.raw[:offset]
+                return
+            remaining -= len(output)
+        self.pending_text = decoder.decode(b"", final=True)[remaining:]
+        self.raw.clear()
+
+    def trim(self, window: int, *, keep_decoder_state: bool) -> None:
+        excess = len(self.raw) - window
+        if excess <= 0:
+            return
+        if keep_decoder_state:
+            decoder = self._decoder()
+            decoder.decode(self.raw[:excess])
+            # Discard the prefix, including any incomplete character in it.
+            _, state = decoder.getstate()
+            decoder.setstate((b"", state))
+            self.pending_text = ""
+        del self.raw[:excess]
 
 
 @dataclass(frozen=True)
@@ -1924,11 +1994,25 @@ class UartRunner(SessionDevice):
 
     def __init__(self, config_id: str, device: Device, service: AgenticHILToolService, **kwargs: Any):
         super().__init__(config_id, device, service, **kwargs)
+        self._uart_unread: tuple[tuple[object, int], UartReadBuffer] | None = None
         self._defmt_frames: deque[JsonObject] = deque()
         self._defmt_session: object | None = None
         self._defmt_identity: tuple[str, str] | None = None
         self._defmt_clear_generation: int | None = None
         self.on_expect_match: Callable[[str], None] | None = None
+
+    def _uart_stream_binding(self) -> tuple[object, int] | None:
+        ports = getattr(self.service, "com_ports", None)
+        if not isinstance(ports, comports.ComPortService):
+            # A service without a session registry is tracked by this runner's
+            # open, close and cleanup calls.
+            return self, 0
+        active = ports._active_session(self.id, "com_read")
+        if not active.get("ok"):
+            return None
+        session = active["session"]
+        with session.lock:
+            return session, session.buffer_clear_generation
 
     def _live_defmt(self) -> tuple[Any, tuple[str, str], int, JsonObject] | None:
         """Read the current decoding binding, including its current proof."""
@@ -2076,6 +2160,10 @@ class UartRunner(SessionDevice):
                     break
             result = {**result, "waited_present_s": round(time.monotonic() - started, 3)}
 
+        if result.get("ok") is True and (
+            step.arguments.get("clear_buffer", True) or not result.get("already_active")
+        ):
+            self._uart_unread = None
         if self._defmt_frames:
             self._sync_defmt()
         return result
@@ -2084,9 +2172,14 @@ class UartRunner(SessionDevice):
     def _uart_close(self, step: TestStep) -> JsonObject:
         result = self.close_session(step)
         if result.get("ok") is True:
+            self._uart_unread = None
             self._defmt_frames.clear()
             self._defmt_session = None
         return result
+
+    def cleanup(self) -> list[JsonObject]:
+        self._uart_unread = None
+        return super().cleanup()
 
     @step_action("uart_write", schema="uartWrite", tool="com_write")
     def _uart_write(self, step: TestStep) -> JsonObject:
@@ -2202,7 +2295,7 @@ class UartRunner(SessionDevice):
 
     # --- reading the line ------------------------------------------------
 
-    def _matcher(self, field_name: str, expected: str) -> Callable[[str, bool], bool]:
+    def _matcher(self, field_name: str, expected: str) -> Callable[[str, bool], tuple[int, int] | None]:
         """What counts as a match for one of the two v2 expectation kinds.
 
         A pattern is `re.search` over the window of text this step has read, so
@@ -2214,24 +2307,28 @@ class UartRunner(SessionDevice):
         already compiled cleanly at preflight, so this cannot raise. Neither kind
         judges the last pass differently, so both ignore `final`."""
         if field_name == "text":
-            return lambda decoded, final: expected in decoded
+            def find_text(decoded: str, final: bool) -> tuple[int, int] | None:
+                start = decoded.find(expected)
+                return (start, start + len(expected)) if start >= 0 else None
+
+            return find_text
         search = re.compile(expected).search
 
-        def matches(decoded: str, final: bool) -> bool:
+        def find_pattern(decoded: str, final: bool) -> tuple[int, int] | None:
             match = search(decoded)
             if match is None:
-                return False
+                return None
             if self.on_expect_match is not None:
                 self.on_expect_match(match.group(0))
-            return True
+            return match.span()
 
-        return matches
+        return find_pattern
 
     def _expect(self, field_name: str, expected: str, timeout_s: float) -> JsonObject:
         """The v2 `uart_expect`, reported under the names a v2 report already
         uses. The waiting itself is `_read_until`, shared with `uart_read`."""
         appeared, missing = UART_EXPECT_SUMMARIES[field_name]
-        outcome = self._read_until(timeout_s, expected, self._matcher(field_name, expected))
+        outcome = self._read_until(timeout_s, expected, self._matcher(field_name, expected), retain_unread=True)
         if outcome.read_failure is not None:
             return outcome.read_failure
         if outcome.matched:
@@ -2264,7 +2361,11 @@ class UartRunner(SessionDevice):
         """Read until the comparator is met, or fail saying what was received,
         and, for a range, which value was captured against which bounds."""
         met, unmet = COMPARATOR_SUMMARIES[comparator.claim]
-        outcome = self._read_until(timeout_s, comparator.written, comparator.matches)
+
+        def find_match(decoded: str, final: bool) -> tuple[int, int] | None:
+            return comparator.matched_span if comparator.matches(decoded, final) else None
+
+        outcome = self._read_until(timeout_s, comparator.written, find_match)
         if outcome.read_failure is not None:
             return outcome.read_failure
         common = {"port_id": self.id, **comparator.report(), "timeout_s": timeout_s, "bytes_received": outcome.bytes_received, "reads": outcome.reads}
@@ -2272,62 +2373,66 @@ class UartRunner(SessionDevice):
             return {"ok": True, "tool": "test_reactor_run", "summary": met, **common, **outcome.matched_result(comparator.matched_text)}
         return {"ok": False, "tool": "test_reactor_run", "error_type": "comparator_unmet", "summary": unmet, **common, **outcome.tail_result}
 
-    def _read_until(self, timeout_s: float, written: str, matches: Callable[[str, bool], bool]) -> UartReadOutcome:
-        """Read this line until `matches` is satisfied or the deadline passes.
+    def _read_until(
+        self, timeout_s: float, written: str, find_match: Callable[[str, bool], tuple[int, int] | None],
+        *, retain_unread: bool = False,
+    ) -> UartReadOutcome:
+        """Check unread data first, then compare each full read before trimming.
 
-        The plan's own read path and nothing else: each pass is one `com_read`
-        (the tool an agent would call by hand), waiting out whatever is left of
-        the step's deadline. `com_read` returns the moment the session has bytes,
-        so a banner that arrives in pieces is several short reads rather than one
-        long one, and the match is therefore made against everything read so far
-        and never against the chunk that happened to arrive last. A line that
-        says nothing at all costs exactly one read.
-
-        Bytes are carried across passes rather than decoded text: a character
-        split across two reads decodes to replacement characters on each side of
-        the seam, and a plan would then be waiting for text that did arrive. The
-        same seam is why a pattern is matched against the decoded window rather
-        than against each chunk: a value that arrives in two reads is one match
-        here and none at all to a per-chunk search."""
+        Bounded overlap lets a pattern or a split character cross read
+        boundaries. A successful expectation leaves its entire suffix for the
+        next expectation, even when the suffix is larger than that overlap."""
         deadline = time.monotonic() + timeout_s
-        # Enough tail to still find a match that only completes in the next
-        # chunk, and enough to answer with when the deadline passes. Four bytes
-        # is the widest any one character encodes to in UTF-8, so this cannot cut
-        # into a match no matter how long the expected text is. A pattern is
-        # measured the same way, by what the plan wrote: the floor is what keeps
-        # a short pattern matching across a read boundary, and a pattern whose
-        # match is longer than the window is bounded by it like everything else.
         window = max(UART_EXPECT_TAIL_BYTES, 4 * len(written) + 16)
-        received = bytearray()
-        received_bytes = 0
-        encoding = "utf-8"
+        received = UartReadBuffer()
+        binding = self._uart_stream_binding() if retain_unread else None
+        if binding is not None and self._uart_unread is not None and self._uart_unread[0] == binding:
+            received = self._uart_unread[1]
+        if retain_unread:
+            self._uart_unread = None
+        received_bytes = len(received.raw)
         reads = 0
+        inspect_retained = bool(received.raw or received.pending_text)
         while True:
-            result = self.service.call("com_read", {"port_id": self.id, "wait_timeout_s": max(0.0, deadline - time.monotonic())})
-            reads += 1
-            if result_failed(result):
-                return UartReadOutcome(False, reads, received_bytes, bytes(received[-UART_EXPECT_TAIL_BYTES:]), encoding, result)
-            data = result.get("data") or {}
-            encoding = str(data.get("encoding") or encoding)
-            chunk = bytes.fromhex(str(data.get("hex") or ""))
-            received_bytes += len(chunk)
-            received.extend(chunk)
-            del received[:-window]
-            # Asked before the match, so the pass the deadline has run out on is
-            # the one that gets the last look, where a claim that can only be
-            # settled by "nothing more is coming" is allowed to settle.
+            chunk = None
+            if not inspect_retained:
+                result = self.service.call("com_read", {"port_id": self.id, "wait_timeout_s": max(0.0, deadline - time.monotonic())})
+                reads += 1
+                if result_failed(result):
+                    return UartReadOutcome(False, reads, received_bytes, bytes(received.raw[-UART_EXPECT_TAIL_BYTES:]), received.encoding, result)
+                data = result.get("data") or {}
+                chunk = bytes.fromhex(str(data.get("hex") or ""))
+                if retain_unread:
+                    live = self._uart_stream_binding()
+                    if live != binding:
+                        received = UartReadBuffer()
+                        received_bytes = 0
+                        binding = live
+                        if live is not None:
+                            # A clear or replacement raced this read. Its bytes
+                            # cannot be attributed to the current buffer.
+                            chunk = b""
+                received.encoding = str(data.get("encoding") or received.encoding)
+                received_bytes += len(chunk)
+                received.raw.extend(chunk)
+            inspect_retained = False
+            # A comparator can use the last pass to settle a value whose line
+            # never arrived with a terminator.
             expired = time.monotonic() >= deadline
-            raw = bytes(received)
-            if matches(decode_bytes(raw, encoding), expired):
-                # The comparator recorded where in the decoded window it matched;
-                # slice the raw wire bytes out of the same buffer so the report's
-                # `matched_text.hex` is what arrived, never a re-encoding of it.
-                span = getattr(getattr(matches, "__self__", None), "matched_span", None)
-                matched_raw = matched_span_bytes(raw, encoding, span) if span is not None else None
-                return UartReadOutcome(True, reads, received_bytes, bytes(received[-UART_EXPECT_TAIL_BYTES:]), encoding, matched_raw=matched_raw)
+            span = find_match(received.decode(), expired)
+            if span is not None:
+                tail = bytes(received.raw[-UART_EXPECT_TAIL_BYTES:])
+                matched_raw = None
+                if not retain_unread:
+                    matched_raw = matched_span_bytes(bytes(received.raw), received.encoding, span)
+                elif binding is not None:
+                    received.consume(span[1])
+                    self._uart_unread = binding, received
+                return UartReadOutcome(True, reads, received_bytes, tail, received.encoding, matched_raw=matched_raw)
             if expired:
-                return UartReadOutcome(False, reads, received_bytes, bytes(received[-UART_EXPECT_TAIL_BYTES:]), encoding)
-            if not chunk:
+                return UartReadOutcome(False, reads, received_bytes, bytes(received.raw[-UART_EXPECT_TAIL_BYTES:]), received.encoding)
+            received.trim(window, keep_decoder_state=retain_unread)
+            if chunk == b"":
                 # A read that returned nothing while time was left had its own
                 # wait cut short (`com_read` ends its wait at once on a session
                 # that is no longer active), so pace the next pass rather than
