@@ -33,7 +33,15 @@ keywords = [
   "pyocd",
   "pytest",
   "hardware-testing",
-  "firmware-testing"
+  "firmware-testing",
+  "esp32",
+  "esptool",
+  "cmsis-dap",
+  "stm32cubeprogrammer",
+  "claude-code",
+  "codex",
+  "opencode",
+  "coding-agent"
 ]
 classifiers = [
   "Development Status :: 3 - Alpha",
