@@ -466,10 +466,8 @@ class UartReadBuffer:
             return
         if keep_decoder_state:
             decoder = self._decoder()
+            # Discard decoded prefix text and let the decoder keep any partial character.
             decoder.decode(self.raw[:excess])
-            # Discard the prefix, including any incomplete character in it.
-            _, state = decoder.getstate()
-            decoder.setstate((b"", state))
             self.pending_text = ""
         del self.raw[:excess]
 
