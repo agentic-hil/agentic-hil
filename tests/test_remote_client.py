@@ -477,3 +477,37 @@ def test_from_is_the_login_name_unless_user_names_another(tmp_path: Path, monkey
     # One submission each: the plan and every image it names.
     assert all(call.args == (plan_bytes, {IMAGE_PATH: IMAGE}) for call in submitted), submitted
     assert token_file(client, SCRIPTED_JOB)["job_token"] == accepted(SCRIPTED_JOB)["job_token"]
+
+
+def test_remote_refuses_credentials_when_localhost_connects_to_a_nonloopback_peer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    client_workspace(tmp_path, monkeypatch, plan_bytes=plan(name="localhost peer check"), image=False)
+    sent: list[str] = []
+
+    class Connection:
+        """A localhost connection whose name resolved to an address outside loopback."""
+
+        def __init__(self, host: str, port: int, **kwargs: object) -> None:
+            self.sock: SimpleNamespace | None = None
+
+        def connect(self) -> None:
+            self.sock = SimpleNamespace(getpeername=lambda: ("192.0.2.10", 8765))
+
+        def request(self, method, path, *, headers, body=None):
+            sent.append(method)
+
+        def getresponse(self):
+            raise AssertionError("The remote client read an answer from a nonloopback peer.")
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(http.client, "HTTPConnection", Connection)
+
+    code, result, output = remote(capsys, "queue", "--bench", "http://localhost:8765/gateway")
+
+    assert sent == [], "The remote client sent credentials to a nonloopback peer of localhost."
+    assert code != 0 and result["ok"] is False
+    assert result["error_type"] == "bench_credentials_require_https"
+    assert USER_TOKEN not in output
