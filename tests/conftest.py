@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import signal
 import socket
 import struct
 import subprocess
@@ -297,9 +296,15 @@ def pytest_runtest_call(item: pytest.Item) -> Generator[None, object, object]:
 
                 @staticmethod
                 def kill(pid: int, sig: int) -> None:
-                    if sig == signal.SIGKILL:
-                        raise AssertionError("the plugin SIGTERM test cleanup tried to kill the stand-in by bare PID")
+                    if sig != 0:
+                        raise AssertionError("the plugin SIGTERM test tried to signal a bare PID")
                     os.kill(pid, sig)
+
+                @staticmethod
+                def killpg(pgid: int, sig: int) -> None:
+                    if sig != 0:
+                        raise AssertionError("the plugin SIGTERM test tried to signal a bare process group ID")
+                    os.killpg(pgid, sig)
 
             with pytest.MonkeyPatch.context() as patch:
                 patch.setattr(item.module, "process_is_running", lambda _pid: True)

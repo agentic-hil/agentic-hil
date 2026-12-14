@@ -17,6 +17,7 @@ import signal
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from support import (
@@ -910,6 +911,46 @@ def test_a_sigterm_to_the_plugin_launcher_ends_its_server(tmp_path: Path, monkey
         if launcher_process.poll() is None:
             launcher_process.kill()
             launcher_process.wait(timeout=scaled_time_bound(SERVER_END_S))
+
+
+def test_the_launcher_guard_rejects_direct_nonzero_signals_and_forwards_zero_probes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Run the launcher test's guard with recording signal functions."""
+    import conftest
+
+    process_signals: list[tuple[int, int]] = []
+    group_signals: list[tuple[int, int]] = []
+    recording_os = SimpleNamespace(
+        name=os.name,
+        path=os.path,
+        kill=lambda pid, sig: process_signals.append((pid, sig)),
+        killpg=lambda pgid, sig: group_signals.append((pgid, sig)),
+    )
+    module = SimpleNamespace(os=recording_os, process_is_running=process_is_running)
+    item = SimpleNamespace(
+        nodeid="tests/test_plugin_route.py::test_a_sigterm_to_the_plugin_launcher_ends_its_server",
+        module=module,
+    )
+    # Both the test module and the guard start with recording functions.
+    monkeypatch.setattr(conftest, "os", recording_os)
+    all_nonzero_signals_rejected = True
+    with contextlib.closing(conftest.pytest_runtest_call(item)) as guard:
+        next(guard)
+        for send_signal, target in ((module.os.kill, 123), (module.os.killpg, 456)):
+            for sig in (signal.SIGTERM, getattr(signal, "SIGKILL", 9)):
+                try:
+                    send_signal(target, sig)
+                except AssertionError:
+                    pass
+                else:
+                    all_nonzero_signals_rejected = False
+            send_signal(target, 0)
+
+    if not all_nonzero_signals_rejected or any(sig != 0 for _, sig in process_signals + group_signals):
+        raise AssertionError("the launcher guard failed to reject a direct nonzero signal through os.kill or os.killpg before delivery")
+    assert process_signals == [(123, 0)]
+    assert group_signals == [(456, 0)]
 
 
 LAUNCHER = PLUGIN_ROOT / "agentic-hil" / "server" / "launch.py"
