@@ -394,12 +394,12 @@ class FlashOutput:
     def matching_lines(self, matches: Callable[[str], bool]) -> list[str]:
         return [original for original, evaluated in self.lines if matches(evaluated)]
 
-    def failure_fields(self, error_type: str, classify: Callable[[str], str]) -> JsonObject:
-        if error_type == "unknown_debugger_error":
+    def failure_fields(self, backend_error_type: str, classify: Callable[[str], str]) -> JsonObject:
+        if backend_error_type == "unknown_debugger_error":
             lines = self.matching_lines(contains_failure_text)
         else:
-            lines = self.matching_lines(lambda line: classify(line) == error_type)
-            if not lines and error_type == "verify_failed":
+            lines = self.matching_lines(lambda line: classify(line) == backend_error_type)
+            if not lines and backend_error_type == "verify_failed":
                 # The verify rules can take the phase and its failure from
                 # separate lines. The failure wording is the diagnostic.
                 lines = self.matching_lines(lambda line: contains_any(line.lower(), ["failed", "mismatch", "error"]))
