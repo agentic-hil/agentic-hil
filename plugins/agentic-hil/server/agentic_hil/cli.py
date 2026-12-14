@@ -629,7 +629,10 @@ def build_parser() -> argparse.ArgumentParser:
     # so a machine that only submits needs none.
     remote_parser = subparsers.add_parser("remote", help="submit a test plan to a shared bench and follow it from another machine")
     remote_actions = remote_parser.add_subparsers(dest="remote_command", parser_class=SubcommandParser, required=True)
-    bench_help = f"the shared bench's address, such as https://<bench>:8765 or http://<bench>:8765; without it, {remote.BENCH_URL_ENV}"
+    bench_help = (
+        "use HTTPS for a shared bench, for example https://<bench>:8765. Plain HTTP is for loopback only. "
+        f"If --bench is omitted, the address comes from {remote.BENCH_URL_ENV}"
+    )
     remote_submit = remote_actions.add_parser(
         "submit",
         help="send the plan and every artifact it names to the bench in one submission",

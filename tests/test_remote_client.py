@@ -17,9 +17,11 @@ import socket
 import ssl
 import stat
 from dataclasses import dataclass
+from ipaddress import ip_address
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 from bench_job_fakes import (
@@ -440,19 +442,47 @@ def test_refusals_and_transport_errors_exit_1_and_usage_errors_exit_2(tmp_path: 
     capsys.readouterr()
 
 
-def remote_submit_help(parser: argparse.ArgumentParser) -> str:
-    """`agentic-hil remote submit --help`, or nothing where the program has no such command."""
+def remote_action_help(parser: argparse.ArgumentParser, action_name: str) -> str:
+    """Render a remote action's help with the CLI's own parser."""
     commands = next((action for action in parser._actions if isinstance(action, argparse._SubParsersAction)), None)
     remote_parser = commands.choices.get("remote") if commands is not None else None
     if remote_parser is None:
         return ""
     actions = next((action for action in remote_parser._actions if isinstance(action, argparse._SubParsersAction)), None)
-    submit = actions.choices.get("submit") if actions is not None else None
-    return submit.format_help() if submit is not None else ""
+    action = actions.choices.get(action_name) if actions is not None else None
+    return action.format_help() if action is not None else ""
+
+
+def is_loopback_host(host: str) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def nonloopback_bench_example_schemes(help_text: str) -> set[str]:
+    flat = " ".join(help_text.lower().split())
+    examples = re.findall(r"""\bhttps?://[^\s`"'()]+""", flat)
+    schemes = set()
+    for example in examples:
+        address = urlsplit(example.rstrip(".,;:"))
+        if not is_loopback_host(address.hostname or ""):
+            schemes.add(address.scheme)
+    return schemes
+
+
+@pytest.mark.parametrize("action_name", ("submit", "status", "withdraw", "queue", "fetch"))
+def test_remote_bench_help_shows_https_and_limits_http_examples_to_loopback(action_name: str) -> None:
+    help_text = remote_action_help(cli.build_parser(), action_name)
+    if nonloopback_bench_example_schemes(help_text) != {"https"}:
+        raise AssertionError(f"remote {action_name} --help must show an HTTPS bench example and limit HTTP examples to loopback")
+    assert "AGENTIC_HIL_BENCH_URL" in help_text
 
 
 def test_submit_help_says_the_login_name_is_sent_and_seen() -> None:
-    help_text = " ".join(remote_submit_help(cli.build_parser()).split()).lower()
+    help_text = " ".join(remote_action_help(cli.build_parser(), "submit").split()).lower()
     if not all(words in help_text for words in ("--user", "login name", "self-declared", "everyone", "queue", "report")):
         raise AssertionError("remote submit --help does not say that the login name is sent by default and seen by everyone who reaches the bench")
 
