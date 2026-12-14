@@ -81,6 +81,73 @@ def test_pyocd_uninit_sequence_warning_on_a_successful_flash_is_not_a_failure(ba
     assert backend._classify_output(PYOCD_SUCCESSFUL_FLASH_WITH_UNINIT_WARNING, "flash_firmware") == "unknown_debugger_error"
 
 
+def _pyocd_flash_answering(backend: PyOCDBackend, monkeypatch: pytest.MonkeyPatch, image: Path, transcript: str, returncode: int) -> None:
+    from agentic_hil.backends.common import CompletedCommand
+
+    def replay(command: list[str], cwd: str, timeout_seconds: float) -> CompletedCommand:
+        assert "flash" in command
+        assert command[-1] == str(image)
+        return CompletedCommand(stdout="", stderr=transcript, returncode=returncode, timed_out=False, not_found=False)
+
+    monkeypatch.setattr(backend, "_resolve_probe_selector", lambda tool: {"ok": True})
+    monkeypatch.setattr("agentic_hil.backends.pyocd.spawn_command", replay)
+
+
+def test_successful_flash_ignores_echoed_image_paths_and_basenames(backend: PyOCDBackend, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    names = ("firmware.elf", "firmware-failure.elf", "firmware-failed.elf", "firmware-error:.elf", "firmware-mismatch.elf")
+    images = [tmp_path / "build" / name for name in names]
+    echoes = [(image, echo) for image in images for echo in (str(image), image.name)]
+    image_in_failure_directory = tmp_path / "FAILURE" / "firmware.elf"
+    echoes.append((image_in_failure_directory, str(image_in_failure_directory)))
+
+    verdicts = {}
+    for image, echo in echoes:
+        transcript = PYOCD_SUCCESSFUL_FLASH_WITH_UNINIT_WARNING.replace("firmware.elf", echo)
+        _pyocd_flash_answering(backend, monkeypatch, image, transcript, 0)
+
+        result = backend.flash_firmware({"resolved_path": str(image)})
+        verdicts[echo] = (result.get("ok"), result.get("verify"), bool(result.get("backend_warnings")))
+
+    if verdicts != dict.fromkeys((echo for _, echo in echoes), (True, False, False)):
+        raise AssertionError(
+            "pyOCD must accept the same successful loader transcript for neutral, failure, failed, error: and mismatch image names "
+            "and the echoed full path ending in FAILURE/firmware.elf"
+        )
+
+
+def test_flash_preserves_nonzero_exit_and_reports_the_real_program_page_failure_line_naming_the_image(
+    backend: PyOCDBackend, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    image = tmp_path / "build" / "firmware-failure.elf"
+    diagnostic = f"0001845 C flash program page failure (address 0x08000000; result code 0x1) for {image.name} [__main__]"
+    transcript = f"0000912 I Loading {image} [load_cmd]\n{diagnostic}\n"
+    verdicts = {}
+    for returncode in (0, 1):
+        _pyocd_flash_answering(backend, monkeypatch, image, transcript, returncode)
+
+        result = backend.flash_firmware({"resolved_path": str(image)})
+        verdicts[returncode] = (result.get("ok"), result.get("error_type"), result.get("backend_error_type"), result.get("backend_error"))
+
+    if verdicts != dict.fromkeys((0, 1), (False, "flash_failed", "flash_failed", diagnostic)):
+        raise AssertionError("pyOCD must preserve flash_failed and report the original flash program page failure in backend_error")
+
+
+def test_zero_exit_flash_reports_original_generic_mismatch_after_image_echo(
+    backend: PyOCDBackend, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    image = tmp_path / "build" / "firmware-failure.elf"
+    diagnostic = f"0001845 C Data mismatch at 0x08004000 for {image.name} [loader]"
+    transcript = f"0000912 I Loading {image} [load_cmd]\n{diagnostic}\n"
+    _pyocd_flash_answering(backend, monkeypatch, image, transcript, 0)
+
+    result = backend.flash_firmware({"resolved_path": str(image)})
+
+    assert result["ok"] is False
+    assert result["error_type"] == "debugger_error"
+    assert result["backend_error_type"] == "unknown_debugger_error"
+    assert result["backend_error"] == diagnostic
+
+
 @pytest.mark.parametrize(
     "line",
     [

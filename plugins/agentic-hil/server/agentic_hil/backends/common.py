@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -16,6 +17,7 @@ from agentic_hil.process import (
     spawn_managed_process,
     terminate_process_tree,
 )
+from agentic_hil.redact import redact_stream_text
 from agentic_hil.types import JsonObject
 
 # The markers a failure carries when it can prove it never reached the bench:
@@ -375,6 +377,35 @@ def failure_text_lines(output: str) -> list[str]:
     capture and no caller should read one into it.
     """
     return [line for line in output.splitlines() if contains_failure_text(line)]
+
+
+class FlashOutput:
+    """Programmer output for matching verdicts, paired with the original lines."""
+
+    def __init__(self, completed: CompletedCommand, image_path: str, *other_spellings: str) -> None:
+        path = Path(image_path)
+        spellings = {image_path, path.as_posix(), path.name, *other_spellings} - {""}
+        originals = f"{completed.stdout}\n{completed.stderr}"
+        # Match longer spellings first so a basename cannot leave the directory
+        # in the verdict text. Preserve line boundaries and the surrounding
+        # diagnostic, including a failure verdict printed next to the path.
+        pattern = re.compile("|".join(map(re.escape, sorted(spellings, key=len, reverse=True))), re.IGNORECASE)
+        self.text = pattern.sub(lambda match: re.sub(r"\S+", " ", match[0]), originals) if spellings else originals
+        self.lines = list(zip(originals.splitlines(), self.text.splitlines(), strict=True))
+
+    def matching_lines(self, matches: Callable[[str], bool]) -> list[str]:
+        return [original for original, evaluated in self.lines if matches(evaluated)]
+
+    def failure_fields(self, backend_error_type: str, classify: Callable[[str], str]) -> JsonObject:
+        if backend_error_type == "unknown_debugger_error":
+            lines = self.matching_lines(contains_failure_text)
+        else:
+            lines = self.matching_lines(lambda line: classify(line) == backend_error_type)
+            if not lines and backend_error_type == "verify_failed":
+                # The verify rules can take the phase and its failure from
+                # separate lines. The failure wording is the diagnostic.
+                lines = self.matching_lines(lambda line: contains_any(line.lower(), ["failed", "mismatch", "error"]))
+        return {"backend_error": redact_stream_text(lines[0])} if lines else {}
 
 
 # The words that make a line a report of a failure rather than a mention of one.

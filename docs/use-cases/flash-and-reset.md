@@ -17,8 +17,8 @@ it does not grant is refused rather than performed. Debugger calls run with
 timeouts, and every call answers with a structured result that says what ran,
 on which probe, under which configuration.
 
-The rest of this page is two recorded runs on a real board, what they reported,
-and where this stops.
+This page explains how to read flash results and shows what two recorded runs
+on a real board reported.
 
 ## Which probes
 
@@ -72,6 +72,29 @@ Debuggers
   image this server knows the board runs. A `.hex` or `.bin` carries no symbols
   and no defmt table, so flashing one ends that knowledge, and so does a flash
   that could not be confirmed.
+
+## Flash verdicts
+
+For STM32CubeProgrammer, OpenOCD and pyOCD, a nonzero programmer exit status
+means the flash command failed. When the programmer exits with zero, the
+backend checks its output to decide whether the flash succeeded.
+
+- STM32CubeProgrammer confirms the flash when it prints
+  `Download verified successfully` and reports no failure.
+- OpenOCD confirms the flash when the script prints its success marker
+  `AGENTIC_HIL_RESULT:flash_firmware:ok` after programming and verification.
+  An erase failure still takes precedence over the marker.
+- pyOCD reports success when the output contains no recognized failure
+  diagnostic. The backend performs no independent readback verification, so
+  the result reports `verify: false`.
+
+The backend ignores the echoed image path or basename when evaluating the
+output. For example, the word `failure` in `firmware-failure.elf` has no effect
+on the verdict by itself.
+
+Genuine failure diagnostics keep their usual error classification. When the
+backend identifies a decisive diagnostic, `backend_error` contains the original
+line with sensitive text redacted, even if the line also names the image.
 
 ## Boot output decoded as defmt
 
