@@ -941,7 +941,7 @@ def test_the_launcher_guard_rejects_direct_nonzero_signals_and_forwards_zero_pro
     with contextlib.closing(conftest.pytest_runtest_call(item)) as guard:
         next(guard)
         for send_signal, target in ((module.os.kill, 123), (module.os.killpg, 456)):
-            for sig in (signal.SIGTERM, getattr(signal, "SIGKILL", 9)):
+            for sig in (signal.SIGTERM, getattr(signal, "SIGKILL", 9), signal.SIGINT):
                 try:
                     send_signal(target, sig)
                 except AssertionError:
