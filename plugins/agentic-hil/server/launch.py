@@ -69,20 +69,26 @@ def interpreter_is_usable(environment: Path) -> bool:
         return True
 
     from agentic_hil.childenv import child_environment
+    from agentic_hil.process import CHILD_REAP_TIMEOUT_S, spawn_managed_process, terminate_process_tree
 
-    # The Windows launcher can remain in place after its base Python is removed.
+    # The redirector starts the base interpreter as a child. Contain both so they
+    # have exited before recovery tries to replace the environment.
     try:
-        probe = subprocess.run(
+        probe = spawn_managed_process(
             [str(executable), "-I", "-c", "pass"],
             env=child_environment(),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            timeout=_WINDOWS_INTERPRETER_PROBE_TIMEOUT_S,
         )
+    except OSError:
+        return False
+    try:
+        return probe.wait(timeout=_WINDOWS_INTERPRETER_PROBE_TIMEOUT_S) == 0
     except (OSError, subprocess.TimeoutExpired):
         return False
-    return probe.returncode == 0
+    finally:
+        terminate_process_tree(probe, CHILD_REAP_TIMEOUT_S)
 
 
 def install(environment: Path) -> int | None:
