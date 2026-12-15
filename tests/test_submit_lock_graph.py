@@ -81,13 +81,22 @@ def test_build_snapshot_names_each_lock_by_its_repository_path(tmp_path):
 def test_every_committed_lock_pin_reaches_the_snapshot():
     snapshot = graph.build_snapshot(ROOT, sha="a" * 40, ref="refs/heads/master", run_id="1", scanned="2026-12-13T00:00:00Z")
 
-    locks = sorted(ROOT.glob("requirements/*.txt"))
-    assert [path.relative_to(ROOT).as_posix() for path in locks] == list(snapshot["manifests"])
+    locks = sorted([*ROOT.glob("requirements/*.txt"), ROOT / "docs" / "requirements.txt"])
+    manifests = snapshot["manifests"]
+    if list(manifests) != [path.relative_to(ROOT).as_posix() for path in locks]:
+        raise AssertionError("The snapshot must include docs/requirements.txt alongside all requirements/*.txt locks")
+
     for path in locks:
-        pins = [line for line in path.read_text(encoding="utf-8").splitlines() if graph.PIN.match(line)]
-        resolved = snapshot["manifests"][path.relative_to(ROOT).as_posix()]["resolved"]
+        pins = {
+            f"{graph.normalize(match['name'])}@{match['version']}"
+            for line in path.read_text(encoding="utf-8").splitlines()
+            if (match := graph.PIN.match(line))
+        }
+        relative = path.relative_to(ROOT).as_posix()
+        manifest = manifests[relative]
         assert pins, path
-        assert len(resolved) == len(pins), path
+        assert manifest["file"] == {"source_location": relative}
+        assert manifest["resolved"].keys() == pins, path
 
 
 def test_dry_run_prints_without_a_token(monkeypatch, capsys):

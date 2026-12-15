@@ -6,7 +6,8 @@ name: Dependency Graph
 # alert a lock update resolved stayed open until pyproject.toml next changed
 # (issue #1027). A snapshot submitted through the dependency submission API
 # takes priority over the graph job's entry for the same manifest, so this
-# workflow submits the pinned versions after every push that changes a lock.
+# workflow submits the requirements and documentation pins after every push
+# that changes one of their locks.
 #
 # The snapshot replaces the previous one of the same correlator, so a lock that
 # is deleted drops out of it on the next run. workflow_dispatch is for the first
@@ -18,6 +19,7 @@ on:
       - master
     paths:
       - "requirements/*.txt"
+      - "docs/requirements.txt"
       - "tools/submit_lock_graph.py"
       - ".github/workflows/dependency-graph.yml"
   workflow_dispatch:
