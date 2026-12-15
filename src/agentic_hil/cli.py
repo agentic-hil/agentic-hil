@@ -159,14 +159,7 @@ LEGACY_SKILL_NAMES = ("agentic-hil-config-setup",)
 SKILL_FILE = "SKILL.md"
 AGENTIC_HIL_REGISTRATION_START = "<!-- Agentic HIL skill registration start -->"
 AGENTIC_HIL_REGISTRATION_END = "<!-- Agentic HIL skill registration end -->"
-# Measured: a refusal that only said an unmanaged entry exists was read as an
-# obstacle to clear. Ten runs rewrote the operator's entry by hand and reran
-# setup, and reported success. Say whose the entry is and that the refusal is
-# the answer, and name no action that could be mistaken for a way through.
-# What the entry runs is reported beside the file, in `existing_command`, so an
-# operator can recognise their own decision without reading their agent config
-# by hand. That is the report's half of the work; this sentence keeps the
-# refusal a refusal, and nothing about the entry's command belongs in it.
+# Use explicit remediation for a registration this tool does not own.
 CONFLICT_NEXT_STEP = (
     "That entry belongs to the operator, and --force does not apply to a foreign entry. Editing the "
     "file yourself or removing the entry is not the resolution either: it hands the hardware gate to "
@@ -239,15 +232,7 @@ class SkillAgent:
 
 @dataclass(frozen=True)
 class FileSnapshot:
-    """The exact prior state of one file, for transactional rollback.
-
-    Bytes, and existence tracked as its own fact (``raw is None`` ⟺ the path did
-    not exist; ``raw == b""`` is an empty file that did). A rollback has to put
-    back what was there, and a file that is not UTF-8 (a UTF-16 config, a
-    truncated write, something binary dropped on the path) is still something a
-    forced regeneration must restore rather than delete. Snapshotting it as
-    decoded text mapped those bytes to ``None``, which reads as "absent", and a
-    failed final validation then removed the original instead of restoring it."""
+    """Store the exact bytes for rollback. A missing file has raw=None."""
 
     path: Path
     raw: bytes | None
@@ -272,20 +257,7 @@ class FileSnapshot:
 
 @dataclass(frozen=True)
 class KnownAgent:
-    """An agent this program sets up, as it is on every machine: its id, the
-    command its CLI is found by on PATH, the name it is shown by, every
-    spelling that names it, where under the home directory it keeps its
-    skills, and how it finds an installed skill.
-
-    Nothing here is read from the machine, so a command line can be parsed,
-    `--help` printed and an `--agent` name checked where no home directory can
-    be found. `skill_agents` adds the home directory for the commands that
-    write or read a skill.
-
-    `command` is what install.sh and install.ps1 look for on PATH in step 4
-    (`claude` for `claude-code`). The installers are not Python and cannot read
-    this table, so the agent lists they write out by hand are held to it by
-    tests/test_install_scripts.py instead."""
+    """Agent name, aliases and skill and registration paths."""
 
     id: str
     command: str
@@ -354,19 +326,7 @@ def entrypoint(argv: list[str] | None = None) -> int:
 
 
 def human_readable_output(command: str, *, json_requested: bool) -> bool:
-    """Whether this invocation renders its result for a person. It usually is.
-
-    Two ways to answer no, and both are declared rather than guessed. `--json`
-    is a caller stating that it parses this command, and `mcp-stdio`/`com-stdio`
-    own stdout for a protocol rather than for a result. Everything else is
-    rendered, including through a pipe, a redirect and a subprocess.
-
-    Sniffing stdout used to make this decision, and it was wrong about the whole
-    class of callers that captures the output in order to act on it and then
-    puts what came back in front of a person. The installer is one, and it was
-    handing operators the machine document on the one path where the report is
-    all they get. A caller that parses says so; nobody else has to.
-    """
+    """Render for a person by default, including through pipes. Honor --json and protocol stdout."""
     return command not in PROTOCOL_COMMANDS and not json_requested
 
 
@@ -395,24 +355,8 @@ def redact_output(value: object, command: str | None) -> object:
 
 
 def emit_result(result: JsonObject, command: str | None, *, human: bool) -> bool:
-    """Print one result document, as the machine document or as prose.
-
-    Returns whether the result was withheld: `True` when redaction could not
-    vouch for it and a `redaction_unavailable` refusal was emitted in its place,
-    so the caller can fail the command closed rather than exit successfully over
-    a result nobody printed.
-
-    Both sinks redact through `redact_sensitive`, and both fail closed on the
-    same condition, because redaction is the last step before a result leaves
-    this process by either of them. A redaction that hands back something other
-    than a document is the one case that step exists for, and it is exactly the
-    case in which the original must not be printed: rendering it, or dumping it,
-    would publish the values nothing has vouched for. The machine half used to be
-    the exception -- it dumped whatever redaction returned, `null` or a list
-    included -- so a caller told to retry with `--json` met the same failure in a
-    shape it could not read. Now the human half renders the refusal and the
-    machine half dumps it, the two stay byte-identical on the path that works,
-    and neither publishes the result the redaction could not clear.
+    """Redact before publishing one JSON document or human-readable report. Return whether publication was
+    withheld.
     """
     if not human:
         return print_json(result, command)
@@ -425,14 +369,7 @@ def emit_result(result: JsonObject, command: str | None, *, human: bool) -> bool
 
 
 def emit_protocol_error(result: JsonObject, command: str | None) -> None:
-    """Keep a startup refusal off a protocol command's stdout stream.
-
-    A protocol process owns stdout for framed messages, so a refusal raised
-    before the server can start must be visible on stderr instead of going
-    through the ordinary machine sink. Redaction still runs before the result
-    leaves the process; if it cannot vouch for the document, only the safe
-    refusal is written.
-    """
+    """Write a startup refusal to stderr so stdout remains a protocol stream."""
     redacted = redact_output(result, command)
     if not isinstance(redacted, dict):
         redacted = redaction_unavailable(command)
@@ -440,18 +377,7 @@ def emit_protocol_error(result: JsonObject, command: str | None) -> None:
 
 
 def redaction_unavailable(command: str | None) -> JsonObject:
-    """What is rendered when redacting a result did not hand back a document.
-
-    Built from the command name and nothing else. Carrying over a field of the
-    result, even one that reads as harmless, would be the fail-open branch again
-    in a smaller shape: what is not known here is precisely which of that
-    document's values the redaction would have replaced.
-
-    It carries no `remediation` of its own because it is rendered and never
-    returned: `render_refusal` looks the error_type up in the same catalogue
-    that would have been merged in here, so a copy would only be a second one to
-    keep in step.
-    """
+    """Report a redaction failure without copying any part of the unredacted result."""
     refusal: JsonObject = {
         "ok": False,
         "error_type": REDACTION_UNAVAILABLE_ERROR,
@@ -466,29 +392,12 @@ def redaction_unavailable(command: str | None) -> JsonObject:
 
 
 def result_succeeded(result: JsonObject) -> bool:
-    # The exit status says whether the command did its job, and nothing else. A
-    # discovery that answered and states how far it reaches (`complete: false`,
-    # which only the OpenOCD probe listing writes, and which it can never state
-    # otherwise because OpenOCD has no probe listing) did its job: it exits 0,
-    # carries the field, and says the limit in its own summary. Exiting 1 there
-    # broke every `set -e` script over a bench that was working and read as a
-    # fault to an agent (#445). A discovery that failed still exits nonzero,
-    # through `ok` and the containment checks `conclusive_success` folds in.
+    # Exit status reflects command success, independent of how the result is rendered.
     return conclusive_success(result)
 
 
 class AgentChoices:
-    """The values an `--agent` option accepts: the agents in `KNOWN_AGENTS`.
-
-    Iterated, it gives their ids, which is what `--help` prints and what a
-    refusal lists. A name is in it when `known_agent` finds it, so every
-    spelling that reached an agent before (an alias, another case, `_` for
-    `-`, blanks around it) still parses, and reaches the command exactly as it
-    was typed. Both are read from `KNOWN_AGENTS` whenever argparse asks, so an
-    agent added there is offered by every `--agent` at once, and neither reads
-    the home directory, so a machine without one still gets its help and its
-    usage errors.
-    """
+    """Accept the known agent names and their aliases while displaying the canonical names."""
 
     def __iter__(self) -> Iterator[str]:
         return iter(supported_skill_agents())
@@ -591,12 +500,7 @@ def build_parser() -> argparse.ArgumentParser:
     adopt_parser.add_argument("--probe-id", default=None, help="which attached probe this is about; only needed when more than one is attached")
     adopt_parser.add_argument("--dry-run", action="store_true", help="report what would be filled in and write nothing")
 
-    # The gate on the one-way street. Deliberately here and in no
-    # tool list: an agent narrows a permission over MCP and never widens one, and
-    # opening one is the operator's, at the operator's shell, the same shell
-    # that already holds `agentic-hil init --force`, which rewrites every
-    # permission in the file at once. These two move one named permission and
-    # leave the rest of the file alone.
+    # Permission changes here are operator commands. MCP offers narrowing only.
     grant_parser = subparsers.add_parser(
         "grant",
         help="open one named permission in the config that is already there, leaving everything else in it exactly as it is; never reachable over MCP",
@@ -812,14 +716,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     uninstall_parser.add_argument("--agent", choices=AgentChoices(), action="append", default=[], help="take back only this agent's half, instead of every agent this installation set up; repeat for multiple agents. An agent that has nothing installed is reported and left alone.")
 
-    # `--json` on every subcommand as well as on the parser, so both
-    # `agentic-hil --json init` and the `agentic-hil init --json` everybody
-    # actually types are accepted. Added in one loop rather than at each
-    # `add_parser` call, because a subcommand added later must not be able to
-    # arrive without it. `SUPPRESS` is what makes the two spellings compose: a
-    # subparser default would otherwise overwrite the value the top-level flag
-    # already put on the namespace, and `agentic-hil --json init` would print
-    # prose.
+    # Accept --json before or after a subcommand without its default replacing the parent flag.
     added: set[int] = set()
     for subparser in subparsers.choices.values():
         if id(subparser) in added:
@@ -884,12 +781,7 @@ def dispatch(args: argparse.Namespace) -> JsonObject | int | remote.WaitResult |
         status = coordinator.status()
         if args.command == "lease-status":
             return status
-        # The signature is owed for one thing: an evidence chain that cannot be
-        # rebuilt. Everything else ended with the call that raised it, or is an
-        # incident waiting for the next hardware call to answer it, and neither
-        # is a thing an operator can sign for. So somebody who typed this over a
-        # bench with nothing standing is told exactly that, rather than handed an
-        # error about a bench that is fine.
+        # Sign only for an unresolved audit incident that requires operator confirmation.
         if not status.get("incident_stands"):
             return nothing_standing_result(status)
         return coordinator.recover(safe_state_confirmed=args.confirm_safe_state, quarantine_id=args.quarantine_id, accept_config_change=args.accept_config_change)
@@ -915,14 +807,7 @@ def dispatch(args: argparse.Namespace) -> JsonObject | int | remote.WaitResult |
 
 
 def upgrade_installation(agents: list[str] | None = None) -> JsonObject:
-    """Upgrade the package owning this process, then run maintenance from new code.
-
-    The manager half is `upgrade.replace_installation`, shared verbatim with the
-    `server_upgrade` MCP tool. What is this command's alone is
-    what follows a swap that actually happened: a shell can refresh the agent
-    skills out of the new package, and an MCP server cannot: it is still the old
-    code until somebody restarts it.
-    """
+    """Upgrade the package owning this process and run maintenance with the new interpreter."""
     requested_agents = agents or []
     invalid = [agent for agent in requested_agents if resolve_skill_agent(agent) is None]
     if invalid:
@@ -942,28 +827,13 @@ def upgrade_installation(agents: list[str] | None = None) -> JsonObject:
     refreshed = _refresh_agent_integrations(requested_agents)
     rewritten = [entry["agent"] for entry in refreshed if entry["registration_rewritten"]]
     failed = [entry["agent"] for entry in refreshed if not entry["ok"]]
-    # One more way an installation stops matching its own configuration, on the
-    # path the release notes actually send an operator down: an upgrade that
-    # came back without the extra this bench's configuration needs. Best effort
-    # by design, since `upgrade` has to work on a machine that has no project
-    # configured yet, so a configuration that will not load is a reason to say
-    # nothing here rather than to fail the upgrade that just succeeded.
+    # Checking for missing extras is best effort because upgrade also runs without a project config.
     extras_warning = None
     with suppress(ConfigError, OSError):
         extras_warning = missing_configured_extras(load_cli_authoritative_config(None))
-    # Which hosts have this server registered, read off the refresh that has just
-    # looked at every one of them. A host with the registration starts a server
-    # out of the launcher this upgrade resolved, so it is the second half of the
-    # restart question; the first half is `restart_required` off the manager,
-    # which names the servers running right now. A machine with neither is asked
-    # to restart nothing, which is what the generic sentence used to do to it.
+    # Report the hosts that the refresh found registered.
     registered = [entry["agent"] for entry in refreshed if entry.get("registration") is True]
-    # Either half can be unknown, and their disjunction has to say so rather than
-    # answer false. `replace_installation` leaves `restart_required` off where the
-    # host could not read its process table, and a registered agent host raises the
-    # answer whatever that half says; with neither known and none registered,
-    # "false" would be an answer nobody established, printed beside a summary
-    # sentence that says the opposite.
+    # A registered agent host needs a restart even if the package manager could not check for running servers.
     restart_known = "restart_required" in result or bool(registered)
     restart_required = bool(result.get("restart_required")) or bool(registered)
     summary = f"Agentic HIL upgraded from {previous_version} to {current_version} on disk."
@@ -987,14 +857,6 @@ def upgrade_installation(agents: list[str] | None = None) -> JsonObject:
         # command maintains for somebody else's program, and each entry carries
         # the one line that finishes it by hand.
         summary += f" The agent integration could not be refreshed for {_named_agents(failed)}; `refreshed` names the command that does it."
-    # The summary above replaces the one `replace_installation` wrote, so
-    # anything that lived only in that sentence has to be carried over by name.
-    # `certificates` is the one: an upgrade that succeeded only because it was
-    # retried against this machine's own certificate store says so there, and
-    # without it the operator reads the persistent-export step in Next steps
-    # with nothing on the screen that explains why it is being offered. Appended
-    # last and in the same place `server_upgrade` appends it, so the two front
-    # ends tell one story about the proxy rather than two.
     certificates = result.get("certificates")
     if isinstance(certificates, str) and certificates:
         summary += f" {certificates}"
@@ -1013,14 +875,7 @@ def _named_agents(agent_ids: list[str]) -> str:
 
 
 def _installed_agent_integration(agent: SkillAgent) -> tuple[bool, bool]:
-    """What this installation has already written for one agent: skill, registration.
-
-    Read only, and forgiving of everything: a home directory that refuses the
-    ancestor trust check, a configuration file that is no longer JSON, a path
-    component that is not a directory any more. None of those is a reason to
-    fail an upgrade that has already succeeded, and each of them answers the
-    question the same way, which is that there is nothing here to refresh.
-    """
+    """Find an existing skill or a registration that belongs to this installation."""
     skill = False
     with suppress(ConfigError, OSError, ValueError):
         skill = _path_entry_exists(_agent_skill_target(agent))
@@ -1037,23 +892,10 @@ def _installed_agent_integration(agent: SkillAgent) -> tuple[bool, bool]:
 
 
 def _refresh_agent_integrations(requested_agents: list[str]) -> list[JsonObject]:
-    """Rewrite, out of the new package, the two things the old one had written.
+    """Refresh existing integrations in a subprocess using the upgraded package.
 
-    The skill file carries the release's own text, and the MCP registration
-    names the launcher this installation resolves, which an upgrade is entitled
-    to move. Neither is inside the package, so replacing the package leaves both
-    behind, describing a release that is no longer installed.
-
-    Only for an agent that already has one of the two. An upgrade that
-    registered an agent nobody had set up would be adding an MCP server to a
-    machine on the strength of a maintenance command, and `--agent` narrows this
-    set rather than widening it: naming an agent that has nothing still installs
-    nothing, and says so.
-
-    Through a subprocess and never in process. This interpreter imported the
-    release that was just replaced and goes on executing it, so a refresh run
-    here would write the old package's skill text and resolve the old launcher,
-    which is the exact opposite of the point.
+    The current interpreter still holds the old release. Explicit agent names
+    narrow the refresh to integrations already present.
     """
     wanted = {resolved.id for name in requested_agents if (resolved := resolve_skill_agent(name)) is not None}
     outcomes: list[JsonObject] = []
@@ -1079,16 +921,7 @@ def _refresh_agent_integrations(requested_agents: list[str]) -> list[JsonObject]
 
 
 def _refresh_one_agent(agent: SkillAgent, maintenance_cwd: str) -> JsonObject:
-    """One `agent-install --force`, run out of the new package, reported per half.
-
-    `--force` because that is the documented repair route for a managed skill or
-    MCP entry: it rewrites what this program wrote and still refuses an entry an
-    operator wrote, which is the distinction that has to survive an upgrade.
-
-    A failure here is reported and never raised. The package moved, which is
-    what `agentic-hil upgrade` promises; a skill file that could not be written
-    is one command away and that command is on the result.
-    """
+    """Refresh one agent with the upgraded interpreter and report the skill and registration separately."""
     # Through the module rather than a name imported above: `upgrade` is the one
     # place a test replaces the subprocess runner, and a second binding here
     # would be the copy that kept running the real thing.
@@ -1168,38 +1001,14 @@ def _agent_permission_config_path(agent_id: str) -> Path | None:
 
 
 def _working_directory_holds_home() -> bool:
-    """Whether the working directory is the home directory or a directory above it.
-
-    One question, asked in one place, because the two halves of the setup answer
-    it in opposite directions and must never disagree about it. Home is not a
-    project: it is where this user's own files live, this tool's installed ones
-    included. So the user-wide half has no workspace to keep out of here
-    (`_workspace_boundary`, #235) and the project half has no project to bind a
-    configuration to here (`_project_workspace`, #245). A host that cannot name a
-    home directory answers false, which leaves each half on its strict rule, and
-    for each of them that is the safe direction.
-    """
+    """Detect a working directory that is the home directory or one of its ancestors."""
     with suppress(RuntimeError):
         return is_path_within_frozen(absolute_without_symlinks(Path.home()), absolute_without_symlinks(Path.cwd()))
     return False
 
 
 def _workspace_boundary() -> Path | None:
-    """The project directory the user-wide half must stay out of, or None.
-
-    The boundary is the working directory, and what it protects is a project: a
-    repository is untrusted content, so the files that govern the agent may
-    neither be written inside one nor launched out of one. The home directory is
-    not such a project. Run from home itself, or from a directory above it (the
-    filesystem root is the everyday one, and an operator typing the install
-    one-liner is standing in one or the other), a boundary drawn at the working
-    directory swallows the home directory whole: every user-level target and
-    every uv- or pipx-installed launcher then reads as "inside the workspace",
-    and a half whose entire output is user-level files has nothing left it may
-    write. There is no workspace to keep out of there, so this reports none, and
-    every directory that is not home or above it keeps the strict boundary. A
-    host that cannot name a home directory keeps it too.
-    """
+    """Find the project directory that user-scope installation must leave alone."""
     if _working_directory_holds_home():
         return None
     return absolute_without_symlinks(Path.cwd())
@@ -1215,41 +1024,8 @@ _PROJECT_AT_HOME_NEXT_STEP = (
 
 
 def _project_workspace() -> Path:
-    """The directory the project half binds a configuration to, or the refusal.
-
-    `init` and `setup` write one authoritative configuration whose
-    `workspace_root` is this directory, and everything downstream reads that key
-    as "the project": the configuration itself and the state root are refused
-    inside it, a configured file inside it is repository content, and the agent
-    is asked to refuse its own write tools on the paths it names. Rooted at the
-    home directory, all of that turns on the user's whole profile at once. The
-    two files that have to sit outside the workspace have nowhere left to go,
-    because on a default profile both live under home; the launcher the
-    installer put in `~/.local/bin` becomes repository content; and every other
-    project this user has sits inside this one's tree. It is also, and mostly, a
-    typo: an operator who meant to set up a firmware project typed the command
-    one `cd` too early, and what they would get is a configuration keyed to a
-    directory nobody looks in again.
-
-    Which of those an operator met used to depend on their profile, and that is
-    the other half of why this is decided here rather than left to fall out.
-    With the config root under home the write was refused by `config_invalid`
-    naming an `%APPDATA%` path they never chose; with a redirected profile that
-    put the config and state roots elsewhere nothing refused at all and the
-    project was bound to home. One mistake, two answers, neither of them about
-    the mistake.
-
-    So the project half refuses in exactly the place the user-wide half collapses
-    its boundary (#235). That is not two rules pulling against each other, it is
-    one statement read from both sides: home is not a project, so there is
-    nothing here to keep those files out of, and nothing here to bind them to.
-    The refusal names the `cd` that fixes it, and nothing has been written when
-    it is raised, so `setup` keeps the user-wide half it installed a moment
-    earlier.
-
-    A configuration that already names home as its workspace keeps loading. This
-    decides where a new one may be created; rewriting policy an operator already
-    has, over a decision about new projects, is not this command's to make.
+    """Resolve the project root without treating the home directory as a project. Report unsafe or ambiguous paths
+    before writing.
     """
     if _working_directory_holds_home():
         home = absolute_without_symlinks(Path.home())
@@ -1308,26 +1084,7 @@ def _user_mutation_paths(agent: SkillAgent) -> list[Path]:
 
 
 def _project_mutation_paths(agent: SkillAgent | None, config_path: Path) -> list[Path]:
-    """Everything the project half may write.
-
-    This workspace's authoritative config, and the agent's own write-permission
-    rules, which name this project's config directory and state root, so they
-    are project content even though the file is user-level.
-
-    For opencode that permission file is also the file the user-wide half
-    registered the MCP server in. Snapshots are taken when this half starts,
-    after the user-wide half has finished, so restoring it restores the
-    registration rather than removing it.
-
-    A claude-code project whose configuration `AGENTIC_HIL_CONFIG` binds outside
-    the projects directory is also written into `external-projects.json`, in the
-    same restriction step and before its deny rules: the one record on disk that
-    says the project exists. That record is here so that a rollback restores its
-    exact prior bytes, or removes one this run created; leaving it out let a
-    failed restriction step claim the project's changes were rolled back while
-    the new entry stayed behind, which a later refresh then reads as a
-    configuration that has gone missing (#246 the other way round).
-    """
+    """List the config, agent settings and external project record that project setup might write."""
     paths = [config_path]
     if agent is not None:
         permission_path = _agent_permission_config_path(agent.id)
@@ -1396,21 +1153,7 @@ def _smooth_permissions(targets: list[Path]) -> list[str]:
 
 
 def _smooth_user_permissions() -> list[str]:
-    """Smooth the one mode a fail-closed validator still reads: that of the
-    launcher the MCP command will be registered as.
-
-    ``vetted_persistent_executable`` is the last check that refuses a path for
-    its POSIX mode, and since #143 that mode is the launcher file's own: its
-    ancestors are no longer refused for who else may write them, so a umask-002
-    home no longer has to be tightened for a registration to be possible, and
-    the file itself is accepted where its group is the owner's private group.
-    Smoothing was once wider still because configured paths were mode-checked
-    too; that check was removed whole, and chmod-ing a tree
-    nothing validates any more would be this policy's remnant mutating an
-    operator's filesystem for no refusal it can prevent. The launcher's
-    directories, the skill and the user-level MCP config are therefore not
-    touched, and neither is anything project-side.
-    """
+    """Adjust launcher file modes before user setup. The validator checks the files and their resolved targets."""
     targets: list[Path] = []
     for candidate in _mcp_command_candidates():
         targets.append(Path(candidate))
@@ -1424,19 +1167,7 @@ def _unsupported_agent(agent: str, summary: str) -> JsonObject:
 
 
 def _registration_restart(agent: SkillAgent, mcp_result: JsonObject) -> JsonObject:
-    """Whether a registration was just written, and the sentence that says so.
-
-    A host reads its MCP registrations once, when the session starts, so the
-    session that writes one cannot see the tools it registered however long it
-    waits for them. That news belongs on this result and nowhere else: the
-    session that ran the command reads this and reports it in the same breath as
-    `ok: true`, instead of both sides discovering it by waiting.
-
-    It is claimed only for a registration that was actually written. A second
-    `agent-install` that finds its own entry already there reports `skipped`, and
-    a conflict or a failure wrote nothing at all; asking for a restart on any of
-    those would be asking for one that reloads what is already loaded.
-    """
+    """Report a restart when this invocation changed MCP registration."""
     if mcp_result.get("ok") is not True or mcp_result.get("skipped") is True:
         return {"restart_required": False}
     return {
@@ -1450,14 +1181,7 @@ def _registration_restart(agent: SkillAgent, mcp_result: JsonObject) -> JsonObje
 
 
 def _with_restart_notice(result: JsonObject) -> JsonObject:
-    """Put the restart sentence where anyone reading only one field sees it.
-
-    `summary` is the line every caller reads, and a field beside it is a field
-    an agent, a script or a transcript scrolls past, so the sentence goes there
-    as well as into its own key. It stays duplicated now that a terminal gets a
-    rendering rather than the document: the document is the machine contract and
-    does not move for a change in presentation. The renderer prints the notice
-    once, dropping its own section when the summary already carries it."""
+    """Put the restart notice in both the structured result and its summary."""
     notice = result.get("restart_notice")
     if isinstance(notice, str) and isinstance(result.get("summary"), str):
         result["summary"] = f"{result['summary']} {notice}"
@@ -1465,22 +1189,7 @@ def _with_restart_notice(result: JsonObject) -> JsonObject:
 
 
 def install_agent(agent: str, force: bool = False) -> JsonObject:
-    """Install what is user-wide, once per user and agent.
-
-    Everything here lands under the invoking user's home directory, so the scope
-    is per user, per machine: every process of this OS user on this host, and no
-    other OS user on it.
-
-    The agent's skill, its user-level MCP registration, and the check that there
-    is a persistent trusted executable to register. None of that is project
-    state, so this runs with no workspace and no readable authoritative config,
-    and it has to. On a stock Windows profile the configuration location fails
-    the ancestor trust check, and while both halves shared one transaction that
-    refusal took the skill and the MCP entry down with it, leaving the operator
-    with nothing rather than with a working agent.
-
-    Rollback covers these paths and no others.
-    """
+    """Install the user-scope skill and MCP registration. Restore prior files if the installation fails."""
     resolved_agent = resolve_skill_agent(agent)
     if resolved_agent is None:
         return _unsupported_agent(agent, "Agentic HIL does not know this agent's setup paths.")
@@ -1540,39 +1249,7 @@ def install_agent(agent: str, force: bool = False) -> JsonObject:
 
 
 def uninstall_agent_integration(agents: list[str] | None = None) -> JsonObject:
-    """Take back the user-wide half, and name the line that removes the package.
-
-    The reverse of `install_agent`, and of the one step of `init --agent` that
-    writes into a user-level file. What it takes back is only what is
-    recognisably this installation's own, through the same checks that refuse to
-    overwrite an operator's file rather than through a second set: the skill by
-    `is_agentic_hil_setup_skill`, the JSON registrations by
-    `_claude_mcp_entry_kind` and `_opencode_mcp_entry_kind`, the Codex ones by
-    the managed markers, and the write refusals by `_tool_written_deny_tree` and
-    the exact text this tool derives from a project's own paths. Whatever those
-    do not claim is reported under `left_alone` and stays.
-
-    The order inside one agent is the reverse of the order that wrote it, and it
-    is load-bearing rather than tidy. The registration is what lets a host launch
-    the server; the deny rules are what stop that host editing the configuration
-    the server reads. Taking the rules back first would open a window with the
-    lock already off and the door still there.
-
-    Nothing is rolled back, and this half needs no transaction. Every step here
-    removes something or does not, so a run that stops part way leaves no file
-    half-written and is finished by running it again. `install_agent` rolls back
-    because a half-installed integration is worse than none; a half-removed one
-    is just less removed.
-
-    It writes nothing project-side and needs no configuration, so it runs from
-    anywhere `agent-install` runs, the home directory and the filesystem root
-    included: every path it touches goes through the same `_external_user_path`
-    that collapses the workspace boundary there (#235).
-
-    The package itself is last and is not this command's to remove. A process
-    cannot delete the files it is executing out of, so what comes back is the
-    line for the operator's shell, from the manager that owns the installation.
-    """
+    """Remove registrations, skills and protections this tool owns. Report the package removal command separately."""
     requested = agents or []
     invalid = [agent for agent in requested if resolve_skill_agent(agent) is None]
     if invalid:
@@ -1672,13 +1349,7 @@ def _failed_entry(what: str, path: Path | str, error: object) -> JsonObject:
 
 
 def _remove_agent_mcp(agent: SkillAgent) -> JsonObject:
-    """Take back the user-level MCP registration, where this installation wrote it.
-
-    The file is another program's, and an absent one is answered without opening
-    it: every guarded read and every lock in this package builds the directory
-    chain on the way in, so probing a registration that was never written would
-    plant `~/.codex` or `~/.config/opencode` on a machine that has neither.
-    """
+    """Remove only the MCP registration this installation owns."""
     path = _agent_mcp_config_path(agent.id)
     if not _path_entry_exists(path):
         return _uninstall_step(f"{agent.display_name} has no user-level MCP configuration, so there is no registration to take back.", path=str(path))
@@ -1689,37 +1360,13 @@ def _remove_agent_mcp(agent: SkillAgent) -> JsonObject:
 
 
 def _release_lock_sidecar(path: Path) -> None:
-    """Remove the lock sidecar a transaction of this tool's leaves beside a file.
-
-    `user_file_lock_path` states that the sidecar outlives its transaction, so
-    anything cleaning up after this tool has to know the name. Without this an
-    uninstall leaves a `.agentic-hil.lock` in `~/.claude`, in `~/.codex`, in
-    `~/.config/opencode` and in the home directory itself, each one a file this
-    tool put in another program's directory and named after itself: exactly the
-    leftover this command exists to take back.
-
-    Only after the lock has been released, and never insisted on. On Windows the
-    sidecar cannot be unlinked while it is held, and a lock some other process is
-    holding right now is one this run has no business taking away.
-    """
+    """Try to remove our transaction's sidecar after releasing its lock."""
     with suppress(OSError):
         user_file_lock_path(path).unlink()
 
 
 def _remove_json_mcp(agent: SkillAgent, path: Path) -> JsonObject:
-    """Claude Code and opencode: one named entry out of one JSON object.
-
-    Which entry is ours is `_claude_mcp_entry_kind` / `_opencode_mcp_entry_kind`,
-    the same three answers `register_agent_mcp` uses to tell its own earlier
-    entry from an operator's. They are asked with the entry this run would write
-    where the launcher still resolves and with nothing where it does not: a
-    launcher that has stopped passing the trust check is a reason to be careful
-    about writing an entry, and no reason to disown one.
-
-    The containing object stays whatever it is left holding. `~/.claude.json` is
-    the whole of that host's state and `opencode.json` carries the operator's own
-    permissions; neither is this command's to tidy or to delete.
-    """
+    """Remove the owned server entry while preserving other JSON settings."""
     section = "mcpServers" if agent.id == "claude-code" else "mcp"
     document = _load_json_object(path)
     if document is None:
@@ -1787,14 +1434,7 @@ def _remove_codex_mcp(agent: SkillAgent, path: Path) -> JsonObject:
 
 
 def _text_without_marked_block(existing: str, start: str, end: str) -> str | None:
-    """`existing` with its one marked block gone, or None when it holds no block.
-
-    The counterpart of `upsert_marked_block`, and it has to hand a file back to
-    the program that owns it in a readable state: the blank line that separated
-    the block from what came before goes with the block, and a remainder that is
-    nothing but whitespace means the file held this tool's block and nothing
-    else. The caller decides what an empty remainder is worth.
-    """
+    """Remove one managed block. Return None if the block is absent."""
     if start not in existing:
         return None
     pattern = re.compile(rf"\n*{re.escape(start)}[\s\S]*?{re.escape(end)}\n*")
@@ -1803,14 +1443,7 @@ def _text_without_marked_block(existing: str, start: str, end: str) -> str | Non
 
 
 def _write_or_remove(path: Path, text: str) -> None:
-    """Write what is left of a file this tool appended to, or remove an empty one.
-
-    A file whose entire content was this tool's block is this tool's file, and
-    leaving a zero-byte `config.toml` or `AGENTS.md` behind is leaving a trace of
-    an installation that is being removed. One created empty by somebody else and
-    then appended to comes back to empty either way, so nothing anybody wrote is
-    lost in the one case that cannot be told apart.
-    """
+    """Write any remaining user content. Remove the file if the managed content was all it held."""
     if text:
         secure_atomic_write_text(path, text)
         return
@@ -1818,19 +1451,7 @@ def _write_or_remove(path: Path, text: str) -> None:
 
 
 def _remove_agent_skill(agent: SkillAgent) -> JsonObject:
-    """Take back the skill file, its directory, and any registration pointing at it.
-
-    Ownership is `is_agentic_hil_setup_skill`, the frontmatter check
-    `skill-install` refuses a foreign file by, so a skill somebody else put at
-    this path is reported and left. Bytes that are not UTF-8 are not this tool's
-    skill either, and answering that with a decode error out of an uninstall
-    would be an internal error where a sentence belongs.
-
-    The lock sidecar and the directory go after the transaction rather than
-    inside it: the sidecar outlives the lock by design and on Windows is held
-    open for as long as it is taken, so removing it from inside would fail and
-    leave a directory that can never be empty.
-    """
+    """Remove the owned skill, its empty directory and any matching registration."""
     target = _agent_skill_target(agent)
     removed: list[JsonObject] = []
     left_alone: list[JsonObject] = []
@@ -1851,12 +1472,7 @@ def _remove_agent_skill(agent: SkillAgent) -> JsonObject:
             _remove_skill_directory(target)
         else:
             left_alone.append(_left_entry("agent skill", target, "This file is not the Agentic HIL setup skill, and --force never replaces a foreign skill either."))
-    # Independent of whether the current target exists: a user who still has
-    # only an older managed skill (`agentic-hil-config-setup/SKILL.md` and
-    # nothing at the current name) must have it taken back too, not silently
-    # left discoverable because there was no current file to gate this on.
-    # `remove_legacy_skills` stats each legacy path itself before touching it,
-    # so nothing here plants the current target's directory just to look.
+    # Check older skill paths even if the current skill is already absent.
     removed.extend(_removed_entry("superseded agent skill", path) for path in remove_legacy_skills(target))
     registration = _remove_skill_registration(agent, target)
     removed.extend(registration["removed"])
@@ -1873,14 +1489,7 @@ def _remove_agent_skill(agent: SkillAgent) -> JsonObject:
 
 
 def _remove_skill_directory(target: Path) -> None:
-    """Remove the directory this tool created to hold the skill.
-
-    Only the directory named for the skill; anything else at that path was
-    chosen by somebody else. `rmdir` and not a tree removal, so a directory
-    holding a file this command did not put there survives with that file in it,
-    and the `skills` directory above it is the host's own convention and stays
-    whether or not it is left empty.
-    """
+    """Remove the skill directory if it is empty."""
     if target.parent.name != SKILL_NAME:
         return
     with suppress(OSError):
@@ -1925,28 +1534,7 @@ def _remove_registration_block(agent: SkillAgent, path: Path) -> JsonObject:
 
 
 def _remove_agent_deny_rules(agent: SkillAgent) -> JsonObject:
-    """Take back the write refusals `init --agent` wrote into an agent's settings.
-
-    Only Claude Code ever received one. Codex sandboxes model-generated shell
-    commands and was given nothing; opencode is left to the operator on purpose,
-    and the inert absolute patterns earlier releases wrote there deny nothing
-    whatever tree they name, so reaching into a file this tool no longer writes
-    to would buy that nothing.
-
-    Which rules are this tool's own is not decided here. It is
-    `_tool_written_deny_tree`, the namespace claim #206 established, widened by
-    exactly what `_superseded_claude_code_deny_rules` already recognises: the
-    literal text this tool derives from a project's own paths, for every project
-    configuration still on disk. That second half is what reaches a `state_root`
-    an operator put outside this tool's own roots, which the namespace claim
-    cannot reach and deliberately never claims.
-
-    What #206 weighs and this does not is whether a tree is still *wanted*. There
-    it decides everything, because a refresh runs while other projects still want
-    their protection. Here the installation that wrote every one of these rules
-    is going away, so nothing wants any of them, and a rule left behind is the
-    exact leftover #206 was reported from.
-    """
+    """Remove Agentic HIL's managed Claude Code deny rules across projects during uninstall."""
     path = _agent_permission_config_path(agent.id)
     if path is None:
         return _uninstall_step("Codex was never given a write refusal, so there is none to take back.", mode="sandboxed-by-the-agent")
@@ -1962,44 +1550,7 @@ def _remove_agent_deny_rules(agent: SkillAgent) -> JsonObject:
 
 
 def _with_external_project_record_taken_back(result: JsonObject) -> JsonObject:
-    """Take back the record of externally bound projects with the rules it explains.
-
-    It exists so that a refresh can tell a project bound by `AGENTIC_HIL_CONFIG`
-    from a bench that is gone, and after this step there is no rule of this
-    tool's left in that settings file for any refresh to weigh. Leaving it would
-    leave a file this installation wrote standing in a directory of its own,
-    which is the leftover this command exists to take back, and the projects it
-    names are untouched: the record says where a configuration is, never what it
-    grants.
-
-    A step that refused and left the settings file alone keeps the record, since
-    the rules it explains are still standing.
-
-    Every candidate spelling, not only the one a read would answer with. Which
-    of the two roots holds the record depends on which one this profile could
-    write when the project was set up, and a release before the walk existed
-    could only ever have written beside the platform default; a removal that
-    took back one spelling would leave the other standing, which is the leftover
-    this command exists to take back.
-
-    A record beside a virtualized root is named under `left_alone` rather than
-    removed, and that is the one branch `_LEFT_UNSAFE_RECORD` explains.
-    `secure_remove_file` decides whether the file is there with a guarded read,
-    which refuses exactly the parent-resolution mismatch such a record has, on
-    either platform since #361, and letting it raise here would abort the
-    uninstall after the deny rules were already
-    taken back and before either record went; naming it and leaving it is
-    deliberate, because the record names projects, not permissions, so what it
-    leaves behind is a file, never a live refusal (#358). So that case is caught
-    before `secure_remove_file` is ever called, by `_record_parent_resolves_stably`.
-
-    A removal that then fails for any other reason, a read-only mount, an ACL
-    that refuses it, an I/O error, a hard-link the filesystem will not drop, is
-    not that case and is not reported as it: it is collected under `failed` with
-    the actual error, the other candidate is still attempted, and the step and the
-    uninstall are unsuccessful, because a record this installation wrote is still
-    standing and the operator was not told it is gone.
-    """
+    """Remove external-project records after successful deny-rule cleanup."""
     if not result["ok"]:
         return result
     removed: list[Path] = []
@@ -2060,30 +1611,7 @@ def _remove_claude_code_deny_rules(agent: SkillAgent, path: Path) -> JsonObject:
 
 
 def _project_written_deny_rules() -> set[str]:
-    """Every deny rule this tool wrote for a project configuration still on disk.
-
-    The namespace claim in `_tool_written_deny_tree` covers a tree at or under
-    one of this tool's own per-user roots and stops there, so a `state_root` an
-    operator put on another volume is outside it. Every configuration this user
-    has names its own state root, and the rules were derived from that name, so
-    for a configuration that can still be read the text is recoverable exactly:
-    the same argument `_superseded_claude_code_deny_rules` makes, over the same
-    strings, and never over a shape.
-
-    A project bound by `AGENTIC_HIL_CONFIG` is reached through the record
-    `init --agent` leaves for it, and nothing else here could reach it: its
-    configuration directory is outside this tool's per-user roots, so the
-    namespace claim never claims it, and the walk over the projects directory
-    never comes across it either. Before that record existed, the rule for such a
-    project's own configuration directory was the one leftover this command could
-    not take back (#246).
-
-    A configuration that cannot be read contributes nothing rather than stopping
-    the removal, and a record that cannot be read costs the same nothing.
-    `_protected_trees_still_wanted` answers `None` on either because an
-    incomplete answer could take protection off a bench that still wants it; the
-    incompleteness costs the opposite here, which is one rule left standing.
-    """
+    """Collect the deny rules this tool would write for configurations still on disk."""
     rules: set[str] = set()
     configurations = _visible_project_configurations()
     configurations += [(path, _configured_state_root(path)) for path in _recorded_external_configurations() or []]
@@ -2096,18 +1624,7 @@ def _project_written_deny_rules() -> set[str]:
 
 
 def _visible_project_configurations() -> list[tuple[Path, Path | None]]:
-    """Every project configuration under a config root, with the state root it names.
-
-    `None` for one that cannot be read. A configuration bound by
-    `AGENTIC_HIL_CONFIG` lives wherever the operator put it and this walk never
-    comes across it; `_recorded_external_configurations` is what says where those
-    are, and every caller that has to know the whole set reads both.
-
-    Every root generation may have written under, not only the platform default,
-    or a profile where the default is unusable would have its projects generated
-    into the fallback root and then found by nothing: not `projects`, not the
-    agent rules, not `uninstall` (#354).
-    """
+    """Read project configurations under the known config roots and resolve their state roots."""
     found: list[tuple[Path, Path | None]] = []
     for directory in project_config_directories():
         with suppress(OSError):
@@ -2120,23 +1637,7 @@ def _visible_project_configurations() -> list[tuple[Path, Path | None]]:
 
 
 def _uninstall_kept_trees(external_configurations: list[Path] | None) -> list[JsonObject]:
-    """The trees this command names and does not remove, with the reason on each.
-
-    Named rather than counted, because "state root" is an abstraction and a path
-    is something an operator can look inside before deciding. The per-user roots
-    are the ones this tool creates for itself, reported only where they are
-    actually there; a `state_root` a configuration points somewhere else is
-    added from the configuration that names it.
-
-    `external_configurations` are the projects `AGENTIC_HIL_CONFIG` bound outside
-    the projects directory, read from the record before the agent removal took it
-    back. The walk over the projects directory never comes across them, so each
-    one still on disk is named here, with the external `state_root` it points at,
-    or the report would claim to account for every tree left standing while
-    missing exactly the ones nothing else on disk can find (#246). `None` is a
-    record that could not be read, and costs the same nothing here as everywhere
-    else: those trees go unnamed rather than the command stopping.
-    """
+    """Report the project and user trees left on disk and why they were kept."""
     configurations = _visible_project_configurations()
     external = external_configurations or []
     # One entry per root the walk covers, counted separately, because a count
@@ -2187,17 +1688,7 @@ _NO_AGENT_ON_EXISTING_CONFIG = (
 
 
 def _kept_configuration_roots(target_path: Path) -> list[tuple[str, Path]]:
-    """The two roots an existing configuration commits this bench to.
-
-    Its own directory, which every lock and every rewrite of the file goes
-    through, and the `state_root` the document names, which every report, log,
-    lease and audit record is written under. The state root is read out of the
-    file rather than taken from a load, because the question is what *this file*
-    names and a load can be refused for a dozen reasons that say nothing about
-    it; `_configured_state_root` already normalises one the way the loader does
-    and answers None for a document that names none this rule could be applied
-    to.
-    """
+    """Resolve the configuration directory and state root this project depends on."""
     roots: list[tuple[str, Path]] = [("config_path", target_path.parent)]
     state_root = _configured_state_root(target_path)
     if state_root is not None:
@@ -2206,22 +1697,7 @@ def _kept_configuration_roots(target_path: Path) -> list[tuple[str, Path]]:
 
 
 def _kept_configuration_findings(target_path: Path) -> list[JsonObject]:
-    """A kept configuration's roots, each held to the rule a write is held to.
-
-    A plain `init` over an existing file writes nothing, which is right, and used
-    to say nothing either: the run ended `config skipped ... unchanged` and exit
-    0 over a file naming a `state_root` this host refuses every write under, and
-    every plan under it was then refused `audit_unavailable` at its first
-    hardware action (#399, #387). The one command that repairs it, `--force`, was
-    the one the report never mentioned.
-
-    `writable_stable_directory` is the same pair of tests `provisionable_state_root`
-    picks a generated root by, so what is asked of a file being kept is exactly
-    what would have been asked of one being written. Nothing is written and
-    nothing is repaired: each finding names the root, the spelling it resolves to
-    and the command that rewrites the file, and the verdict on the run is left to
-    `doctor`, which asks the same question about the same bench.
-    """
+    """Check the config and state roots when init keeps an existing configuration."""
     findings: list[JsonObject] = []
     for field, directory in _kept_configuration_roots(target_path):
         try:
@@ -2231,21 +1707,9 @@ def _kept_configuration_findings(target_path: Path) -> list[JsonObject]:
     return findings
 
 
-# The one `doctor` finding `setup` reads and does not act on. `setup` run with
-# no board attached writes placeholders on purpose, which is the documented
-# first command on a machine where the tool is installed before the board is
-# plugged in, and `doctor` is its verification step. Rolling the file back
-# because that file describes an unbound bench would delete the documented
-# outcome of the documented command; saying nothing about it would be the green
-# report #433 is about. So `doctor` is red and `setup` keeps the file, and the
-# absent bench stays what `setup`'s own headline already reports it as.
+# Setup keeps the placeholder configuration when doctor reports an unbound bench.
 DOCTOR_UNBOUND_FINDING = "bench_binding"
-# A neighbour's unresolved incident on the devices this configuration declares.
-# It counts against the verdict because `doctor.ok` is read as "will this bench
-# work", and on the bench this was reported from it answered yes three seconds
-# before the first flash was refused (#531). `setup` keeps the file it wrote
-# over it, for the same reason it keeps one over an unbound bench: the finding is
-# about the state of the machine and says nothing about the document.
+# A neighbouring incident can block this configuration's devices even when its own state is healthy.
 DOCTOR_STANDING_INCIDENT_FINDING = "standing_incident"
 # A probe or a serial port this account may not open, asked of the kernel off
 # Windows (`agentic_hil.device_access`). `doctor` counts it because the first
@@ -2298,14 +1762,7 @@ _KEPT_ROOT_COST = {
 
 
 def _kept_root_warning(finding: JsonObject) -> str:
-    """One finding as the sentence a person reads, with the repair named.
-
-    Both spellings where there are two, because the resolved one is the answer:
-    it is where the writes would actually land, and a reader who has only the
-    configured spelling goes looking for a symlink that is not there. Where there
-    is one spelling the refusal's own sentence says why instead. `--force` last,
-    because it is what to type.
-    """
+    """Render one retained-root finding with the repair it requires."""
     resolved = finding.get("resolved_parent")
     field = str(finding.get("field"))
     because = (
@@ -2322,15 +1779,7 @@ def _kept_root_warning(finding: JsonObject) -> str:
 
 
 def _unchecked_open_run_warning(config_result: JsonObject) -> list[str]:
-    """A regeneration's unasked open-run question, lifted into the run's warnings.
-
-    The note is written where the question is asked, and the sentence it carries
-    is the one a person needs, so it is carried up rather than restated: two
-    spellings of one finding are two spellings that drift. It has to reach the
-    rendering, though. `--json` is not where an operator reads `agentic-hil
-    init`, and a check that silently did not happen is exactly the shape of
-    finding that gets missed.
-    """
+    """Surface a regeneration that could not check for open runs."""
     note = config_result.get("open_run_check")
     if not isinstance(note, dict) or note.get("checked") is not False:
         return []
@@ -2339,24 +1788,7 @@ def _unchecked_open_run_warning(config_result: JsonObject) -> list[str]:
 
 
 def init_project(config_path: str | None = None, agent: str | None = None, force: bool = False) -> JsonObject:
-    """Set up one project: its authoritative config, verified by doctor.
-
-    Everything here is project state, so it reuses `init_config` rather than
-    repeating it, and its rollback covers this workspace's config plus the
-    agent's write-permission rules, never the user-wide skill or MCP
-    registration. Naming an agent is optional: without one the config is still
-    written and verified, and only the step that asks that agent to refuse its
-    own write tools is left out.
-
-    On a config that is already there, this completes the permission half and
-    nothing else: the file stays byte for byte as the operator left it, doctor
-    still runs, and the agent's rules for this workspace's config directory and
-    state root are added or refreshed. That is the only route to the write
-    refusal for a bench whose first run was split (a plain `init` by the agent,
-    `agent-install` by the operator) or whose config predates the rules; the
-    alternative would be `init --force`, which rewrites operator policy and is
-    not a remedy.
-    """
+    """Write or retain the authoritative configuration, then verify it with doctor."""
     workspace = _project_workspace()
     resolved_agent: SkillAgent | None = None
     if agent is not None:
@@ -2442,12 +1874,7 @@ def init_project(config_path: str | None = None, agent: str | None = None, force
         # just wrote is not rolled back for describing it.
         ok = all(overall_success(result) for result in (config_result, permission_result)) and doctor_findings_setup_keeps(doctor_result)
         rollback_errors = [] if ok else _restore_file_snapshots(snapshots)
-        # A kept file's unusable roots and a regeneration's unasked open-run
-        # question are the same kind of fact about one run: the command did what
-        # it was told to do and something beside it could not be established.
-        # Only one of the two can arise, because keeping and regenerating are the
-        # two halves of `--force`, and both belong in the sentences a person
-        # reads rather than in `--json` alone.
+        # Keep root and open-run findings visible alongside doctor's own checks.
         warnings = [_kept_root_warning(finding) for finding in kept_findings]
         warnings.extend(_unchecked_open_run_warning(config_result))
         # The bind stands and the account still cannot open what it bound: said
@@ -2520,17 +1947,7 @@ def _refused_project_scope(error: ConfigError) -> JsonObject:
 
 
 def _placeholder_discovery(config_step: JsonObject) -> JsonObject | None:
-    """The failed discovery a placeholder configuration was written from, or None.
-
-    Read off the discovery that step carries rather than off its sentence: that
-    `hardware_discovery` is the very thing `init_config` branched on when it
-    chose the skeleton over a filled-in template, so this is the same fact and
-    not a second reading of it.
-
-    A step that was skipped answers None whatever it carries. An existing
-    configuration is kept unread and untouched, and calling that file a
-    placeholder would be a claim about somebody else's bench.
-    """
+    """Return the discovery failure that led to writing a placeholder, if any."""
     if config_step.get("skipped") is True or not overall_success(config_step):
         return None
     discovery = config_step.get("hardware_discovery")
@@ -2540,23 +1957,7 @@ def _placeholder_discovery(config_step: JsonObject) -> JsonObject | None:
 
 
 def _placeholder_reason(discovery: JsonObject) -> str:
-    """Why the placeholder was written, named from discovery's own answer.
-
-    `adapter_not_found` is the single result "No attached bench was found"
-    describes truthfully: enumeration ran and listed no probe. A missing or
-    broken STM32CubeProgrammer, more than one probe attached, an ST-Link that
-    named no target, or a timeout each failed with a bench that may be plugged
-    in the whole time, so calling any of those "no attached bench" would send an
-    operator to reseat a board that is already there. Those name what discovery
-    reported instead, so the headline agrees with the reason its `config` step
-    carries rather than overwriting every failure with the one it is not.
-
-    And not even every `adapter_not_found` earns the wording. Enumeration can
-    list no *probe* on a host whose serial inventory is showing the ST-Link and
-    its virtual COM port, which is a probe that published no serial rather than
-    an empty bench; telling that operator no bench was found contradicts a
-    listing they can read, which is how the whole of this was reported. The
-    ports are named instead."""
+    """Use the discovery result to explain why hardware identity is still unset."""
     enumerated = enumerated_stlink_ports(discovery)
     if discovery.get("error_type") == "adapter_not_found":
         if enumerated:
@@ -2566,12 +1967,6 @@ def _placeholder_reason(discovery: JsonObject) -> str:
                 f"ST-Link serial port(s) ({devices})"
             )
         if "stlink_ports" in discovery:
-            # The USB serial inventory was read and held no ST-Link. Branching on
-            # the key, the same way `_discovery_account` does, is what tells this
-            # from the STM32CubeProgrammer path below: the inventory is not an
-            # authoritative count, because a VCP-less ST-LINK/V2 publishes no port
-            # for it to reach, so "none visible here" is not "no bench attached"
-            # (round 1, finding 1).
             return "No ST-Link probe was visible in this host's USB serial inventory, which cannot see a VCP-less ST-LINK/V2"
         # STM32CubeProgrammer's own listing ran and enumerated no probe, which is
         # the one empty reading that is authoritative.
@@ -2581,19 +1976,7 @@ def _placeholder_reason(discovery: JsonObject) -> str:
 
 
 def _discovery_account(discovery: JsonObject) -> str | None:
-    """What discovery looked for, where it landed, and what it enumerated.
-
-    The sentence that was missing from the reported run. An operator with a
-    Nucleo plugged in, OpenOCD installed and no STM32CubeProgrammer read "No
-    attached bench was found" and had nothing in the result to check it
-    against: which tools were sought, whether either resolved, and which ST-Link
-    serial the host was already publishing were all facts discovery had and did
-    not say. None of it is a judgement, so it is reported whether the file is a
-    placeholder or a filled-in bench.
-
-    None when the result carries neither field, which is a discovery that never
-    reached enumeration (a lease refusal, an audit failure) and has nothing to
-    account for."""
+    """Report where discovery looked and which devices it found."""
     parts: list[str] = []
     tools = discovery.get("tools_searched")
     if isinstance(tools, list) and tools:
@@ -2621,16 +2004,7 @@ def _discovery_account(discovery: JsonObject) -> str | None:
 
 
 def _placeholder_next_step(discovery: JsonObject) -> str:
-    """The first next step for a placeholder file, matched to why it was written.
-
-    Every branch opens the same way -- the file describes no board yet and the
-    whole result is under `hardware_discovery` -- and then names the remedy the
-    discovery result actually calls for, which is `discovery_remedy`'s: the same
-    text `agentic-hil adopt-hardware` answers a failed discovery with, because
-    the reason it failed and the move that clears it are the same on both
-    commands (#416, #504). This is the `next_steps` sibling of
-    `_placeholder_reason`, which does the same for the headline.
-    """
+    """Choose the next step for the specific discovery failure."""
     summary = discovery.get("summary") or "no attached bench was identified"
     preamble = (
         "This file describes no board yet, because hardware discovery ran without configuring one: "
@@ -2640,19 +2014,7 @@ def _placeholder_next_step(discovery: JsonObject) -> str:
 
 
 def setup_project(agent: str, force: bool = False) -> JsonObject:
-    """First run in one command: the user-wide half, then the project half.
-
-    A composition of two independently runnable commands, not one transaction
-    across both. Each half owns its rollback set, so a project step that fails
-    leaves the installed skill and the MCP registration standing, which is the
-    point where the configuration location is refused and the user-wide half
-    has nothing to do with it. The second project for this user needs
-    `agentic-hil init` alone.
-
-    `--force` reaches the user-wide half only. It repairs a managed skill or
-    MCP entry; it never rewrites an authoritative config, which is operator
-    policy and only `agentic-hil init --force` touches.
-    """
+    """Run user setup first and initialize this project with the installed integration."""
     user_result = install_agent(agent, force)
     if "steps" not in user_result:
         return user_result
@@ -2667,14 +2029,7 @@ def setup_project(agent: str, force: bool = False) -> JsonObject:
     user_ok = overall_success(user_result)
     ok = user_ok and overall_success(project_result)
     if ok:
-        # The headline agrees with the `config` step it summarises. A green
-        # `setup` that looked for a board, found none and wrote the skeleton
-        # said only "project set up" to a reader whom the README had told this
-        # command discovers their ST-LINK (#416). The reason is read off the same
-        # discovery the step reports, so a run that failed for a reason other
-        # than an empty bench -- a missing toolchain, two probes, a target that
-        # did not answer -- names that reason here instead of telling an operator
-        # their attached board is absent.
+        # Base setup's headline on the project configuration result.
         placeholder_discovery = _placeholder_discovery(project_result["steps"]["config"])
         summary = "Agentic HIL project set up." + (
             f" {_placeholder_reason(placeholder_discovery)}, so the project configuration written is the placeholder."
@@ -2724,14 +2079,7 @@ def setup_project(agent: str, force: bool = False) -> JsonObject:
 
 
 def _skill_rollback_did_not_own(snapshots: list[FileSnapshot], skill_target: Path) -> JsonObject | None:
-    """Name a skill a failed installation restored rather than removed.
-
-    Rollback puts every file back the way this half found it, so a skill an
-    earlier `skill-install` had already written survives on purpose: it only
-    takes back what it wrote. That leaves the operator with a skill that routes
-    hardware work to tools no longer registered, which is inert but easy to
-    miss, so the refusal says so instead of leaving it to be discovered.
-    """
+    """Report a pre-existing skill restored after installation failed."""
     identity = os.path.normcase(str(absolute_without_symlinks(skill_target)))
     for snapshot in snapshots:
         # `existed`, not the decoded text: a skill that was already there is one
@@ -2754,30 +2102,7 @@ def _skill_rollback_did_not_own(snapshots: list[FileSnapshot], skill_target: Pat
 
 
 def _existing_config_text(target_path: Path) -> tuple[bytes | None, str | None, str | None]:
-    """The file `--force` is about to overwrite: its exact bytes, its decoded
-    text, and why the text could not be read.
-
-    `--force` is the operator's reset, so it has to work on exactly the file most
-    in need of one. Bytes that are not UTF-8 (a UTF-16 save, a truncated write,
-    something binary dropped on the path) once left this command with an
-    unhandled ``UnicodeDecodeError`` and no way to regenerate at all.
-
-    Three returns because a rollback and a permission-narrowing analysis want
-    different reads of one file. The bytes are what a failed regeneration
-    restores (the original, exactly, whether or not it is UTF-8), so a non-UTF-8
-    file is put back rather than deleted; before this, the
-    snapshot was taken from the decoded text, and text that would not decode was
-    recorded as absence, so rollback removed the original it claimed to restore.
-    The decoded text is for the narrowing comparison, which is over UTF-8 YAML
-    and has no answer for bytes that are not text; there the reason takes its
-    place.
-
-    The decode is caught and nothing else. A ``ConfigError`` from the guarded
-    read (the path is a symlink, a hardlink, or sits under a directory this user
-    does not solely own) must keep coming out of it, because it says the object
-    about to be overwritten is not the one that was named. Widening this to
-    swallow it would turn a fail-closed refusal into a silent write over the
-    wrong file."""
+    """Read the exact bytes for rollback. Decode separately so even a malformed file can be restored."""
     raw = secure_optional_read_bytes(target_path)
     if raw is None:
         return None, None, None
@@ -2788,25 +2113,7 @@ def _existing_config_text(target_path: Path) -> tuple[bytes | None, str | None, 
 
 
 def _discarded_narrowings(previous_text: str | None, written: JsonObject) -> tuple[list[str], str | None]:
-    """Which permissions the replaced file had closed and the new one grants.
-
-    `--force` is the full regeneration and stays that way: it
-    already discards the baudrate, the `resource_id`, the `state_root` and the
-    artifact roots, so a version that rescued permissions and nothing else would
-    be harder to predict rather than easier. `carry_over_permissions` is the MCP
-    path's answer and is deliberately not wired in here; `agentic-hil
-    adopt-hardware` is the command for refreshing hardware and keeping the rest.
-
-    What the reset owes its operator is the list. Somebody narrows a bench, runs
-    `--force` weeks later for an unrelated reason, and without this nothing in
-    the result says the bench is open again: the same silent reopening the
-    one-way street on `project_config_set` exists to prevent.
-
-    Returns ``(paths, unreadable_reason)``. A file that is not there yields
-    neither: there was nothing to discard and an empty list would be noise. A
-    file that cannot be read as a configuration yields the reason instead of an
-    empty list, because "nothing was lost" and "this could not be checked" are
-    different answers and only one of them is safe to act on."""
+    """Compare the old permission document with the replacement and report reopened permissions."""
     if previous_text is None:
         return [], None
     try:
@@ -2821,57 +2128,15 @@ def _discarded_narrowings(previous_text: str | None, written: JsonObject) -> tup
     return sorted(path for path in closed if granted.get(path)), None
 
 def _init_bench_read(workspace: Path, generation_bench: BenchMutex | None = None) -> tuple[JsonObject, JsonObject | None, str | None, JsonObject | None]:
-    """Read the attached board for `init`, holding what a probe read holds.
-
-    `init` called `discover_attached_hardware` directly: no `before_connect`, no
-    coordinator, no record. Enumerating probes and connecting in HOTPLUG mode is
-    a hardware read either way, so that reached a board another run was holding
-    (where `project_config_create`, which writes the same file out of the same
-    read, answers `device_busy`), and it did so leaving nothing in the audit
-    trail. Since agentic-hil/agentic-hil#112 made `init` look
-    unconditionally that applied to every `init` rather than only to a workspace
-    carrying a profile.
-
-    That the CLI is the operator's authority does not carry the exception, and
-    `adopt_hardware` is the proof: it makes the same argument about the *grant*,
-    waives that, and leases anyway. Authority over your own configuration is not
-    authority over somebody else's running bench, and `--force` rewriting the
-    file in the middle of a stranger's run is not something the operator wants
-    either. So this goes through `discover_for_generation`, which is the function
-    `project_config_create` uses, under this command's own coordinator.
-
-    The open-run refusal comes first, before a word is said to any board. Every
-    other write of this file has one (`project_config_create`,
-    `project_config_adopt_hardware` and `agentic-hil grant`/`revoke` all refuse
-    while a run, a lease or another terminal holds the bench), and `init --force`
-    had none. What stopped it was incidental: a run that declared the probe owns
-    the lock the read takes, so the read answered `device_busy`. A run that
-    declared only a COM port or only a CAN bus holds no probe, and that
-    regeneration went through and replaced the permissions, the baudrate and the
-    device bindings underneath live measurements. `bench_open_holds` already
-    answers the question the other write sites ask, so this asks it too.
-
-    Returns the discovery, the refusal that is the whole answer when the read did
-    not happen or did not end cleanly, (when the board was read without a lease)
-    the reason it could not be leased, and (when the open-run question could not
-    be asked at all) the note saying so.
+    """Read the board under the existing bench policy. A first installation uses machine device locks until a lease
+    can be recorded.
     """
     unchecked: JsonObject | None = None
     try:
         current: AgenticHILConfig | None = load_authoritative_config(workspace)
     except ConfigError as error:
-        # No configuration to lease against, so no `state_root` to record a lease
-        # under and no policy to audit against: the machinery does not exist
-        # rather than being skipped. Both cases that reach here are that: the
-        # first `init` of a workspace, and an `init --force` over a file that
-        # cannot be loaded, which is the one command that repairs it. Refusing
-        # either would leave no way to reach a configured bench at all, which is
-        # worse than what this fixes. Named in the result instead of inferred
-        # from a record that is not there.
-        #
-        # It is also why the holds question below is asked only of a
-        # configuration that loaded: the devices a hold would be on are the ones
-        # this file names, and a file that does not load names none.
+        # An unconfigured project has no state root for a lease. Machine locks still exclude other callers
+        # during discovery.
         current, unleased = None, error.error_type
     else:
         unleased = None
@@ -2903,28 +2168,7 @@ def _init_bench_read(workspace: Path, generation_bench: BenchMutex | None = None
 
 
 def _init_open_holds(existing: AgenticHILConfig) -> tuple[JsonObject | None, JsonObject | None]:
-    """The open-run question, and the answer when it cannot be asked at all.
-
-    The question is read out of the lease record, and the lease record lives
-    under the `state_root` this configuration names. On a file whose `state_root`
-    is a root this profile refuses (#387, #399) that read cannot happen: the
-    enforcer refuses it, and the coordinator turns the refusal into
-    `coordination_state_invalid`. So `init --force`, the one command every one of
-    those messages names as the repair, died reading state under the state root
-    it exists to replace, before it generated anything (#402).
-
-    The check is there to protect a run in progress. A run records itself under
-    the very root that cannot be written, so on this profile there is no run it
-    could be protecting, and a question with no answer is not a refusal. It is
-    reported as not asked, and the regeneration goes on.
-
-    Held to `writable_stable_directory`, the same rule `provisionable_state_root`
-    picks a root by and `doctor` judges one by, and it is the whole of the
-    licence: a root that passes it can be read under, so anything that failed
-    above is a real fault in the coordination state and is raised exactly as it
-    was before. Corruption on a healthy root still answers
-    `coordination_state_invalid`; that is what a repair may not paper over.
-    """
+    """Report devices already held, or a finding when the open-run check could not be made."""
     try:
         return bench_open_holds(existing), None
     except (CoordinationError, ConfigError):
@@ -2937,15 +2181,7 @@ def _init_open_holds(existing: AgenticHILConfig) -> tuple[JsonObject | None, Jso
 
 
 def _init_open_run_unchecked(root: Path, refusal: ConfigError) -> JsonObject:
-    """The pre-flight that could not look, as a finding instead of a traceback.
-
-    Both spellings where the refusal carries two, for the same reason
-    `_kept_root_warning` carries them: the resolved one is where a read under the
-    root would actually have landed, and a reader holding only the configured
-    spelling goes looking for a symlink that is not there. What it cost is stated
-    too, because "no open run was found" and "nobody could look" are different
-    answers and only one of them is a promise about the bench.
-    """
+    """Turn a failed open-run check into a named finding."""
     resolved = refusal.details.get("resolved_parent")
     because = (
         f" It resolves to {resolved}, which is where a read under it would actually land, so the enforcer refuses it."
@@ -2970,20 +2206,7 @@ def _init_open_run_unchecked(root: Path, refusal: ConfigError) -> JsonObject:
 
 
 def _init_open_run_refusal(existing: AgenticHILConfig, open_holds: JsonObject) -> JsonObject:
-    """Somebody holds this bench, so `init --force` does not regenerate it.
-
-    The same rule and the same error type as `project_config_create`, which
-    writes this file from the same read over MCP: what is held was taken under
-    the policy this file states, and a regeneration replaces every permission,
-    every baudrate and every device binding in it. The holder here is usually
-    another process (an MCP server, another terminal), so the next step names
-    `agentic-hil lease-status`, which says whose bench it is, rather than a run
-    this caller could close.
-
-    Nothing was read either. The refusal is raised before the board is touched,
-    so a `--force` typed by accident during somebody's run costs neither a
-    HOTPLUG connect nor a line in the audit trail.
-    """
+    """Refuse regeneration while another run holds a declared device."""
     return {
         "ok": False,
         "tool": CLI_INIT,
@@ -3034,18 +2257,7 @@ def init_config(config_path: str | None = None, force: bool = False, *, _locked:
     # in is settled here as well as in `init_project`, and a later caller cannot
     # arrive with the check skipped.
     workspace = _project_workspace()
-    # Asked once per command, and carried. `_target` is what the caller that
-    # already took this command's lock decided, never a caller's own choice of
-    # file: `init_project` and the unlocked pass below each hold
-    # `secure_user_file_lock(target_path)` while this runs, and a second walk
-    # inside the lock can answer with a different candidate than the one that was
-    # locked. On a redirected profile it does: the first walk creates the
-    # per-workspace directory under the platform default and rejects it for
-    # resolving elsewhere, and once that directory exists the root itself
-    # resolves onto the redirected tree, so the next walk finds a candidate that
-    # is resolve-stable and takes it. That locked one file and wrote another, and
-    # `state_root` is chosen from where the file goes (#387), so the two halves of
-    # the answer came from two different decisions about one command.
+    # Resolve the target once so the preflight, write and report use the same path.
     target_path = _target if _target is not None else initialized_config_path(workspace)
     validate_legacy_config_selector(config_path, workspace, target_path)
     if _path_entry_exists(target_path) and not force:
@@ -3059,16 +2271,7 @@ def init_config(config_path: str | None = None, force: bool = False, *, _locked:
         with secure_user_file_lock(target_path), generation_locks(frontend="operator-cli") as generation_bench:
             return init_config(config_path, force, _locked=True, _target=target_path, _generation_bench=generation_bench)
     original_bytes, existing, unreadable_existing = _existing_config_text(target_path)
-    # Look first, and let the profile decide only what is written down. A
-    # workspace profile says how to name and narrow a bench that was found; it
-    # cannot say whether looking is allowed, and gating the read on it
-    # meant a fresh installation with no `agentic-hil.config.example.yaml` got a
-    # file full of placeholders on a machine with the board plugged in, while the
-    # MCP server, which reads unconditionally, found that same board. The two
-    # answers differed in the one thing neither of them decides: what is attached.
-    # Without a profile the fixed default fills the template, which is the profile
-    # `project_config_create` has always used, so both paths now write one file for
-    # one machine.
+    # Read the hardware before applying the profile that decides what to record.
     profile = load_project_profile(workspace)
     discovery, refusal, unleased, open_run_unchecked = _init_bench_read(workspace, _generation_bench)
     if refusal is not None:
@@ -3076,13 +2279,7 @@ def init_config(config_path: str | None = None, force: bool = False, *, _locked:
         # nothing to write a file from. Nothing was written; the refusal is the
         # whole answer.
         return {**refusal, "path": str(target_path)}
-    # One decision for both paths this command writes, taken from the file's own
-    # location. `init` used to name the platform default here whatever
-    # `initialized_config_path` had just decided, so a profile that moved the
-    # configuration to the fallback root got a `state_root` pointing at the root
-    # that move was made to get away from: the file generated, `doctor` called
-    # the bench healthy, and every plan was refused `audit_unavailable` at its
-    # first step on a `state_root` nothing in the file could repair (#387).
+    # Choose the state root using the configuration's actual destination.
     try:
         state_root = provisionable_state_root(workspace, target_path)
     except ConfigError as error:
@@ -3106,22 +2303,7 @@ def init_config(config_path: str | None = None, force: bool = False, *, _locked:
         document = {"workspace_root": str(workspace), "state_root": str(state_root), **configured}
         text = yaml.safe_dump(document, sort_keys=False, allow_unicode=False)
     else:
-        # The placeholder, carrying whatever this project's own profile already
-        # states about the bench: the board's name and controller, and the ports
-        # it declares by name, baudrate and permissions. Not a device for any of
-        # them, which is precisely what discovery did not find out, so each entry
-        # is written unbound and every call that names one is refused
-        # `com_port_not_bound`.
-        #
-        # `com_ports: {}` was the expensive half of the old placeholder: a plan
-        # opening the `dut_uart` the project's own profile declares was refused
-        # "references a COM port that is not in the authoritative config", which
-        # sent the operator to look for a mistake in a plan that was right.
-        #
-        # Only with a profile on disk. Without one there is nothing to carry and
-        # the shipped skeleton is written exactly as it always has been; the
-        # built-in `DEFAULT_PROJECT_PROFILE` is deliberately not consulted here,
-        # because it would put entries into a workspace that asked for none.
+        # Keep profile values in the placeholder so later adoption only fills unset identity fields.
         try:
             placeholder = DEFAULT_CONFIG_TEMPLATE if profile is None else apply_profile_to_placeholder(DEFAULT_CONFIG_TEMPLATE, profile)
         except ConfigError as error:
@@ -3161,28 +2343,10 @@ def init_config(config_path: str | None = None, force: bool = False, *, _locked:
             result["rollback_errors"] = rollback_errors
         return result
     available_com_ports = list_available_com_ports()
-    # Read off the file that was written rather than asserted. The skeleton path
-    # grants everything it can, but a project's own
-    # `agentic-hil.config.example.yaml` may set a flag false and that is honoured:
-    # an operator who wrote `allow_mass_erase: false` into their profile meant
-    # it. A fixed sentence here told them the opposite about their own bench.
-    #
-    # `narrowed_permissions` rather than a walk of the whole surface, so that the
-    # two flags the skeleton itself writes false are not reported as the
-    # profile's doing. They are the same two on every bench,
-    # profile or no profile, and are stated once here instead.
+    # Read back the committed permission values. A profile can override the generated defaults.
     written_document = yaml.safe_load(text) or {}
     narrowed = narrowed_permissions(written_document)
-    # The two flash interlocks default false on every generated bench and are
-    # stated once as "the two that are false so that flashing works" -- but only
-    # while they are actually false. A project profile is the one input `init`
-    # honours that can write one true (its default is false, so naming it is a
-    # widening, not a narrowing), and either one true refuses `flash_firmware` on
-    # that probe. The fixed clause then told an operator whose profile opened one
-    # the opposite of both the file it just wrote and the bench it describes
-    # (review round 2, finding 1), so the clause is read off the surface actually
-    # written. `narrowed` is the false-beyond-default set and an opened interlock
-    # is true, so the two are disjoint and are reported apart.
+    # Report an enabled flash interlock explicitly, especially mass erase.
     opened = opened_flash_interlocks(written)
     granted_clause = _init_granted_clause(sorted(narrowed), opened)
     discarded, unreadable_previous = _discarded_narrowings(existing, written_document)
@@ -3196,14 +2360,7 @@ def init_config(config_path: str | None = None, force: bool = False, *, _locked:
         bound_com_ports={name: port.device for name, port in written.com_ports.items() if not com_port_is_unbound(port)},
     )
     if not discovered:
-        # The placeholders are a finding, not a default. An operator who is not
-        # told that discovery ran and came back empty reads the same file as
-        # "detection is broken", which is exactly how this was reported. The
-        # remedy is matched to what discovery reported: only `adapter_not_found`
-        # is answered with "attach the bench", because only there is the bench
-        # the thing that is missing. The others -- a missing toolchain, two
-        # probes, a target that did not answer, a timeout -- can happen with the
-        # board plugged in the whole time, and name their own fix (#416).
+        # Report which placeholders remain and how to fill them through discovery.
         next_steps.insert(0, _placeholder_next_step(discovery))
     # What was looked for and what was seen, whichever file was written: the
     # evidence behind the sentence above, which a reader who can see the board
@@ -3282,33 +2439,7 @@ def init_config(config_path: str | None = None, force: bool = False, *, _locked:
 
 
 def adopt_hardware(*, debugger_id: str | None = None, com_port_id: str | None = None, probe_id: str | None = None, dry_run: bool = False) -> JsonObject:
-    """Carry the attached board into this project's configuration, as the operator.
-
-    The same computation and the same write path the MCP tool uses, run under the
-    authority `agentic-hil init` already runs under: a person at a terminal, in
-    their own project. So the description grant is not consulted here: a
-    placeholder configuration has it false, and requiring it would mean editing
-    the YAML this command exists to stop anyone editing.
-
-    That is not a hole an agent with a shell can widen. This command takes no
-    value from its caller: the probe serial, the toolchain path, the controller
-    and the COM device all come from what is attached to this machine. It fills
-    only what is unset, so it cannot repoint a bench somebody configured. And it
-    names no permission, which the before/after comparison inside the write path
-    enforces from the document rather than from the request. Nothing here needs
-    to be argued as the lesser evil either: the same shell already has
-    `agentic-hil init --force`, which since 0.8.0 rewrites the whole file
-    at the generated defaults. Whoever has that shell has the operator's
-    authority over this configuration outright, and the ratchet was never a
-    promise about them: it holds on the MCP write path, which is where an agent
-    that has only the MCP tools lives.
-
-    The grant is what differs, and only the grant. Reading the probe goes through
-    the same coordinator every other hardware call on this machine goes through,
-    so this command waits for nothing, quarantines nothing and reads nothing that
-    an MCP server or another terminal is holding: a person's authority over
-    their own configuration is not authority over somebody else's running bench.
-    """
+    """Fill unset hardware identity from discovery. Apply uses the same validated write path as the MCP tool."""
     config = load_cli_authoritative_config(None)
     return project_config_adopt_hardware(
         Path(config.work_dir),
@@ -3321,35 +2452,8 @@ def adopt_hardware(*, debugger_id: str | None = None, com_port_id: str | None = 
 
 
 def change_permission(command: str, keys: list[str]) -> JsonObject:
-    """`agentic-hil grant` and `agentic-hil revoke`, the operator's half of the ratchet.
-
-    The ratchet leaves an agent able to write `false` into a permission and
-    nothing else, and answers the other direction only for a file that does not
-    exist yet: a generation opens everything it can. For a bench that has been
-    running a while there was no answer that did not cost the rest of the file:
-    `init --force` does come back open, and so does deleting the configuration,
-    both at the cost of the baudrate, the `resource_id`, the `state_root` and
-    every artifact root somebody set. That is the bill these two commands
-    settle, and this is the gate. `carry_over_permissions`, the regeneration
-    that does keep a narrowing, is `project_config_create`'s and belongs to no
-    command here.
-
-    It is a command and not a tool, and that is the whole security argument: an
-    agent holding only the MCP tools cannot reach it, so the ratchet on that
-    surface is untouched. Whoever has this shell already has `agentic-hil init
-    --force`, which rewrites every permission in the file at once without
-    consulting a grant, so a command that moves one named permission is strictly
-    narrower than the authority already standing here, not a new one.
-
-    The check and the write are one transaction against a run starting. Reading
-    the holds and then writing left a gap: a run that began inside it took the
-    bench under the old policy while the write moved the policy underneath:
-    the open-run refusal, defeated by timing rather than argued away.
-    So when the bench reads free, every configured device is held for the length
-    of the check-and-write, on the same machine-wide locks a run or a session
-    takes; one that begins now collides with those instead of slipping between the
-    read and the write, and the outcome is that either it is refused or this write
-    is. The holds are given back the moment the write returns.
+    """Grant or revoke named permissions at the shell. Hold the declared devices and check for a concurrent config
+    edit before writing.
     """
     config = load_cli_authoritative_config(None)
     return _change_permission_holding_the_bench(command, keys, config)
@@ -3365,16 +2469,7 @@ def _change_permission_holding_the_bench(command: str, keys: list[str], config: 
     holds = bench_open_holds(config)
     if holds is not None:
         return set_permission(workspace, config, keys, command=command, open_holds=holds)
-    # The devices to hold and the document to write against come from one read
-    # taken here, after the (slow) holds probe above rather than from the config
-    # loaded before it. The keys and the description then describe the same file
-    # state, so a device repointed in the gap (`COM9` to `COM10`, a `resource_id`
-    # moved from one board to another) cannot leave this command holding the old
-    # key while a run takes the new one. `expect_document` carries that same
-    # description into the write, which refuses if it has moved by the time the
-    # write lock is held: either the run collides with the keys held here, or the
-    # write is refused, never a policy landing over a bench held under keys this
-    # call never saw.
+    # Acquire locks for the same configuration the permission write will validate.
     try:
         fresh, document = _config_and_document_for_hold(workspace, config)
     except ConfigError:
@@ -3404,36 +2499,14 @@ def _change_permission_holding_the_bench(command: str, keys: list[str], config: 
 
 
 def _config_and_document_for_hold(workspace: Path, config: AgenticHILConfig) -> tuple[AgenticHILConfig, JsonObject]:
-    """A fresh pinned config and the document it was read from, for one hold.
-
-    Two adjacent reads of the one authoritative file: the config gives the lock
-    keys a run would take (pinned, so an executable-identified debugger's key
-    matches what a run holds), and the document is what the write refuses a
-    description move of. Reading both here rather than reusing the config the CLI
-    loaded before the holds probe is what ties the keys acquired to the state the
-    write is checked against."""
+    """Pin a fresh configuration and the exact document used to acquire the hold."""
     target_path = authoritative_write_target(workspace, config)
     _, document = load_config_document(target_path)
     return load_authoritative_config(workspace), document
 
 
 def _holds_from_collision(busy: JsonObject) -> JsonObject:
-    """A `BenchMutex` device-busy result, shaped as the open-holds a refusal names.
-
-    `bench_open_holds` describes the bench from outside its holder; a collision
-    the writer hit while taking the bench for its own write describes the same
-    fact from the other side: the device it could not take, and who holds it.
-    Marked `owner_active: False` because what refused here was a device lock, not
-    the project lock a live session holds, and `raced_a_run` so the reason the
-    write stopped is legible rather than looking like a bench that was busy all
-    along.
-
-    The holder travels with what the refusal said about it: who, since when,
-    how long ago it last said so, and `holder_heartbeat_stale` when it stopped
-    saying so. The status route carries that flag in every `busy_devices`
-    entry (`DEVICE_HOLD_FIELDS`), and TROUBLESHOOTING reads it as "hung rather
-    than busy: stop that process"; a collision that dropped it told the
-    operator a heartbeat age with nothing to read it against."""
+    """Convert a mutex collision into the open-holds details carried by the refusal."""
     resource = busy.get("resource")
     holds: JsonObject = {"owner_active": False, "raced_a_run": True}
     if isinstance(resource, str):
@@ -3449,33 +2522,7 @@ def _holds_from_collision(busy: JsonObject) -> JsonObject:
 
 
 def bench_open_holds(config: AgenticHILConfig) -> JsonObject | None:
-    """What is holding this bench right now, seen from outside whoever holds it.
-
-    The MCP service asks its own coordinator and gets an exact answer, because
-    the holder is itself. A command line is a different process and has to ask
-    the locks, and both of them have to be asked: a lease takes the project lock
-    and holds it for as long as the session lives, while a declared run takes the
-    machine-wide device locks and *not* the project lock, so a run between two of
-    its own calls is invisible to the first question.
-
-    Asking is `HardwareCoordinator.status()`'s job, not this one's. The device
-    half used to live here and helped no other caller: the
-    same status read a second terminal makes still reported a run's held bench as
-    free. This reshapes the one answer for the refusal; it does not go back to
-    the locks a second time. Why the holder records are not that answer, and why
-    each device is taken and released on its own, is in `device_holds`.
-
-    `held_devices` here is deliberately wider than the field of that name in
-    `status()`: the locks say which devices are held, and the project record
-    additionally names what the live owner declared. A refusal that says what a
-    permission change would move underneath wants both.
-
-    From out here a declared run and a session that outlived one are the same
-    fact, so neither is claimed: what is reported is that the bench is held and
-    by whom. A hold is a hold, and that is what the refusal turns on: those
-    devices were taken under the permissions in this file, and moving the rules
-    underneath them is what the open-run refusal rules out.
-    """
+    """Find holds owned by another process, including a live hold whose owner has yet to publish its record."""
     coordinator = HardwareCoordinator(config, "operator-cli")
     try:
         status = coordinator.status()
@@ -3511,20 +2558,7 @@ def start_detached_test_reactor(test_config_path: str | None = None, *, wait_s: 
 
 
 def run_test_reactor(test_config_path: str | None = None, *, wait_s: float = 0.0, run_handle: str | None = None, junit_xml: str | None = None) -> JsonObject:
-    """Run a plan to its end and answer with the report, for this working directory.
-
-    The command's whole contribution is which configuration the run is bound to:
-    an operator at a shell means the project they are standing in, and the MCP
-    tools mean the one their server was started on. What a run then is lives in
-    `reactorrun.py`, where both frontends read it from.
-
-    The one thing owned here rather than there is the refusal that comes before
-    a configuration exists. A bench with no config, or one bound to another
-    workspace, is answered by this command as a document and by a CI job as a
-    red run, so `--junit-xml` leaves the same artifact for it that it leaves for
-    a plan refused at preflight. Below this line the run has a configuration and
-    `run_plan` writes its own.
-    """
+    """Run the plan to completion and return its report. Success also requires a usable written report."""
     try:
         config = load_authoritative_config(Path.cwd())
     except ConfigError as error:
@@ -3547,16 +2581,7 @@ def run_test_reactor(test_config_path: str | None = None, *, wait_s: float = 0.0
 
 
 def opened_flash_interlocks(config: AgenticHILConfig) -> list[str]:
-    """The flash interlocks a loaded configuration leaves *true*, by dotted path.
-
-    `allow_raw_debugger_commands` and `allow_mass_erase` default false on every
-    generated bench, and either one true refuses `flash_firmware` on that probe:
-    validated flashing and unrestricted debugger access are mutually exclusive.
-    A project profile is the one input `agentic-hil init` honours that can write
-    one true, so `init`'s own summary and next step read this off the file it
-    wrote rather than repeating "the two that are false so that flashing works"
-    on a bench where the profile opened one and flashing is therefore disabled
-    (review round 2, finding 1)."""
+    """Return the dotted paths of flash interlocks enabled in the loaded configuration."""
     return sorted(
         f"debuggers.{name}.permissions.{flag}"
         for name, entry in config.debuggers.items()
@@ -3566,15 +2591,7 @@ def opened_flash_interlocks(config: AgenticHILConfig) -> list[str]:
 
 
 def _init_granted_clause(narrowed: list[str], opened_interlocks: list[str]) -> str:
-    """The permission sentence `init`'s summary carries, told off the written file.
-
-    Three shapes, because three things can be true of the file this command just
-    wrote. Both interlocks false is the ordinary bench and reads as it always
-    has. A profile that opened one is named explicitly, `allow_mass_erase` above
-    all, together with the fact that flashing is disabled on that probe while it
-    stands -- the one thing the fixed sentence got backwards. A narrowing the
-    profile made is appended to whichever of those two the interlocks produced,
-    since a profile can both open an interlock and close something else."""
+    """Read the permission summary from the configuration actually written."""
     if opened_interlocks:
         # "probe" counts distinct debuggers, "interlock" counts flags: both
         # interlocks can be open on one probe, so the two do not pluralise
@@ -3652,14 +2669,7 @@ def init_next_steps(available_com_ports: JsonObject, config_path: Path, *, narro
         "turning one on costs you flashing and buys nothing.",
         "If multiple debug probes are connected, give each debuggers entry the full unique id of its own probe; run `agentic-hil debugger-probes` to list them (on an OpenOCD bench the ids come from this host's USB serial inventory, which reaches an ST-Link and no other adapter: for one of those, read the serial off the probe). Test-reactor plan steps then address a board by its name; the MCP tools require exactly one configured probe.",
     ])
-    # A port the file binds is confirmed rather than asked for, and is not named
-    # again among the others. The file `init` wrote on a stock Ubuntu bound
-    # `com_ports.dut_uart` to the debugger's `/dev/serial/by-id/` path, and this
-    # step went on to ask for the DUT UART to be added (#549). The inventory lists
-    # that port by its kernel name with the stable path beside it, so either one
-    # is the bound port, by the test the port's identity check finds it with
-    # (`comports.port_names_device`). Nothing here says a bound device is
-    # present: the file names it, and the inventory may not list it.
+    # Confirm an existing port binding without asking the operator to choose it again.
     bound = {name: device for name, device in (bound_com_ports or {}).items() if device}
     confirmed = "".join(f"com_ports.{name} is bound to {device}. " for name, device in bound.items())
     if available_com_ports.get("ok"):
@@ -3684,13 +2694,7 @@ def init_next_steps(available_com_ports: JsonObject, config_path: Path, *, narro
         else:
             next_steps.append(f"{confirmed}No host COM ports detected. Connect USB serial hardware and run: agentic-hil com-ports")
     else:
-        # The item that says the listing failed also says how, with the error
-        # whole: the discovery carries it as `backend_error`, and neither the init
-        # nor the setup screen prints `available_com_ports`. An OS error raised
-        # while listing means pyserial was imported, so what to do follows the
-        # causes that result names; only a pyserial that could not be imported is
-        # sent to its installation. A Windows error is the system's own sentence
-        # and brings its own full stop.
+        # Carry the listing error into the matching next step.
         error = str(available_com_ports.get("backend_error") or "")
         failed = f"COM port discovery failed: {error}" if error else "COM port discovery failed"
         stop = "" if failed.endswith(".") else "."
@@ -3710,14 +2714,7 @@ def init_next_steps(available_com_ports: JsonObject, config_path: Path, *, narro
 
 
 def _printed_document(text: str) -> int:
-    """Print one document to stdout and answer with the exit code, nothing else.
-
-    The three commands that print a document (`schema`, `test-schema`,
-    `mcp-config`) are the ones a shell redirects into a file, so what they write
-    has to be one parseable document and the verdict has to travel as the exit
-    code alone. A result returned here would be printed after the document by
-    the entrypoint, in whichever spelling the reader asked for.
-    """
+    """Write a document to stdout and return its command exit code."""
     sys.stdout.write(text)
     if not text.endswith("\n"):
         sys.stdout.write("\n")
@@ -3725,14 +2722,7 @@ def _printed_document(text: str) -> int:
 
 
 def schema(output: str | None = None, force: bool = False) -> JsonObject | int:
-    """The bundled configuration schema, written to a file or printed as it is.
-
-    Without `--output` the document is the whole of stdout and the answer is the
-    exit code: a result printed after it made `agentic-hil schema >
-    agentic-hil.schema.json` a file that does not load, because the redirect
-    captured the schema and then `OK.` (or `{"ok": true}` under `--json`), and
-    the exit code said 0 over both (#504).
-    """
+    """Write the bundled configuration schema unchanged."""
     text = config_schema_text()
     if output is None:
         return _printed_document(text)
@@ -3760,37 +2750,10 @@ test_schema.__test__ = False  # type: ignore[attr-defined] - keep pytest from co
 
 
 def check_plan(plans: list[str], *, strict: bool = False) -> JsonObject:
-    """Load each plan through the reactor's own loader and report whether it holds.
+    """Validate plans through the reactor's loader.
 
-    The board-free CI job's one job is to establish that every plan in the
-    repository is one the reactor can load, and a schema-only reader cannot: it
-    ignores `x-since-version`, so a plan using a key from a later plan version
-    passes it and is then refused on the bench; and `yaml.safe_load` silently
-    collapses the duplicate keys `UniqueKeyLoader` refuses. So this calls
-    `load_test_config`, the same function the reactor loads a plan with, which is
-    the whole of that guarantee: the duplicate-key rejection, the non-finite
-    number rejection, the plan-version supersession and the feature gates, in one
-    place rather than reimplemented in a workflow. It touches no hardware; the
-    workspace is this working directory, which is the checkout that job runs in
-    and the root a plan must stay inside.
-
-    Where this workspace has a configuration, the check goes one step further and
-    says which device names a plan uses that the configuration does not declare.
-    That is the other thing the bench refuses a plan for, it is the same file
-    `workspace_root` is already read from, and a plan naming `dut_uart2` where
-    the bench has `dut_uart` used to pass here and be refused as
-    `test_config_invalid` at the first step of the run. It is a finding rather
-    than a failure: a repository holds plans for benches other than the one this
-    checkout happens to sit on, and a check that failed on those would be a check
-    people stop running. `--strict` is for the job that does mean this bench.
-
-    Where there is no configuration, nothing is compared and the result says so.
-    A plan is checked for loadability exactly as before, which is what a hosted
-    job with no bench at all can establish.
-
-    A red plan does not stop the ones after it: every plan is reported, so one
-    run names all of them rather than the first to fail, and `ok` is false when
-    any was refused so the command exits nonzero.
+    With no configuration, check plan structure. With --strict, fail for an
+    unreadable configuration or a plan that names undeclared devices.
     """
     work_dir = str(Path.cwd())
     config, configuration = _plan_check_configuration(work_dir)
@@ -3806,23 +2769,12 @@ def check_plan(plans: list[str], *, strict: bool = False) -> JsonObject:
             missing = [] if config is None else unconfigured_devices(config, loaded)
             if missing:
                 entry["unconfigured_devices"] = missing
-                # The row says what was found on this plan, in its own sentence.
-                # A rendering takes a nested result's opening line from its
-                # summary and falls back to "ok" when it has none, so the plan
-                # the whole run failed on was introduced by the word `ok` with
-                # the finding filed underneath it as one more field (#467). The
-                # sentence is the same in both modes, because the finding is a
-                # fact about the plan and only the verdict is about `--strict`.
+                # Give each path its own loader result before summarizing the whole command.
                 entry["summary"] = f"Loads, and names {len(missing)} device(s) this workspace's configuration does not declare: {', '.join(missing)}."
             checked.append(entry)
     refused = [entry["plan"] for entry in checked if not entry["ok"]]
     findings = [entry for entry in checked if entry.get("unconfigured_devices")]
-    # A present-but-broken configuration is not the no-configuration case. Strict
-    # mode is the preflight for this bench, and it cannot compare a plan's device
-    # names against a file it could not read: a malformed, unreadable, noncanonical
-    # or wrong-workspace configuration leaves the comparison undone, so under
-    # --strict it fails the command rather than reporting that every plan loads and
-    # exiting 0 over the check the caller asked for (round 1, finding 2).
+    # A broken configuration cannot validate device bindings. Report it separately from no configuration.
     config_unreadable = _configuration_unreadable(configuration)
     ok = not refused and not (strict and findings) and not (strict and config_unreadable)
     return {
@@ -3836,20 +2788,7 @@ def check_plan(plans: list[str], *, strict: bool = False) -> JsonObject:
 
 
 def _plan_check_configuration(work_dir: str) -> tuple[AgenticHILConfig | None, JsonObject]:
-    """This workspace's configuration and what to say about having it, or not.
-
-    Not having one is an ordinary answer here rather than a refusal: this command
-    is the check a job runs before a bench is involved, and it was specified to
-    need no configuration. So `config_file_not_found` is reported as the reason
-    the device names were not compared, and the plans are still checked.
-
-    A configuration that is present but will not load is a different fact: it is a
-    bench whose file is malformed, unreadable, noncanonical or bound to another
-    workspace, not a workspace with no bench. The comparison still cannot happen,
-    but the reason is not "there is nothing to compare against", and `check_plan`
-    treats it as a failure under --strict rather than as the tolerated
-    no-configuration case (round 1, finding 2).
-    """
+    """Distinguish a missing configuration from a present configuration that could not load."""
     try:
         config = load_authoritative_config(Path(work_dir))
     except ConfigError as error:
@@ -3877,27 +2816,12 @@ def _plan_check_configuration(work_dir: str) -> tuple[AgenticHILConfig | None, J
 
 
 def _configuration_unreadable(configuration: JsonObject) -> bool:
-    """Whether a configuration is present but could not be loaded.
-
-    True for every configuration-loading failure except `config_file_not_found`,
-    which is the one this command tolerates as the board-free case with no bench
-    at all. A malformed, unreadable, noncanonical or wrong-workspace file is
-    a bench whose configuration is broken, and strict plan checking fails on it
-    (round 1, finding 2).
-    """
+    """Whether a configuration is present and unusable."""
     return not configuration.get("ok", False) and configuration.get("error_type") != "config_file_not_found"
 
 
 def _check_plan_summary(checked: list[JsonObject], refused: list[object], findings: list[JsonObject], configuration: JsonObject, *, strict: bool) -> str:
-    """The one sentence the run is read by, headed by its own outcome when it failed.
-
-    A strict run that exits 1 used to open `All 1 test plan(s) load through the
-    reactor's loader, ...` and put the only nonzero signal in a subordinate
-    clause at the end, so the rendering of a failed preflight read as a pass
-    (#467). Every strict failure is now headed `Failed:` and names the count it
-    failed on first; the informational run, which exits 0 and is telling the
-    reader about plans written for another bench, keeps the heading it had.
-    """
+    """Summarize what the loader found for this plan."""
     if refused:
         return f"{len(refused)} of {len(checked)} test plan(s) would be refused by the reactor: {', '.join(str(name) for name in refused)}."
     if strict and _configuration_unreadable(configuration):
@@ -4034,22 +2958,7 @@ def _protected_write_globs(config_path: Path, state_root: Path) -> list[str]:
 
 
 def _claude_code_deny_patterns(config_path: Path, state_root: Path) -> list[str]:
-    """The same two trees, written the way Claude Code actually resolves a path.
-
-    Two things are observed rather than assumed here, both from
-    https://code.claude.com/docs/en/permissions:
-
-    `Edit` is the only file form that is consulted. "Claude Code checks file
-    permissions against `Edit(path)` and `Read(path)` rules only"; a `Write(...)`
-    path rule "is accepted but never consulted", and warned about at every start.
-    One `Edit` rule covers every file-editing tool, so it needs no twin.
-
-    A pattern needs two leading slashes to mean an absolute path. One leading
-    slash "anchors at the settings source, not the filesystem root", and these
-    rules go into user settings, where that source is `~/.claude`. Windows paths
-    are normalised to POSIX form before matching, so `C:\\Users\\alice` matches
-    as `/c/Users/alice`.
-    """
+    """Spell absolute rules in the form Claude Code resolves, including Windows drives."""
     return [f"/{_posix_filesystem_path(path)}/**" for path in (config_path.parent, state_root)]
 
 
@@ -4064,24 +2973,7 @@ def _posix_filesystem_path(path: PurePath) -> str:
 
 
 def _superseded_claude_code_deny_rules(config_path: Path, state_root: Path) -> set[str]:
-    """What earlier releases wrote for *these* trees and this one has to take back.
-
-    Earlier releases built both rules straight from the absolute path: a
-    `Write(...)` that Claude Code never consults, and an `Edit(...)` whose single
-    leading slash anchored it under `~/.claude` instead of at the filesystem root.
-    The first is loud (a yellow warning at every start) and the
-    second is silent, which is worse: it reads as protection and is not.
-
-    Identifying them needs no heuristic. The globs are derived from this
-    project's config path and state root, so a rule is ours exactly when its text
-    is one of these few strings. An operator's own `Write(...)` or `Edit(...)`
-    rule names some other path and is therefore never one of them.
-
-    Both are replaced in the same run, which is what makes taking them back safe
-    here and what `_abandoned_claude_code_deny_rule` cannot assume: it answers
-    for trees no configuration names any more, where there is nothing to write
-    back.
-    """
+    """Recognize earlier rules for the same protected trees so they can be replaced."""
     return {f"{form}({glob})" for form in ("Edit", "Write") for glob in _protected_write_globs(config_path, state_root)}
 
 
@@ -4110,32 +3002,7 @@ def _deny_tree_key(tree: str) -> str:
 
 
 def _tool_written_deny_tree(rule: str) -> str | None:
-    """The tree a deny rule protects, when the rule is one this tool wrote.
-
-    Provenance without a marker. A Claude Code deny rule is a bare string in a
-    file another program owns, with nowhere to carry a comment or a version, so
-    what identifies ours is where it points: `Edit(<tree>/**)` (or the superseded
-    `Write` form) for a `<tree>` at or under one of the per-user roots this tool
-    creates for itself. Nothing but Agentic HIL puts a directory there, so a rule
-    about one is Agentic HIL's own, whichever release wrote it and whichever
-    `state_root` the configuration named at the time. That is the whole of the
-    claim: an operator's rule about their own repository, their own home, or a
-    directory that merely reads like ours (`~/work/agentic-hil`) is not under any
-    of those roots and is not ours.
-
-    The shape has to match too. `/**` is the only suffix this tool has ever
-    written, so `Edit(<state_root>)` and `Write(<config directory>/*.yaml)` stay
-    the operator's even inside our own roots, which is what #201's pinned test
-    asks for. A pattern that navigates back out of the tree it starts in is not
-    one of ours either, whatever it starts with.
-
-    A tree outside those roots (a config location `AGENTIC_HIL_CONFIG` names, a
-    `state_root` an operator put on another volume) is never claimed. That half
-    still needs the exact text of the current configuration, and a rule for a
-    location like that which the configuration has since left stays behind: it
-    cannot be told from the operator's own rule for the same directory, and the
-    invariant that this never removes an operator's rule outranks the tidying.
-    """
+    """Return the protected tree for a recognized managed rule."""
     match = _DENIED_TREE.match(rule)
     if match is None or ".." in match.group("tree").split("/"):
         return None
@@ -4145,39 +3012,7 @@ def _tool_written_deny_tree(rule: str) -> str | None:
 
 
 def _protected_trees_still_wanted(config_path: Path, state_root: Path) -> set[str] | None:
-    """Every tree a configuration of this user's still asks to have denied.
-
-    The pair this run was given is only part of the answer. `init --agent` runs
-    per project and writes a rule for that project's own configuration directory,
-    so the rules of every other project this user set up sit in the same deny
-    list; reading the set as "this run's two trees" would make each project's
-    setup take back the previous project's protection.
-
-    `None` means the answer could not be established, and then nothing is taken
-    back at all. One unreadable project configuration is not a reason to drop
-    another project's rule.
-
-    Which configurations this user has is the projects directory plus
-    `_recorded_external_configurations`, and it takes both. A project bound by
-    `AGENTIC_HIL_CONFIG` keeps its configuration wherever the operator put it, so
-    the walk below never comes across it, and before that record existed a
-    `state_root` of its own inside this tool's roots was read here as a tree
-    nobody names any more: another project's setup took that rule back while the
-    bench still wanted it, and the bench's own next `init --agent` wrote it
-    again (#246).
-
-    A recorded configuration that will not read refuses rather than guesses,
-    exactly as an unreadable one in the projects directory does. From here "the
-    operator decommissioned that bench" and "the volume its configuration lives
-    on is not mounted this morning" are the same absence, and only one of them
-    means the bench has stopped wanting its rule. So the answer stays incomplete,
-    which costs stale rules and no protection; `agentic-hil uninstall` is what
-    takes the record back with the rules it explains.
-
-    This run's own configuration is skipped where the record names it. Its two
-    trees are in the answer from the arguments already, so reading the file again
-    could only make the refresh depend on a read the run does not need.
-    """
+    """Keep rules for trees another project still uses. Keep uncertain rules when its configuration cannot be read."""
     wanted = {config_path.parent, state_root}
     for directory in project_config_directories():
         if not directory.is_dir():
@@ -4216,40 +3051,12 @@ EXTERNAL_PROJECT_RECORD_FILENAME = "external-projects.json"
 
 
 def _external_project_record_candidates() -> tuple[Path, ...]:
-    """Every place this user's record may be, best first.
-
-    Beside each root a project configuration may live under, which is the
-    contract this file has always had, applied to the pair of roots there now
-    are rather than to the platform default alone (#354). The platform default
-    stays first, so on a profile where that root works nothing about this file
-    moves.
-
-    Naming only. Nothing here is created, opened or validated, because most
-    callers are asking whether a record exists rather than where to write one.
-    """
+    """List external-project record locations in preference order."""
     return tuple(root.parent / EXTERNAL_PROJECT_RECORD_FILENAME for root in project_config_directories())
 
 
 def _record_parent_resolves_stably(candidate: Path) -> bool:
-    """Whether this record's parent names the place it resolves to.
-
-    The enforcer's own check, asked as a question instead of a refusal, without a
-    write probe and without creating anything: inside an MSIX AppContainer the
-    parent of an existing record opens, reads and writes exactly as it is named
-    while `resolve` maps it onto the package's private `LocalCache` tree, and every
-    write and removal under it is then refused, the same disagreement
-    `resolve_stable_directory` states for the configuration's own root (#358).
-
-    `uninstall` asks it before it hands a record to `secure_remove_file`, which
-    runs its guarded read through exactly this refusal: a record the migration
-    left beside a virtualized root would abort the whole command there, after the
-    deny rules were already gone, rather than being reported and left where it is.
-
-    `refuse_redirected_parent` rather than a second spelling of the same
-    comparison, since #361 gave that rule a name and one answer on both platforms.
-    A copy here would be free to drift from the refusal it is predicting, which is
-    the whole failure mode this predicts around.
-    """
+    """Check that resolving the record parent leaves its location unchanged."""
     try:
         refuse_redirected_parent(absolute_without_symlinks(candidate))
     except (ConfigError, OSError):
@@ -4258,22 +3065,7 @@ def _record_parent_resolves_stably(candidate: Path) -> bool:
 
 
 def _record_is_safe_write_target(candidate: Path) -> bool:
-    """Whether a write to this record would be created and then accepted.
-
-    Both halves the enforcer applies, in the order a write meets them:
-    `safe_writable_directory` proves this process can create and delete beside
-    the record, and `resolve_stable_directory` proves the parent is the spelling
-    it resolves to, so no later `safe_file_path` refuses it. Resolve-identity
-    alone was not enough, a record on a read-only mount, or under a deny ACE or
-    a filter driver, resolves to itself and still refuses every write, and taking
-    it as the target dead-ended `init` on the sidecar lock beside it before the
-    usable fallback was ever reached (#358).
-
-    Called only for a record that already exists, so the probe lands in a parent
-    that is already there and plants no root of its own; a caller weighing a
-    candidate that is not on disk asks `safe_writable_directory` directly, where
-    building the chain is the point.
-    """
+    """Check that the record location is safe to create and can be found again by readers."""
     try:
         resolve_stable_directory(safe_writable_directory(candidate.parent, field="config_path"), field="config_path")
     except (ConfigError, OSError):
@@ -4282,32 +3074,7 @@ def _record_is_safe_write_target(candidate: Path) -> bool:
 
 
 def _external_project_record_path() -> Path:
-    """Where this user's record is, or where it would go.
-
-    The candidate walk and the existing-file-first rule `project_config_path`
-    has, for the same reason: a record that had to be written beside the
-    fallback root is this user's record, and a reader answering with the empty
-    spelling beside the other root would read the projects it names as projects
-    nobody has, which is the whole of #246. Where none exists the answer is
-    beside the platform default, exactly as before.
-
-    One record wins outright rather than two being merged, and it is the one the
-    preference order reaches first. That is what keeps this and
-    `_external_project_record_target` naming the same file: a writer appending
-    beside the second root would add an entry no reader here ever answers with.
-
-    An existing record a write will not land in is the one exception, and it is
-    the same one the target has (#358). A record beside a virtualized root, or on
-    a read-only mount, reads fine, the spelling it was opened by still reaches
-    its bytes, but no write lands in it, so once a run has had to migrate off it
-    the file every writer targets is the safe one beside the next root. The reader
-    answers with the same file: the first existing record a write would be
-    accepted at wins, and only where none is left standing does an existing but
-    unwritable record answer, so the projects it names stay visible until a write
-    carries them across. The entries such an unwritable record still holds are not
-    lost by that choice, `_recorded_external_configurations` unions them in from
-    every earlier source, not only from the one file named here.
-    """
+    """Find the existing external-project record or the location available for a new one."""
     candidates = _external_project_record_candidates()
     for candidate in candidates:
         with suppress(OSError):
@@ -4321,37 +3088,7 @@ def _external_project_record_path() -> Path:
 
 
 def _external_project_record_target() -> Path:
-    """Where a record write goes, with the root it needs created.
-
-    `authoritative_config_target` for this file, and for the profile that made
-    it necessary: inside an MSIX AppContainer the platform default is
-    virtualized, every write under it is refused by the enforcer's
-    resolve-identity check, and `init --agent` for an `AGENTIC_HIL_CONFIG`-bound
-    project could then not record the project whose rules it was about to write.
-    It wrote none, which is the refusal by design, and the whole command failed
-    with no way round it but the one lever a stranger never finds (#358).
-
-    Two passes, and the order between them is the whole of it, exactly as it is
-    for the configuration's own target: an existing record wins over a root that
-    could be created now, because the file that is in force is the one a new
-    entry belongs in and a second record beside the other root would be read by
-    nothing.
-
-    An existing record still has to be one a write will actually land in, which
-    the plain "first that exists" rule never asked. Inside an MSIX AppContainer an
-    `%APPDATA%\\agentic-hil\\external-projects.json` an unpackaged host left resolves
-    into the package's private tree, and returning it here dead-ended the very
-    `init --agent` the fallback root exists for: `_project_mutation_paths` locked
-    it, and the lock's `safe_file_path` refused the redirected parent before the
-    safe candidate was ever reached (#358). So the existing-file pass takes only a
-    record a write will be created and accepted at, the full `safe_writable_directory`
-    plus `resolve_stable_directory` check, so a read-only mount or a deny ACE is
-    turned down here rather than at the lock too, and the second pass reaches the
-    first such location that could be created now. The entries of an unsafe record
-    passed over here are not dropped: `_record_external_configuration` writes the
-    union `_recorded_external_configurations` reads from every earlier source,
-    which is where they migrate to.
-    """
+    """Choose a safe record destination and the root needed to create it."""
     candidates = _external_project_record_candidates()
     for candidate in candidates:
         with suppress(OSError):
@@ -4369,20 +3106,7 @@ def _external_project_record_target() -> Path:
 
 
 def _external_project_record_mutation_path() -> Path:
-    """The record file this run's rollback has to cover.
-
-    The write target rather than the reader's answer, because the two differ on
-    exactly the profile the walk exists for: with no record anywhere yet the
-    reader names the platform default while the write lands beside the fallback
-    root, and a rollback that snapshotted the first would report the project's
-    changes taken back with the new entry still standing, which is the failure
-    `_project_mutation_paths` already describes for this file.
-
-    A profile with no usable root at all falls back to naming the reader's
-    answer. The record write is going to be refused there whatever this says,
-    and refusing the whole run here, before a single lock is taken, would take
-    that refusal away from the step that can explain it.
-    """
+    """Find the record path that setup must snapshot for rollback."""
     try:
         return _external_project_record_target()
     except ConfigError:
@@ -4390,18 +3114,7 @@ def _external_project_record_mutation_path() -> Path:
 
 
 def _configuration_the_projects_walk_finds(config_path: Path) -> bool:
-    """Whether walking the projects directory comes across this configuration.
-
-    `project_config_path` builds every discovered configuration as
-    `<projects>/<name>-<digest>/config.yaml`, and that shape is exactly what
-    `_visible_project_configurations` looks for, so the question is whether this
-    file has it. `AGENTIC_HIL_CONFIG` may well name a file inside that directory,
-    and one that is there needs no record of its own.
-
-    Answering "yes" wrongly would leave a project unrecorded, which is the defect
-    itself, so a spelling that reaches the same directory some other way answers
-    "no" and costs one entry in the record that the walk also finds.
-    """
+    """Check whether the projects directory already accounts for this configuration."""
     candidate = absolute_without_symlinks(config_path)
     if candidate.name != PROJECT_CONFIG_FILENAME:
         return False
@@ -4410,37 +3123,7 @@ def _configuration_the_projects_walk_finds(config_path: Path) -> bool:
 
 
 def _external_project_record_read_sources() -> list[Path]:
-    """Every existing record whose entries a reader has to account for.
-
-    Both roots' records, whichever of them exist, because a project can end up
-    named on one and not the other and only their union names them all. The
-    migration in `_record_external_configuration` writes the combined set beside a
-    usable root when the default it read from is unsafe, and deliberately leaves
-    that default in place, so the same profile then carries both files at once.
-
-    Stopping at the first safe record dropped projects across the reverse of the
-    transition the migration supports. A default an unpackaged host left,
-    virtualized under a package, takes the new entries into the fallback beside it
-    while the default stays unsafe and unread-past; the moment an unpackaged host
-    reads the same profile the default is writable again, so a walk that stopped
-    there surfaced the stale default alone and lost every project only the
-    fallback names. A later refresh then reads those projects as ones nothing on
-    disk still asks for and takes their rules back (#358, the #246 failure the
-    record exists to prevent).
-
-    Reading both is safe in the other direction too. Every entry in either file is
-    a project this tool recorded, under the same owner-only config root the
-    project configurations live under, so unioning them keeps a live rule and at
-    worst leaves a stale one standing, the trade every reader of these records
-    already makes, and the one #358 chooses over dropping a rule a bench still
-    wants. Which single file a write lands in, and which one a read answers with,
-    is still one file and still the first safe one; that is
-    `_external_project_record_target` and `_external_project_record_path`, not
-    this.
-
-    Existing files only, and no candidate that is not on disk is probed, so this
-    plants no root on a profile whose whole configuration lives somewhere else.
-    """
+    """Read alternate locations as well so older records remain visible when the preferred path changes."""
     sources: list[Path] = []
     for candidate in _external_project_record_candidates():
         is_file = False
@@ -4452,20 +3135,7 @@ def _external_project_record_read_sources() -> list[Path]:
 
 
 def _read_record_entries(path: Path) -> list[Path] | None:
-    """The absolute configurations one record names, or None if it is not ours.
-
-    `None` means the file is there and is not the record this tool writes
-    (unreadable, not JSON, the wrong shape, or an entry this writer never
-    produces), and every caller treats that as an answer it could not establish
-    rather than as an empty one. A relative entry is that same case: this writes
-    absolute paths only, and resolving one against whatever directory the process
-    happens to stand in would invent a tree. An absent file is the empty answer.
-
-    A plain read rather than `secure_optional_read_text`, which builds the
-    directory chain it reads through. This is asked on profiles whose whole
-    configuration lives somewhere else, and a question about a record must not
-    plant the root it would have lived under.
-    """
+    """Read the absolute configuration paths in a managed record. Return None if the record is unrecognized."""
     entries, _ = _read_record(path)
     return entries
 
@@ -4517,25 +3187,7 @@ def _unreadable_record_source() -> tuple[Path, str] | None:
 
 
 def _recorded_external_configurations() -> list[Path] | None:
-    """Every configuration rules were written for that the projects walk misses.
-
-    `init --agent` for a project bound by `AGENTIC_HIL_CONFIG` derives its rules
-    from a configuration outside the projects directory, and without this nothing
-    on disk would say that project exists. The entries the walk does find are
-    dropped here, so this answers only what the walk cannot, and a configuration
-    the operator later moved under the projects directory is read from there
-    rather than from a record of where it used to be.
-
-    The union across `_external_project_record_read_sources`, so an entry either
-    coexisting record holds and the other has not yet been given is still named,
-    the same `None`-on-unreadable caution applied per source, because a record
-    that might name a project and cannot be read is a reason to establish nothing
-    rather than to drop what it holds.
-
-    Nothing is trusted out of these files beyond which configurations to go and
-    read, and they live under the same owner-only config root the project
-    configurations themselves do, so they open no door that directory did not.
-    """
+    """Collect protected configurations outside the projects directory walk."""
     merged: dict[str, Path] = {}
     for source in _external_project_record_read_sources():
         entries = _read_record_entries(source)
@@ -4547,17 +3199,7 @@ def _recorded_external_configurations() -> list[Path] | None:
 
 
 def _record_holds(path: Path, configurations: list[str]) -> bool:
-    """Whether this record already names exactly these configurations.
-
-    The convergence check the synchronization below asks before it writes: with
-    the union read across every source, a target already carrying all of it has
-    nothing left to reconcile and is left untouched, so a run rewrites the record
-    only when the two coexisting files actually disagree. A file that will not
-    read as this tool's own answers "no", which for a project already recorded
-    elsewhere is harmless, the write it would provoke is swallowed as a best
-    effort, and never reached for one that is not, because that project is not in
-    the union a target could already hold.
-    """
+    """Whether a record already names exactly these configurations."""
     entries = _read_record_entries(path)
     if entries is None:
         return False
@@ -4565,36 +3207,7 @@ def _record_holds(path: Path, configurations: list[str]) -> bool:
 
 
 def _record_external_configuration(config_path: Path) -> JsonObject | None:
-    """Record that rules were written for a configuration the walk cannot find.
-
-    `None` when the record names it afterwards, and a refusal payload when it
-    does not, in which case the caller writes no rule either: a rule this tool
-    can recognise and then reads as nobody's is worse than no rule, and the
-    operator gets the refusal instead of a bench that quietly loses its
-    protection the next time another project is set up.
-
-    An existing record that will not read is left exactly as it is, for the same
-    reason `_load_json_object`'s callers leave a settings file they cannot parse:
-    replacing it would throw away whichever projects it does name.
-
-    Recording is a separate act from writing the rules, and it happens first, so
-    a rule is never written for a project this cannot vouch for. The other order
-    would be a record naming a project whose rules were then refused, which costs
-    nothing at all, since a recorded configuration only ever keeps rules standing.
-
-    The write is also where the coexisting records converge. The union read
-    across both roots is written to the single target, so a migration that left
-    the default in place and a later run reading from an unpackaged host, the
-    reverse transition, settle onto one file that names every project rather than
-    two that each name half. For a project already recorded the write is owed only
-    by that divergence: where the target already holds the union nothing is
-    written, and where it cannot be written the run does not fail, because the
-    project's rule is accounted for by the record that already reads and
-    `_recorded_external_configurations` keeps reading the union until a later run
-    can heal it. A project not yet recorded still fails hard if it cannot be
-    written, exactly as before, so no rule is written for a project this cannot
-    vouch for.
-    """
+    """Record protection for a configuration outside the projects walk. Reconcile older records under lock."""
     path = _external_project_record_path()
     recorded = _recorded_external_configurations()
     if recorded is None:
@@ -4628,14 +3241,7 @@ def _record_external_configuration(config_path: Path) -> JsonObject | None:
         secure_atomic_write_text(path, json.dumps(document, indent=2) + "\n")
     except (OSError, ConfigError) as error:
         if already:
-            # Only the coexisting records were being reconciled; this project is
-            # already named on a record that reads, so its rule stands whether or
-            # not the union could be synchronized onto the target. A target that
-            # refuses the write, or a profile with no usable root at all, leaves
-            # that reconciliation for a later run rather than failing the whole
-            # setup over a write this project does not need, the dead end #358
-            # removed. `_recorded_external_configurations` reads the divergence
-            # across every source until then, so nothing goes missing.
+            # Preserve this project's record while reconciling the entries from alternate paths.
             return None
         return {
             "ok": False,
@@ -4648,19 +3254,7 @@ def _record_external_configuration(config_path: Path) -> JsonObject | None:
 
 
 def _configured_state_root(config_path: Path) -> Path | None:
-    """The `state_root` one project's configuration names, or None if unreadable.
-
-    A plain read rather than `load_config`: this needs one string out of a file
-    that belongs to another project, and a full load would refuse that file for
-    reasons which have nothing to do with the question (a probe that is not
-    attached, a workspace that has moved, a permission shape from another
-    release). Normalised the way the loader normalises it, so the answer is the
-    text the rule for that project was written from.
-
-    Nothing is trusted out of this file. Its only effect is to *keep* a deny
-    rule, so a document that lies about its state root buys whoever wrote it a
-    rule that stays.
-    """
+    """Return the state root named by a readable project configuration."""
     try:
         document = yaml.safe_load(config_path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, yaml.YAMLError):
@@ -4679,14 +3273,7 @@ def _configured_state_root(config_path: Path) -> Path | None:
 
 
 def _abandoned_claude_code_deny_rule(rule: str, wanted: set[str] | None) -> bool:
-    """A rule this tool wrote for a tree no configuration of this user's names.
-
-    It denies writes on a tree the bench has left, which is inert where the tree
-    is merely unused and confusing where it has been deleted; #206 was reported
-    from an uninstall that left two of them pointing at directories that were
-    gone. Removing one takes protection off nothing: what it covered is either
-    not this bench's any more, or not there.
-    """
+    """Find a managed deny rule no remaining configuration needs."""
     if wanted is None:
         return False
     tree = _tool_written_deny_tree(rule)
@@ -4697,74 +3284,13 @@ _OPENCODE_UNRESTRICTED = "Agentic HIL writes no write restriction for opencode; 
 
 
 def _stale_opencode_deny_patterns(config_path: Path, state_root: Path) -> set[str]:
-    """The absolute `permission.edit` patterns earlier releases wrote.
-
-    They match nothing at all. opencode compares that key against the
-    worktree-relative path, established from its source rather than from its
-    documentation, which does not say: `write.ts`, `edit.ts` and
-    `apply_patch.ts` ask with `patterns: [path.relative(instance.worktree,
-    filepath)]`, `evaluate` in `permission/index.ts` matches the configured
-    pattern against that subject, and `Wildcard.match` anchors it `^...$`. Both
-    trees are required to live outside the workspace, so the subject always reads
-    `../../.config/agentic-hil/...` and nothing absolute can equal it.
-
-    They are taken back rather than corrected, because Agentic HIL no longer
-    writes a restriction for this host at all. See `restrict_agent_write_access`.
-    A rule that reads as protection and is not is worse than none, which is the
-    same silent failure over again.
-
-    Identifying them needs the same argument as
-    `_superseded_claude_code_deny_rules`: the text is derived from this project's
-    own paths, so an operator's own pattern is never one of them, and one of ours
-    they have since set to something other than `deny` is theirs now and stays.
-
-    The namespace recognition #206 added for Claude Code is deliberately not
-    repeated here. There it takes back a live denial on a tree the bench has
-    left; here every absolute pattern matches nothing whatever tree it names, so
-    one for an abandoned tree denies exactly as little as one for the current
-    tree, and reaching further into a file this tool no longer writes to would
-    buy that nothing.
-    """
+    """Find older absolute edit patterns that can safely be replaced."""
     return set(_protected_write_globs(config_path, state_root))
 
 
 def restrict_agent_write_access(agent_id: str, config_path: Path, state_root: Path) -> JsonObject:
-    """Ask the agent CLI to refuse its own write tools on the policy files.
-
-    Installation and use need opposite things: setup must be able to create the
-    authoritative config, and afterwards nothing but the operator may change it.
-    So this runs last, and it constrains the agent's file tools rather than a
-    path: a path rule would also cover `agentic-hil mcp-stdio`, which has to
-    keep reading the very file being protected.
-
-    It is a lock on the front door, not a wall. A shell can still write the file,
-    which is why SECURITY.md asks for a separate identity where that matters.
-
-    Which rule form a host actually evaluates is read out of that host's own
-    documentation rather than expected. See `_claude_code_deny_patterns`.
-
-    It refreshes rather than only adds. Every run takes back the rules this tool
-    wrote that no configuration of this user's still asks for, so a `state_root`
-    an operator moved away from, and a project that was uninstalled, stop leaving
-    a denial behind on a tree nothing uses. Which rules are this tool's own is
-    `_tool_written_deny_tree`, and which are still wanted is
-    `_protected_trees_still_wanted`; between them the operator's own rules are
-    never touched, and neither is another project's.
-
-    That second question is answered out of the configurations this user has, so
-    a project whose configuration `AGENTIC_HIL_CONFIG` binds outside the projects
-    directory is written down before its rules are, in
-    `_record_external_configuration`. Nothing else on disk would say that project
-    is there, and a later run that could not see it read its `state_root` as a
-    tree nobody names any more (#246).
-
-    Only claude-code gets a rule written. On opencode the operator decides for
-    themselves, and nothing is written on their behalf: its permission model
-    hands the decision to whoever answers the prompt anyway. One "always" adds a
-    session `allow` for pattern `*`, which `evaluate` reads after the configured
-    ruleset and which therefore outranks any denial written here. A rule that a
-    single click removes is not a lock, and offering it as one would say
-    something about this bench that is not true. Codex needs nothing.
+    """Protect config and state from agent writes while preserving user settings and rules other projects still
+    need.
     """
     path = _agent_permission_config_path(agent_id)
     if path is None:
@@ -4837,11 +3363,7 @@ def restrict_agent_write_access(agent_id: str, config_path: Path, state_root: Pa
 
 
 def register_agent_mcp(agent: str | None = None, force: bool = False, *, command: str | None = None, _locked: bool = False) -> JsonObject:
-    """Register the agentic-hil MCP server for `agent` in that agent's USER-level
-    config, outside the firmware repo. The repo is untrusted under the policy
-    boundary, so the MCP registration must not live in it. The pinned, trusted
-    absolute launcher path is stored deliberately; the client still launches the
-    server in the project directory, where it discovers its authoritative config."""
+    """Register the user-level MCP server for the selected agent."""
     requested = agent or "claude-code"
     resolved = resolve_skill_agent(requested)
     agent_id = resolved.id if resolved else normalize_agent(requested)
@@ -4872,23 +3394,7 @@ def _parse_toml(text: str) -> tuple[dict | None, str | None]:
 
 
 def _existing_command_field(entry: object) -> JsonObject:
-    """What the entry already in the file runs, for a conflict to report.
-
-    The refusal names the file, and the file alone does not settle the question
-    the operator has to answer: whether this is the wrapper they wrote
-    themselves, an entry an older release wrote whose path has since moved, or
-    something they have never seen. The configured command settles it, and it is
-    their own data read back to them, so the refusal carries it instead of
-    sending them to parse their agent config by hand. It changes nothing about
-    the refusal: the entry belongs to the operator whatever it runs, and naming
-    it is reporting, not a step towards editing it.
-
-    Only the two shapes an agent config keeps a command in, a string and the
-    list opencode stores, and the list exactly as stored. Any other shape is
-    left out rather than quoted back: a TOML table admits values (a date, a
-    nested table) that would not survive being written into a JSON result, and a
-    value this code cannot recognise is not one it can name as the command.
-    """
+    """Describe an existing launch command when its registration conflicts with ours."""
     configured = entry.get("command") if isinstance(entry, dict) else None
     if isinstance(configured, str) or (isinstance(configured, list) and all(isinstance(item, str) for item in configured)):
         return {"existing_command": configured}
@@ -4940,19 +3446,7 @@ def _register_codex_mcp(command: str, force: bool) -> JsonObject:
 
 
 def _replaceable_agentic_hil_command(configured: object) -> bool:
-    """Whether a stale absolute command can be attributed to this installation.
-
-    A JSON agent config carries no managed marker, so shape alone cannot tell our
-    own earlier entry from one an operator wrote. A workspace-local command is
-    replaceable by definition, and anything else must pass the same trust check
-    as a new command. An operator's own absolute path satisfies neither and is
-    reported as a conflict instead of being silently repointed.
-
-    Run from home or above it there is no workspace (`_workspace_boundary`), so
-    nothing is workspace-local and the trust check decides alone. Reading every
-    path under home as workspace-local there would hand an entry an operator
-    installed system-wide to whatever this run found.
-    """
+    """Recognize a stale launcher owned by this installation before replacing it."""
     if not isinstance(configured, str):
         return False
     path = Path(configured).expanduser()
@@ -5059,17 +3553,7 @@ MCP_CONFIG_WRITERS: dict[str, Callable[[str, bool], JsonObject]] = {
 
 
 def _load_json_object(path: Path) -> dict | None:
-    """{} when missing, the parsed mapping when valid, None when the file exists
-    but is not a JSON object (so callers never clobber unparseable config).
-
-    Bytes that are not UTF-8 are the same "not a JSON object" as bytes that
-    parse to something else: no caller here can act on either, and every caller
-    already treats None as a `config_invalid`/`agent_permissions_unreadable`
-    refusal that leaves the file untouched. Caught once, here, rather than
-    separately in each caller that reaches this: a caller that forgot to catch
-    it would otherwise let the decode error out as an internal error instead of
-    that structured refusal.
-    """
+    """Return an empty mapping for a missing file and None for an unreadable or malformed one."""
     try:
         text = secure_optional_read_text(path)
     except UnicodeDecodeError:
@@ -5136,23 +3620,7 @@ def _doctor_target_support(service: AgenticHILToolService) -> JsonObject:
 
 
 def config_reload(config_path: str | None = None) -> JsonObject:
-    """What a running MCP server's description reload would take from this file.
-
-    The operator's half of `project_config_reload_description`, and it is a
-    check rather than an act, because there is nothing here to act on: a command
-    line loads this file fresh every time it runs and has never had a stale
-    description to replace. The server that has one is the agent host's, in
-    another process, and no command can reach into it.
-
-    What it is for is the moment before that call. An operator who has just
-    written a board into the file wants to know that the file loads, that the
-    entry is where the reload will look for it, and which of their edits the
-    reload will *not* take, and every one of those questions is answered by
-    running the real merge here, against the same load the server performs. The
-    same refusals come out of it too: a file that will not load is refused here
-    with the message the server would give, before an agent is asked to make a
-    call that cannot succeed.
-    """
+    """Preview the description an MCP reload would adopt and identify settings that need a restart."""
     try:
         config = load_cli_authoritative_config(config_path)
     except ConfigError as error:
@@ -5183,16 +3651,7 @@ def config_reload(config_path: str | None = None) -> JsonObject:
 
 
 def _doctor_debugger_scripts(entry: DebuggerConfig) -> JsonObject:
-    """Say what each OpenOCD script field is, rather than what it is not.
-
-    `interface/stlink.cfg` names no file on this host and is not meant to: it is
-    the name OpenOCD resolves against its own script tree. Reported as a missing
-    file it reads as a broken bench, and the first answer an install found for
-    that reading was to fabricate the file under `/tmp` and point the
-    authoritative configuration there. So the report labels the kind, and only a
-    value that claims to be a path on this host is answered with whether it is
-    one.
-    """
+    """Describe the role of each OpenOCD script field."""
     report: JsonObject = {}
     for field, value in (("interface_cfg", entry.interface_cfg), ("target_cfg", entry.target_cfg)):
         kind = openocd_script_kind(value)
@@ -5213,22 +3672,7 @@ def _section_preview(config: AgenticHILConfig, section: str) -> object:
 
 
 def _doctor_state_root(config: AgenticHILConfig) -> JsonObject:
-    """Whether this bench can record a hardware action, asked before one is tried.
-
-    `doctor` is the command a newcomer runs to find out whether the bench will
-    work, and it never read `state_root` at all. The audit trail, the leases and
-    the reports all live under that root, so a root the enforcer refuses refuses
-    the first hardware action of every plan with `audit_unavailable` (#387) while
-    `doctor` reported the bench healthy and nine commands ran against a file two
-    of them had called sound (#399).
-
-    Asked with `writable_stable_directory`, which is the pair of tests each of
-    those writes actually meets: the audit gate's `safe_file_path` refuses any
-    file whose parent resolves elsewhere, and redirection is a property of the
-    tree, so the root answers for everything under it. Not by running
-    `ensure_audit_ready`, which would initialize this project's report state and
-    take the report lock; `doctor` reports on a bench and does not open one.
-    """
+    """Check whether the state root can be used before any attempt to drive hardware."""
     root = Path(config.state_root)
     try:
         writable_stable_directory(root, field="state_root", config_path=config.config_path)
@@ -5244,15 +3688,7 @@ def _doctor_state_root(config: AgenticHILConfig) -> JsonObject:
 
 
 def _doctor_report_state(config: AgenticHILConfig) -> JsonObject:
-    """Whether this project's report state reads, under a root that accepts writes.
-
-    A damaged one refuses every hardware call as `audit_unavailable` while the
-    root itself is sound, and `doctor` reported nothing wrong (#689). Read, never
-    initialized and without the report lock, so this still opens no bench. Its
-    own finding rather than a `state_root` one: the root is fine, and the repair
-    is `agentic-hil report-state-repair`, not a rewritten configuration. This is
-    where the operator is told which file it is.
-    """
+    """Check whether the saved report state can be read."""
     path = report_state_path(config)
     try:
         read_report_state(config)
@@ -5272,14 +3708,7 @@ def _doctor_report_state(config: AgenticHILConfig) -> JsonObject:
 
 
 def _doctor_device_locks() -> JsonObject:
-    """Which directory this account's device locks live in, and whether it can be used.
-
-    The machine directory, where an administrator created one, is shared by
-    every account in its group; where it exists and this account cannot use it,
-    every device lock is refused rather than taken in the home directory, so the
-    first hardware call would be where anyone found out (#777). Asked without
-    creating anything: the home directory is named, not made.
-    """
+    """Report the lock directory and whether this account can use it."""
     try:
         machine = machine_device_lock_root()
     except ConfigError as error:
@@ -5308,15 +3737,7 @@ def _doctor_device_locks() -> JsonObject:
 
 
 def _adopt_reads_board_instruction(config: AgenticHILConfig) -> str:
-    """The debugger-aware `adopt-hardware` that reads the board to fill identity keys.
-
-    For the state where no device is unbound but the file still carries a
-    placeholder somebody fills by reading the board -- `target.controller` is the
-    one the verdict does not fail on. Adoption reads it through a debugger, so the
-    command names one the same way the reactor's COM fill does: the sole probe,
-    one chosen from several, or -- with no debugger to read through -- the manual
-    path, because a bare `adopt-hardware` refuses when it cannot select a probe
-    (round 0, finding 4)."""
+    """Build the adoption instruction for the configured debugger."""
     debuggers = sorted(config.debuggers)
     if len(debuggers) == 1:
         return (
@@ -5338,29 +3759,7 @@ def _adopt_reads_board_instruction(config: AgenticHILConfig) -> str:
 
 
 def _bench_binding_next_step(config: AgenticHILConfig, unbound: list[JsonObject], placeholders: list[JsonObject]) -> str:
-    """The repair for each device this file declares but has not bound, per bench.
-
-    Built from the actual unbound entries and this bench's debugger count, not a
-    single fixed `agentic-hil adopt-hardware`. That bare command is what the
-    headline used to name, and it could not perform the fill it promised on two of
-    the benches this project now supports: a debugger-free UART bench, where
-    adoption refuses before it reaches the port because there is no debugger to
-    select, and a partly bound multi-debugger bench, where it refuses an unnamed
-    debugger (round 0, finding 4). So each unbound entry gets the same
-    debugger-aware step a refused plan would reach -- the reactor's own
-    `entry_fill_step`, which names the sole debugger, asks the operator to choose
-    among several, and gives the complete manual path when there is none -- and
-    `doctor` and a plan refusal name one command.
-
-    A debugger placeholder is filled by `--debugger <name>`; a `com_ports` entry
-    by the COM path, which runs through adoption's debugger-first selection. The
-    fields carry the names `_doctor_bench_binding` already collected.
-
-    A file with no unbound device but a `target.controller` placeholder still gets
-    the board read: adoption fills that key too, and the per-device steps already
-    do so when there is one, so the standalone board-read instruction is added
-    only when nothing unbound would have carried it.
-    """
+    """Explain how to bind each unbound device the configuration declares."""
     runners = {"debuggers": DebuggerRunner, "com_ports": UartRunner}
     steps: list[str] = []
     for entry in unbound:
@@ -5384,49 +3783,7 @@ def _bench_binding_next_step(config: AgenticHILConfig, unbound: list[JsonObject]
 
 
 def _doctor_bench_binding(config: AgenticHILConfig) -> JsonObject:
-    """Whether this configuration names hardware yet, asked before a plan does.
-
-    `agentic-hil init` writes a workable file with nothing attached, which is
-    the ordinary case: installing the tool and connecting the board are two
-    different moments. What it writes then is a description with no bench behind
-    it, and `doctor` reported that file as loaded and exited 0 (#433). A
-    newcomer read green, wrote the first plan, and got a refusal from a bench
-    that had never been bound, with nothing in the green report to have warned
-    them.
-
-    The verdict is built per declared device, never per section (round 0,
-    finding 3). Each device this file declares and does not identify refuses by
-    itself:
-
-    * each configured debugger that is a placeholder names no toolchain, so
-      nothing can flash, reset, probe or open a debug session on it;
-    * each `com_ports` entry that names no device is refused `com_port_not_bound`
-      by every step and every COM tool call that opens it.
-
-    Section-level logic answered both wrong. It called an empty `debuggers`
-    section unbound though a UART-only or CAN-only plan runs with no debugger at
-    all, and it hid a placeholder debugger sitting beside a real one because the
-    section held at least one bound entry. An empty debugger section declares no
-    debugger device, so there is no unbound debugger to report; a placeholder
-    entry is an unbound device wherever it sits.
-
-    Together the unbound devices are unhealthy the way `state_root` is: a bench
-    with a device it cannot reach is not a healthy bench, and the exit code is the
-    one signal a provisioning script reads. Whether *no* plan at all can run is a
-    separate, stronger fact -- true only when nothing here is bound -- and the
-    headline says it only then, because a bench with one bound COM port runs a
-    UART plan past every placeholder debugger it declares.
-
-    `target.controller` at the skeleton's own placeholder is reported beside
-    them, under `placeholders`, and decides nothing. Nothing routes through it,
-    so it refuses no call, and turning `doctor` red over a working board whose
-    part nobody has written down would be a verdict about a description.
-
-    A `probe_id` that is unset is neither. Exactly one configured debugger needs
-    no probe id (see the `debugger-backends` reference): it has no second entry
-    to be confused with, so demanding one would call the documented Nucleo bench
-    broken. The state an unset `probe_id` actually arrives in is a placeholder
-    entry, which the debugger rule already catches through its executable."""
+    """Check whether declared devices have usable bindings and report which can still be adopted."""
     unbound: list[JsonObject] = []
     # `debugger_is_placeholder`, not `debugger_drives_hardware`: the second
     # also reads the permissions, and a bench narrowed to nothing is a policy
@@ -5453,12 +3810,7 @@ def _doctor_bench_binding(config: AgenticHILConfig) -> JsonObject:
                 "that opens one is refused `com_port_not_bound`: " + ", ".join(f"com_ports.{port_id}.device" for port_id in unbound_ports)
             ),
         })
-    # Named, and deliberately not part of the verdict. `target.controller` is
-    # what the file says the part is; nothing routes through it, so a placeholder
-    # there blocks no call and calling the bench unhealthy over it would turn
-    # `doctor` red on a working board whose entry nobody has described. It is
-    # still the loudest sign that this file was written with nothing attached,
-    # so it is reported, under its own key, with the same command beside it.
+    # A controller name is descriptive. Use device identity to decide whether the bench is bound.
     placeholders: list[JsonObject] = []
     if is_unset(config.target.controller, "target", "controller"):
         placeholders.append({
@@ -5468,12 +3820,7 @@ def _doctor_bench_binding(config: AgenticHILConfig) -> JsonObject:
         })
     if not unbound and not placeholders:
         return {"ok": True, "field": "bench_binding", "unbound": [], "placeholders": [], "summary": "Every device this configuration declares names the hardware behind it."}
-    # Whether any declared device is bound at all. "No test plan can run" is the
-    # strong claim the old section-level check made unconditionally and got wrong:
-    # a bench with one bound COM port runs a UART plan though every debugger it
-    # declares is a placeholder, and a CAN bus is written by hand so any declared
-    # one is bound. The sentence belongs only to the state where nothing here is
-    # bound -- the just-installed file #433 exists to catch.
+    # A partially bound bench can still run plans on the devices already bound.
     can_run_a_plan = (
         any(not debugger_is_placeholder(entry) for entry in config.debuggers.values())
         or any(not com_port_is_unbound(port) for port in config.com_ports.values())
@@ -5500,13 +3847,7 @@ def _doctor_bench_binding(config: AgenticHILConfig) -> JsonObject:
 
 @contextmanager
 def bench_server(config: AgenticHILConfig, *, settings: httpapi.ServerSettings | None = None) -> Iterator[ThreadingHTTPServer]:
-    """The bench server's listener, built the way `serve` builds it, for as long as the context lasts.
-
-    The settings are the `server` block's unless they are given. The listener
-    answers the jobs from the bench's job service, the open reads from a bench
-    view over the same configuration, and the read tools at /mcp from that
-    view and that service; all of it is wired before the socket is handed out,
-    and closed after it."""
+    """Open the configured bench server listener for the lifetime of the context."""
     if settings is None:
         settings = httpapi.load_server_settings(config)
     if settings is None:
@@ -5577,40 +3918,12 @@ def doctor(config_path: str | None = None) -> JsonObject:
     state_root_check = _doctor_state_root(config)
     binding_check = _doctor_bench_binding(config)
     device_locks_check = _doctor_device_locks()
-    # Check every probe whose toolchain this configuration required to resolve,
-    # not only a bound one. Reporting a green doctor because nothing was bound
-    # would hide an unplugged board, a wrong probe_id, or a broken toolchain on
-    # exactly the multi-board bench that most needs the check.
-    #
-    # Reading needs no permission any more, so "may be probed" no longer says
-    # anything about what this bench is meant to drive; a config that granted
-    # nothing would otherwise demand a debugger toolchain from every operator
-    # the moment `init` wrote it. What the config did pin is the honest signal,
-    # and `debugger_drives_hardware` is literally the set config load validated,
-    # which since 0.8.0 excludes the starter entry `init` writes with
-    # every permission granted and no toolchain named, and includes every entry
-    # that has one, whatever its scripts looked like before it did. It takes the
-    # configuration too, because under version 2 an entry with no mutation grant
-    # at all is still reachable (read-free), and an entry `doctor` skips is an
-    # entry nothing validated.
+    # Probe only the configured backends doctor can resolve. Report permission-disabled checks distinctly.
     probed = {name: _doctor_probe_check(config, name) for name, entry in config.debuggers.items() if debugger_drives_hardware(config, entry)}
     checks = {name: result for name, (result, _) in probed.items()}
     target_support = {name: support for name, (_, support) in probed.items()}
     checked = [result for result in checks.values() if result.get("skipped") is not True]
-    # Whether this account may open each probe checked above and each bound
-    # serial port, asked of the kernel off Windows and opening nothing. Before
-    # this, `doctor` was green on an account outside the device groups, and the
-    # first hardware call was where it found out (#604 named that refusal). A
-    # node the check cannot find answers nothing and adds no entry: a probe that
-    # is not on USB here stays what the checks above say about it.
-    #
-    # Each entry's own backend goes with its `probe_id`, because without a serial
-    # the sole attached probe is the one checked and the inventory behind that
-    # recognises an ST-Link and nothing else. An entry whose backend opens a
-    # CMSIS-DAP probe would otherwise inherit the verdict of an unrelated ST-Link
-    # plugged into the same workstation, so `doctor` exited non-zero naming a node
-    # the configuration never touches, and in a multi-debugger file one probe's
-    # verdict was copied onto every entry that pinned no serial.
+    # Check access to each known device once without using it.
     probe_access_checks = {
         name: verdict
         for name, entry in ((name, config.debuggers[name]) for name in probed)
@@ -5640,17 +3953,7 @@ def doctor(config_path: str | None = None) -> JsonObject:
     # refuses the whole bench before it touches anything. A green doctor over
     # exactly that is what #387 was, and what let nine more commands run.
     state_root_ok = state_root_check.get("ok") is True
-    # What a neighbour's unresolved incident does to this bench, asked here for
-    # the first time: `doctor` builds no coordinator, calls no status and read no
-    # coordination record, and reported a ready bench on a machine whose next
-    # hardware call was refused. It reaches the records the way nothing else
-    # here needs to: the files are written atomically and this takes no
-    # coordination lock and no device lock, so it answers beside a live session
-    # without contending with the very owner whose incident it is reporting.
-    #
-    # Only where the state root itself is usable. The records live under that
-    # root, `doctor` is already red on it when it is not, and a walk over a root
-    # the enforcer refuses would answer nothing while looking like an all-clear.
+    # An unresolved neighbour incident can block this bench's declared devices.
     standing = standing_foreign_incidents(config, project_resource(config)) if state_root_ok else []
     # Only where the root is usable, for the same reason: its file is under it.
     report_state_check = _doctor_report_state(config) if state_root_ok else None
@@ -5658,14 +3961,7 @@ def doctor(config_path: str | None = None) -> JsonObject:
     # names no hardware refuses the first plan run against it, and a green
     # verdict over that is a newcomer being told to go ahead (#433).
     binding_ok = binding_check.get("ok") is True
-    # Which checks decided the verdict, named rather than left to be
-    # reconstructed. `doctor`'s `ok` is read by two callers with different
-    # stakes: a person or a script asking whether this bench will work, and
-    # `setup`, which rolls the configuration it has just written back when this
-    # step fails. Those two must part company on exactly one entry, because
-    # `setup` with no board attached deliberately writes the unbound file this
-    # check is about, and rolling it back would delete the documented outcome of
-    # the documented first command. See `doctor_findings_setup_keeps`.
+    # Name the checks that determine the overall doctor result.
     unhealthy = [
         *(["debuggers"] if any(result.get("ok") is not True for result in checks.values()) else []),
         *(["target_support"] if unsupported else []),
@@ -5706,12 +4002,6 @@ def doctor(config_path: str | None = None) -> JsonObject:
         # sentence names the directory, what is wrong with it and the fix.
         summary = f"{summary} {device_locks_check['summary']}"
     if "next_step" in binding_check:
-        # In the headline, beside the state root sentence and for the same
-        # reason: a caller that keeps only `summary` has to be told that this
-        # file is a description with no hardware behind it, and given the
-        # command that binds it. Printed for a reported placeholder too, which
-        # decides nothing and is still the sentence a newcomer needed. The
-        # per-device detail stays under `bench_binding`.
         summary = f"{summary} {binding_check['summary']} {binding_check['next_step']}"
     if undetermined:
         summary += f" Target support could not be determined here for: {', '.join(undetermined)}; that is unknown, not broken."
@@ -5726,14 +4016,7 @@ def doctor(config_path: str | None = None) -> JsonObject:
         # debugger entries on one probe share it): the node, its group, and
         # whether logging in again is the whole remedy.
         summary = f"{summary} {sentence}"
-    # Checked at the end, against the configuration this run was decided by. The
-    # probe checks spawn debugger processes and take seconds, so the file can
-    # move inside a single `doctor`; a report printed out of a document that has
-    # since been replaced is the same defect at a smaller scale. The block also
-    # publishes the digest that makes a running server's staleness diagnosable
-    # from here, which is the disagreement that produced this: `doctor` said
-    # pyocd and `debugger_info` said stlink in the same minute, and nothing named
-    # the difference.
+    # Check for configuration drift again before reporting the verdict.
     status = {**config_status(config), "compare_with_running_server": RUNNING_SERVER_COMPARISON}
     report = with_config_status(
         {
@@ -5749,14 +4032,6 @@ def doctor(config_path: str | None = None) -> JsonObject:
     # here rather than refused at load: `doctor` is where an operator looks
     # before a bench misbehaves, and the warning says what to run to fix it.
     identity_warnings = config_devices(config).warnings()
-    # The other thing that is already wrong before anything misbehaves, and which
-    # nothing said until now: an installation that lost the extra its
-    # own configuration needs. `uv tool install --upgrade` replaces the recorded
-    # requirement, so a bench installed as `agentic-hil[can]` came back without
-    # python-can, and the first `can_session_start` (hours later, in a result
-    # about a bus) was what found out. Named here with the exact reinstall line,
-    # for the same reason the identity warning is: this is where an operator
-    # looks first, and a warning that does not carry the command is a search.
     missing_extras = missing_configured_extras(config)
     if missing_extras is not None:
         identity_warnings = [*identity_warnings, f"{missing_extras['summary']} Reinstall with: {missing_extras['reinstall_command']}"]
@@ -5766,16 +4041,7 @@ def doctor(config_path: str | None = None) -> JsonObject:
             identity_warnings = [*identity_warnings, server_warning]
     if identity_warnings:
         report["warnings"] = identity_warnings
-    # The same list of grants `init` reports for the file it wrote and the same
-    # one a reload compares, rather than the dataclass read off field by field.
-    # `asdict` cannot leave a key out, so it reported `allow_probe` and
-    # `allow_read` false on a version 2 file, where there is no read permission
-    # at all and the schema refuses the key: `doctor` listed the two as closed
-    # on a configuration `init` had just described as open for everything but
-    # the flashing interlock, and a newcomer who read `doctor` first went
-    # looking for a grant that does not exist. `permission_summary` omits them
-    # exactly where they decide nothing and still names them on a version 1
-    # file, where they gate probing and reading for real.
+    # Read grants and narrowings from the configuration doctor loaded.
     granted = permission_summary(config)
     return {
         **report,
@@ -5899,19 +4165,7 @@ def _doctor_mcp_report() -> JsonObject:
 
 
 def bootstrap_probe_listing() -> JsonObject:
-    """The probe listing a project with no configuration can still be given.
-
-    `setup`'s bootstrap already enumerates probes before any configuration
-    exists, with the fixed read-only command package code owns, so this reuses
-    that discovery rather than growing a second one beside it. The answer says
-    what it is: `source: bootstrap` and the backend that ran, so nobody reads it
-    as the configured bench speaking.
-
-    Refusing here was the wrong answer to the right question. The one moment an
-    operator genuinely wants a probe listing with nothing else in place is right
-    before the first `setup`: is the board visible, is there one of it, which
-    serial. `config_file_not_found` withheld an answer this tool could already
-    give, for a configuration the question does not need."""
+    """List probes for an unconfigured project under bootstrap device locks."""
     listed = enumerate_attached_probes()
     result: JsonObject = {
         "ok": listed["ok"],
@@ -5925,14 +4179,7 @@ def bootstrap_probe_listing() -> JsonObject:
         **{key: value for key, value in listed.items() if key not in {"ok", "tool", "backend"}},
     }
     if listed["ok"]:
-        # An enumeration that disclaims its own completeness (`complete: false`,
-        # which the OpenOCD/USB-inventory fallback sets) must not read as a
-        # finished count: it reaches an ST-Link only through the virtual COM port
-        # a V2-1 or a V3 publishes, so a VCP-less probe can sit beside the ones it
-        # saw. The summary carries that in words, which is where it belongs and
-        # is now the whole of how it travels to a person: the exit status no
-        # longer scores the field, because a listing this backend can never
-        # report complete is not a run that went wrong (#445).
+        # Partial enumeration cannot establish that an unlisted probe is absent.
         incomplete = result.get("complete") is False
         result["summary"] = (
             f"{len(listed['probes'])} connected debugger probe(s) read by bootstrap discovery from this host's USB "
@@ -5956,18 +4203,7 @@ def bootstrap_probe_listing() -> JsonObject:
 
 
 def debugger_probes() -> JsonObject:
-    """Enumerate connected probes for every configured debugger that may probe.
-
-    Probe discovery is how an operator finds the serial numbers a multi-board
-    config needs, so it has to work in exactly the multi-probe project where no
-    single debugger is bound. Each backend enumerates all attached probes, so
-    binding one entry at a time is only about which toolchain to invoke.
-
-    With no configuration at all, the answer comes from `setup`'s own bootstrap
-    instead of a refusal; see `bootstrap_probe_listing`. Only the missing file
-    takes that route. A configuration that is there and will not load is a
-    different fact about a bench somebody has already set up, and it still
-    refuses with what is wrong with it."""
+    """Enumerate probes on configured backends that permit probing. Keep partial inventory failures visible."""
     try:
         config = load_authoritative_config(Path.cwd())
     except ConfigError as error:
@@ -6012,12 +4248,7 @@ def debugger_probes() -> JsonObject:
             results[name] = listing
     failed = sorted(name for name, result in results.items() if not overall_success(result))
     picotool_failed = picotool_listing is not None and not overall_success(picotool_listing)
-    # A child that answered without error but says its enumeration is not
-    # authoritative (`complete: false`, which the OpenOCD USB-serial listing
-    # always sets) is not a failure, so it stays out of `failed` and off `ok`;
-    # but the aggregate must not read as a finished count either, so it carries
-    # `complete: false` up and names which listings it came from, as information
-    # a caller reads rather than as a verdict on the run (#445).
+    # Keep incomplete backend inventories visible even when the child returned success.
     incomplete = sorted(name for name, result in results.items() if result.get("complete") is False)
     aggregate: JsonObject = {
         # `all`, not `any`: one probe answering must not report the run as
@@ -6108,21 +4339,7 @@ def _stand_down(registration: Path) -> int:
 
 
 def run_mcp_stdio(config_path: str | None = None, *, claude_code_plugin: bool = False) -> int:
-    """Serve MCP for the current workspace, configured or not.
-
-    A missing configuration used to end the server before it started, which left
-    an agent with `config_file_not_found` and no way forward that did not involve
-    a person at a terminal. It now starts bound to the workspace instead, with
-    every tool refusing except the one that generates a configuration once.
-
-    Only an absent file takes that route. A configuration that exists and does
-    not load (invalid, or in a location the trust check rejects) is still a
-    hard stop: reading "broken" as "absent" would let a damaged file be replaced
-    by a generated one, silently discarding the policy an operator wrote.
-
-    A server the Claude Code plugin started stands down when it finds a usable
-    user-level registration. It writes one line to stderr and exits without
-    answering the handshake, so one Agentic HIL server answers the session."""
+    """Serve MCP for the current workspace, including discovery when it has no configuration."""
     registration = _user_registration_beside_the_plugin(claude_code_plugin)
     if registration is not None:
         return _stand_down(registration)
@@ -6343,16 +4560,7 @@ def upsert_marked_block(file_path: Path, block: str) -> JsonObject:
 
 
 def print_json(value: JsonObject, command: str | None = None) -> bool:
-    """The machine sink: redact, then dump. Returns whether the value was withheld.
-
-    Byte-for-byte what it always was on the path that works -- a document in,
-    the redacted document out. It now fails closed on the same condition the
-    rendered sink does: a redaction that hands back something other than a
-    document cannot be dumped, `null` and a bare list included, so a
-    `redaction_unavailable` refusal is dumped in its place and `True` is
-    returned. Both sinks share `redact_sensitive`, so neither can be the safe one
-    to retry when it fails, and this is what makes that true rather than
-    advertised."""
+    """Redact and print JSON. Return whether publication was withheld."""
     redacted = redact_output(value, command)
     if not isinstance(redacted, dict):
         sys.stdout.write(json.dumps(redaction_unavailable(command), indent=2) + "\n")

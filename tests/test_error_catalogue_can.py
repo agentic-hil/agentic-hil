@@ -85,6 +85,8 @@ import re
 import sys
 import textwrap
 from collections.abc import Iterable, Iterator
+from functools import cache
+from importlib.util import resolve_name
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
@@ -1180,13 +1182,113 @@ def test_no_two_new_entries_give_the_same_advice() -> None:
             steps[step] = error_type
 
 
-# The catalogue itself is left out: a step whose name only the catalogue
-# spells would otherwise vouch for itself.
-PACKAGE_SOURCE = "\n".join(
-    path.read_text(encoding="utf-8")
-    for path in sorted(Path(inspect.getsourcefile(can_module_under_test) or "").parent.rglob("*.py"))
-    if path.name != "knowledge.py"
-)
+PACKAGE_ROOT = Path(__file__).resolve().parents[1] / "src" / "agentic_hil"
+KNOWLEDGE_MODULE = "agentic_hil.knowledge"
+
+
+@cache
+def package_module_paths() -> dict[str, Path]:
+    paths = sorted(PACKAGE_ROOT.rglob("*.py"))
+    return {
+        ".".join(("agentic_hil", *path.relative_to(PACKAGE_ROOT).with_suffix("").parts)).removesuffix(".__init__"): path
+        for path in paths
+    }
+
+
+@cache
+def _module_tree(module: str) -> ast.Module:
+    return ast.parse(package_module_paths()[module].read_bytes())
+
+
+@cache
+def _module_bindings(module: str) -> tuple[dict[str, ast.expr], dict[str, str]]:
+    """Find module-level values and import aliases without evaluating the text."""
+    values: dict[str, ast.expr] = {}
+    imports: dict[str, str] = {}
+    package = module if package_module_paths()[module].name == "__init__.py" else module.rpartition(".")[0]
+    for node in _module_tree(module).body:
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    values[target.id] = node.value
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
+            values[node.target.id] = node.value
+        elif isinstance(node, ast.ImportFrom):
+            home = resolve_name("." * node.level + (node.module or ""), package)
+            imports.update((alias.asname or alias.name, f"{home}.{alias.name}") for alias in node.names)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                root = alias.name.partition(".")[0]
+                imports[alias.asname or root] = alias.name if alias.asname else root
+    return values, imports
+
+
+@cache
+def catalogue_entry_sources() -> tuple[tuple[str, ast.Call], ...]:
+    """Find the literal remedies wherever their dictionaries are defined."""
+    entries = []
+    for module in package_module_paths():
+        _, imports = _module_bindings(module)
+        remedy_names = {"ErrorRemedy", *(name for name, target in imports.items() if target.endswith(".ErrorRemedy"))}
+        for node in ast.walk(_module_tree(module)):
+            if not isinstance(node, ast.Dict):
+                continue
+            for value in node.values:
+                if not isinstance(value, ast.Call):
+                    continue
+                constructor = ast.unparse(value.func).rsplit(".", 1)[-1]
+                if constructor in remedy_names:
+                    entries.append((module, value))
+    return tuple(entries)
+
+
+def _written_value(module: str, reference: str) -> tuple[str, ast.expr] | None:
+    visited = set()
+    while module in package_module_paths() and (module, reference) not in visited:
+        visited.add((module, reference))
+        values, imports = _module_bindings(module)
+        if reference in values:
+            return module, values[reference]
+        root, dot, member = reference.partition(".")
+        if root not in imports:
+            break
+        module, _, reference = (imports[root] + dot + member).rpartition(".")
+    return None
+
+
+def catalogue_source_expressions() -> Iterator[tuple[str, ast.expr]]:
+    """Follow each remedy's text into local and imported shared constants."""
+    pending = list(catalogue_entry_sources())
+    visited = set()
+    while pending:
+        module, expression = pending.pop()
+        if (module, expression) in visited:
+            continue
+        visited.add((module, expression))
+        yield module, expression
+        for node in ast.walk(expression):
+            if isinstance(node, (ast.Name, ast.Attribute)):
+                binding = _written_value(module, ast.unparse(node))
+                if binding is not None:
+                    pending.append(binding)
+
+
+def independent_package_source() -> str:
+    """Read evidence outside the catalogue files and their shared advice values."""
+    catalogue_modules = {KNOWLEDGE_MODULE, *(module for module, _ in catalogue_entry_sources())}
+    advice_lines: dict[str, set[int]] = {}
+    for module, expression in catalogue_source_expressions():
+        if module not in catalogue_modules:
+            advice_lines.setdefault(module, set()).update(range(expression.lineno, (expression.end_lineno or expression.lineno) + 1))
+    return "\n".join(
+        line
+        for module, path in package_module_paths().items()
+        if module not in catalogue_modules
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1)
+        if number not in advice_lines.get(module, ())
+    )
+
+
 # A name with an underscore in it is a tool, a field or a config key, which is
 # what a step has to name. Words without one (`channel`, `ip link set`) are
 # prose or commands and are not checked.
@@ -1200,6 +1302,8 @@ def test_every_new_step_names_something_the_code_has() -> None:
     entries have a step that names nothing in backticks, and rewriting them is
     not this change."""
 
+    package_source = independent_package_source()
+
     def check_row(error_type: str) -> None:
         assert error_type in ERROR_CATALOGUE, f"no catalogue entry for {error_type}"
         remedy = ERROR_CATALOGUE[error_type]
@@ -1210,7 +1314,7 @@ def test_every_new_step_names_something_the_code_has() -> None:
             for span in spans:
                 for token in re.split(r"[.\s]+", span):
                     if NAMED_THING.fullmatch(token):
-                        assert token in PACKAGE_SOURCE, f"{error_type}: `{token}` is named by no code in the package: {step!r}"
+                        assert token in package_source, f"{error_type}: `{token}` is named by no code in the package: {step!r}"
 
     rows = ((error_type,) for error_type in sorted(NEW_ENTRIES))
     assert_table(rows, check_row)

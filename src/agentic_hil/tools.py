@@ -376,19 +376,7 @@ class AgenticHILToolService:
         return permission_key("debuggers", self.config.debugger_id, key)
 
     def debugger_info(self) -> JsonObject:
-        """Which debugger backend this server drives, and which file said so.
-
-        The configuration is named in every case, including the two refusals.
-        This is the answer an operator compares against `agentic-hil doctor`, and
-        the two came apart silently once already: `doctor` read the file and said
-        `pyocd` while this said `stlink` out of the version loaded at startup,
-        with nothing anywhere to say which was which.
-
-        The file is sampled after the backend has answered, never before.
-        `backend.info()` runs a version subprocess and is allowed seconds; a
-        status taken before it would report an edit made during that window as
-        `unchanged`, which is the one answer this block exists to stop being
-        given by accident."""
+        """Report the selected debugger and the status of the authoritative configuration."""
         if self.config.debugger is None:
             result = unbound_debugger_error("debugger_info", self.config)
         elif not self.config.probe_allowed():
@@ -485,36 +473,9 @@ class AgenticHILToolService:
         return result if checked is None else self._capture_result(result)
 
     def _remember_symbol_elf(self, artifact: JsonObject, result: JsonObject) -> None:
-        """Record the flashed ELF as this bench's symbol source, or drop it.
-
-        A confirmed flash decides what the target runs, so it decides the symbol
-        source outright: an ELF becomes it, and a `.hex`/`.bin` carries no
-        symbols, so whatever ELF this bench remembered no longer describes the
-        image on the board and is dropped rather than left to answer for a build
-        that is no longer there.
-
-        An unconfirmed flash may have written part of a new image. Only a flash
-        that provably never reached the target (`side_effect_status` still
-        `not_started`) leaves the remembered ELF proven; anything else (an
-        unknown or partial hardware effect) drops it rather than resolve a
-        symbol against an image the board may no longer be running.
-
-        "Confirmed" is `overall_success`, the documented predicate, and not `ok`
-        on its own. A result may carry `ok: true` and still fail one of the other
-        markers, and such a result proves nothing about the image on the board:
-        one of them was a probe listing a pyOCD flash never got past, still
-        wearing the `ok: true` of the enumeration that succeeded, which made an
-        ELF the board never received this bench's proven symbol source, which is
-        the exact outcome the paragraph above exists to prevent. Where such a
-        result does prove the flash never started, the third branch keeps the
-        source the board is still running; where it does not, the image is
-        unproven and the source is dropped.
-
-        The pre-staging artifact is kept, not the staged copy: staging is
-        released as soon as the backend returns, while this path stays readable
-        for as long as the file does. Its digest is kept with it and revalidated
-        at dump time, so a rebuild that replaces the file cannot be read while
-        the result still claims the flashed image's bytes."""
+        """Track the artifact proven to be on the board. A losing or unconfirmed flash can invalidate earlier
+        symbol evidence.
+        """
         if overall_success(result):
             self._symbol_elf = artifact if Path(str(artifact["resolved_path"])).suffix.lower() == ".elf" else None
         elif result.get("side_effect_status") != "not_started":
@@ -552,19 +513,7 @@ class AgenticHILToolService:
             reprove(elf_identity(artifact))
 
     def _capture_check(self, capture: object, reset_after_flash: bool) -> JsonObject:
-        """What refuses a capture, asked before the board is touched.
-
-        The reset is required because the boot output is what the firmware
-        prints after it: without one, the port would open onto a board still
-        running whatever it ran before. The port's own refusals are the ones
-        `com_session_start` and `com_read` give. Every refusal says the flash
-        never started, because it did not.
-
-        An esptool entry flashes through a serial port, and a capture on that
-        same port would hold it open while esptool needs it: the capture's
-        session would be refused for the port the flash already leases, after
-        the artifact had been staged for nothing. So that one is refused here,
-        with the order that works instead."""
+        """Validate the capture port and permissions before issuing a flash."""
         if not isinstance(capture, dict):
             refusal = invalid_argument("flash_firmware", "capture", "type", "capture must be an object.")
         elif reset_after_flash is not True:
@@ -702,26 +651,9 @@ class AgenticHILToolService:
         )
 
     def _defmt_binding(self, spec: object, tool: str, flashing: JsonObject | None = None) -> JsonObject:
-        """The table a COM session or a flash capture decodes with, or the refusal of it.
-
-        Three sources, each through the existing artifact policy and nothing
-        weaker:
-
-        * `flashing`, the image a `flash_firmware` with `capture.defmt` is about
-          to write, already validated by that call with its bytes kept. Not
-          proven until the flash is confirmed (`_prove_capture`).
-        * `spec` true, the service's confirmed ELF or the sole confirmed ELF
-          identity across the plan's probes. It is validated again and its
-          digest compared with the one that was flashed. A rebuild on that path
-          produces `defmt_table_changed`.
-        * `spec` `{"image_path": ...}`, an ELF named outright, for a board
-          flashed some other way. It decodes whether or not anything was flashed
-          here, and is proven only when its path and digest are the confirmed
-          programming's.
-
-        The table is read from the bytes the policy hashed, never from the path
-        again. Every refusal comes before any hardware is touched. Answers
-        `{"ok": True, "stream": DefmtStream}`."""
+        """Bind a decoder to the ELF identified by the session or capture. Report provenance errors before opening
+        the port.
+        """
         refused: JsonObject = {"ok": False, "tool": tool, **NOT_STARTED, "retry_safe": True}
         identity: tuple[str, str] | None
         flashed, conflicting = self._confirmed_uart_elf() if flashing is None else (None, False)
@@ -978,16 +910,7 @@ class AgenticHILToolService:
             return redact_values(with_config_status(result, config_status(self.config), prominent=name in prominent_config_status_tools()), supply_secrets(self.config))
 
     def _name_the_session_holding_the_port(self, name: str, result: JsonObject) -> JsonObject:
-        """Name this server's own COM session where it is what refused an esptool call.
-
-        An esptool entry reaches its board through the serial port its com_port
-        names, so the call holds what that port holds, and a COM session this
-        server keeps on the port refuses it with `device_busy`. That refusal's
-        steps are about a hold somebody else has, and its holder record can even
-        name the refused call's own run, which borrowed the session's hold. Here
-        nobody else has it: the session is the caller's own, and the way through
-        is to stop it, so the refusal says which session and the order that
-        works."""
+        """Identify the local COM session that blocks an esptool call, when the holder belongs to this service."""
         debugger = self.config.debugger
         if not isinstance(result, dict) or result.get("error_type") != "device_busy" or debugger is None or debugger.type != "esptool" or debugger.com_port_config is None:
             return result
@@ -1004,29 +927,7 @@ class AgenticHILToolService:
         }
 
     def _stand_down_after_call(self, result: JsonObject) -> JsonObject:
-        """End an incident this call left open that owes nobody a gate.
-
-        The last thing a call does, and deliberately the last: the run teardown
-        and the recovery-class settlement have both already run by the time this
-        is asked. What has not, for a call outside a run, is the automatic
-        recovery the acquire path used to run on the *next* call, and that is why
-        it is attempted here first. The gate it used to sit behind is gone, so
-        this is where it belongs: the report exists, the call is finished, and
-        the reset-into-halt this bench's policy allows is exactly what settles an
-        unconfirmed target. Nothing about the action changed, only when it is
-        asked for.
-
-        What it does not settle stands down, and that is the narrowing: an
-        incident the policy withheld, or whose predicate did not confirm, is not
-        a hold. The target's state is what the next reset and probe say it is,
-        and a peripheral's is what the next open says.
-
-        The envelope keeps its reasons and its guidance: what the call could not
-        confirm is exactly what the caller needs to read, and it is the same text
-        the quarantine carried. What goes is the claim that the bench is held,
-        and the advice only a held bench needs, whichever ending ran, unless a
-        lease given back on the way out has quarantined the bench again or the
-        claim is about a neighbour's incident, which nothing here ended."""
+        """Close a transient incident at call end when no unresolved audit failure requires a standing quarantine."""
         if not isinstance(result, dict) or self.coordinator.run_active or self._debug_lease is not None:
             # A declared run is the agent's own hold, and its teardown is where
             # the recovery belongs: resetting the board at the end of step one
@@ -1156,19 +1057,9 @@ class AgenticHILToolService:
         return isinstance(owner, str) and owner != self.coordinator.project_key
 
     def _named_after_the_holding_incident(self, result: JsonObject) -> JsonObject:
-        """Name the incident that holds the bench wherever the result names one as its own.
-
-        The incident the call reported has ended, and a lease that could not be
-        given back on the way out raised another in its place, under an id the
-        call never saw. That id is the one `lease-status` reports and the one a
-        signature has to name, so it replaces the ended one at the top, on every
-        lease and in the `recovery` block; `incident_stood_down` goes on naming
-        what ended. At the top the new incident's reasons join the ones already
-        there, which the call still could not confirm, with the guidance for
-        all of them, and `auto_recoverable` is the new incident's, computed the
-        way `lease-status` computes it. Nothing else changes: the claim that the
-        bench is held is true, and a result that carried no remediation is not
-        given one."""
+        """Report the incident that actually holds the bench, which can differ from the incident raised by this
+        call.
+        """
         holding = self.coordinator.quarantine_id
         if not isinstance(holding, str) or not holding:
             return result
@@ -1384,30 +1275,8 @@ class AgenticHILToolService:
         return {"ok": False, "tool": name, "error_type": "unknown_tool", "summary": "Unknown Agentic HIL tool.", **remediation_fields("unknown_tool")}
 
     def _in_implicit_run(self, name: str, args: JsonObject, action) -> JsonObject:
-        """Perform one bare effect call as the single-action run it really is.
-
-        Before this, an effect tool called with no run open sat outside the run
-        model entirely: it took its lease, did its thing, and if it failed into
-        an incident there was no teardown to hang a recovery action on. The
-        only way back was `hardware_recover` or a person at a shell. A declared
-        run around the same call has had that since the abort seam existed.
-
-        So the call declares the run itself, over exactly the resources it is
-        about to lease, and the declaration is the same `begin_run` an agent's
-        own `bench_run_start` makes: the same hold, the same lease record, the
-        same audit trail. The teardown is the same too (literally
-        `bench_run_stop`'s, shared rather than copied), so an incident left
-        standing aborts into `recover_after_failed_run` exactly as a declared
-        run's would.
-
-        Never entered while a run is open (the declared run already holds
-        everything, and a second declaration would be refused), and never while
-        an incident stands: a new run is the stimulus class and waits for the
-        one incident that still gates, while the recovery class must reach the
-        board *through* it, and wrapping either in a run it cannot open would
-        break both. An incident that is open and does not stand is not one of
-        those cases: `begin_run` lets it through, and the teardown below is
-        where its recovery action runs.
+        """Run a bare effect as a single-action run under its declared device hold. Keep cleanup failures visible
+        in the reply.
         """
         try:
             resources = implicit_run_resources(self.config, name, args)
@@ -1527,21 +1396,8 @@ class AgenticHILToolService:
             raise
 
     def reload_description(self) -> JsonObject:
-        """Take the device description on disk, keeping the permissions in force.
-
-        The swap is one statement in the middle of this method, and everything
-        around it is either the decision (in `configreload`, which builds a whole
-        new configuration and hands it back rather than touching this one) or the
-        handover to the collaborators. Nothing here field-pokes a live config:
-        the object every collaborator holds is replaced with the new one, and the
-        collaborators that keep state derived from it (an open COM session, a
-        cached probe uid, a gdb session) are the ones that decide what of it
-        survives.
-
-        It runs on the dispatch path, so it is already under `_lifecycle_lock`
-        and inside the same serialization every other call gets. That, plus the
-        refusal while anything is held, is what makes "at a defined point" true:
-        no call is part-way through reading `self.config` while it changes.
+        """Reload device descriptions while retaining the permissions in force. Refuse when a run or incident still
+        holds devices.
         """
         reloaded, result = reload_description(
             self.config,
@@ -1554,18 +1410,7 @@ class AgenticHILToolService:
         return result
 
     def _unresolved_incident(self) -> JsonObject | None:
-        """This bench's open incident, or None when there is none.
-
-        Separate from `open_hardware_holds` because it is a different fact: a
-        quarantine can outlive every lease that produced it, and it is then
-        standing with nothing held. A description reload is refused on it all
-        the same: the operator is about to be asked to physically check the
-        devices the incident names, and a name that meant another board by the
-        time they read it is the one thing that check cannot survive.
-
-        Only the standing kind refuses. An incident nobody has to check is one
-        nobody is about to read a device name off, so there is nothing for a
-        rename to invalidate."""
+        """Find this bench's current incident without claiming an incident owned by another workspace."""
         if not self.coordinator.incident_stands:
             return None
         return {
@@ -1606,65 +1451,12 @@ class AgenticHILToolService:
             return {"tool": "hardware_lease_status", "side_effect_committed": False, **error.result}
 
     def hardware_recover(self, operator_statement: str | None = None, accept_config_change: bool = False) -> JsonObject:
-        """Clear this bench's quarantine, on its own or on a relayed statement.
+        """Clear a quarantine through the same coordinator and ledger as CLI recovery. `permissions.allow_recover`
+        authorizes the operation. For incidents requiring a physical check, the caller needs a person's verbatim
+        `operator_statement`, recorded as relayed evidence.
 
-        Before this tool a quarantine could be seen and explained over MCP and
-        cleared nowhere but at a shell, so on a host that has no shell an agent
-        watched a bench it could not return to service, including for incidents
-        that had provably never touched a board.
-
-        Two things gate it, and they are different in kind. `permissions
-        .allow_recover` is authorization: this bench's operator decides whether an
-        agent is in the recovery business at all, open by default like every grant
-        since 0.8.0 and narrowable to false and not back, through the same
-        one-way `project_config_set` as the rest.
-
-        The class boundary is not authorization and no grant reaches it. Safe
-        state (that a physical board is still and holds the firmware somebody
-        expects) is a claim about the world, and the only entity that can make
-        it is a person. That has not changed. What changed is who may carry the
-        sentence: an agent in a chat window has a person on the other end of it,
-        and telling that person to go find a shell, on a host that may not have
-        one, was never protecting anything. It only meant the claim was made out
-        of band and the ledger never saw it.
-
-        So the boundary now reads: the agent may not *make* the claim, and may
-        relay one. `operator_statement` is a string and not a boolean precisely
-        because of that split: a boolean is a flag the caller sets for itself,
-        which is why `confirm_safe_state` does not exist here and will not, while
-        a sentence about a bench is something the caller has to have been given.
-        Nothing here can verify it was; the tool's own description forbids
-        inventing one, the refusal that asks for one says that doing so writes
-        a false ledger record with the agent named as
-        actor, and the ledger keeps `operator_statement_via_agent` distinct from
-        an operator's own `operator_confirmation` so the two are never read as
-        the same evidence afterwards. The operator's command line stays in every
-        refusal as the direct route for when there is nobody to ask.
-
-        The transition, when it is allowed, is the same `coordinator.recover`
-        the CLI performs (one implementation, one set of marker-consistency
-        checks, one ledger), with the actor and the attestation saying which of
-        the two ways in was taken.
-
-        `accept_config_change` is the second half of that sameness, and it is a
-        boolean for the reason the paragraph above says `confirm_safe_state`
-        cannot be one: it attests nothing about a board. It states that the
-        difference between two configuration digests, both of which the refusal
-        printed, has been looked at. The refusal named this override from the
-        day it existed and the schema then refused the argument it named, so the
-        one way forward the tool handed an agent dead-ended on the tool itself,
-        for every incident older than a configuration edit, including the edit
-        that granted `allow_recover` in the first place. It travels into the same
-        ledger field the CLI writes, `config_change_accepted`, beside both
-        digests.
-
-        Idempotent, and honestly so: a bench with no open incident answers `ok`
-        with `was_quarantined: false` rather than failing, the way `bench_run_stop`
-        and `com_session_stop` do, so a second call after a successful one is
-        free. An open incident that does not stand answers `ok` and
-        `nothing_to_recover` too, and clears nothing, but it says
-        `was_quarantined: true` and names the incident, because `lease-status`
-        reports that bench quarantined under it and the two may not disagree.
+        `accept_config_change` records acceptance of both displayed configuration digests. A repeat call with no
+        open incident succeeds without clearing anything.
         """
         # Read first, refuse second, and deliberately in that order. Reading this
         # bench's state needs no grant anywhere in this project, nothing is
@@ -1810,20 +1602,7 @@ class AgenticHILToolService:
         return {**recovered, "was_quarantined": True, "cleared_reasons": reasons}
 
     def open_hardware_holds(self) -> JsonObject | None:
-        """What this server is holding, or None when it holds nothing.
-
-        A configuration write while something is held would change the policy
-        under an active lock: the mirror image of the rule that a run may only
-        touch what it declared. Both a declared run and a lease taken outside one
-        count: a COM session outlives `bench_run_stop` by design, so asking only
-        whether a run is open would miss the case where a board is still held.
-
-        `leases_under_incident` names the open leases registered under an
-        incident that no live session holds: a call took each of them and could
-        not give it back. No run declared them and no session stops them, so the
-        refusals built from this name the incident they wait for instead of a
-        stop call that frees nothing.
-        """
+        """Describe the runs or sessions whose device holds block a configuration change."""
         run = self.coordinator.run_status()
         leases = sorted(lease.lease_id for lease in self.coordinator.leases.values())
         if not run.get("run_active") and not leases:
@@ -1883,18 +1662,7 @@ class AgenticHILToolService:
             return {"tool": "bench_run_start", "side_effect_committed": False, **error.result}
 
     def bench_run_stop(self) -> JsonObject:
-        """Close the run and give the devices back.
-
-        Idempotent: closing a run that is not open is how an agent recovers from
-        losing track of its own state, so it answers instead of refusing.
-
-        This is the interactive half of the run teardown, so it carries the same
-        recovery seam the reactor's abort path does: an agent that drove its own
-        steps and hit a failure ends its run here, and the bench it hands back
-        should be one the next run can start on. The trigger is an incident still
-        standing after the devices are released: an interactive run has no step
-        list to read a verdict off, and an open incident is the same statement in
-        the form this call can actually see."""
+        """Release the run and its devices, then report any incident that still holds them."""
         declared = [item for item in (self.coordinator.run_status().get("declared_devices") or []) if isinstance(item, str)]
         try:
             stopped = self.coordinator.end_run()
@@ -1904,33 +1672,13 @@ class AgenticHILToolService:
         return stopped if recovery is None else {**stopped, "recovery": recovery}
 
     def _recover_if_run_left_an_incident(self, ended: bool, declared: list[str]) -> JsonObject | None:
-        """The run teardown's trigger, shared by both interactive spellings.
-
-        A declared run and an implicit single-action run end the same way, so
-        they ask the same question in the same place rather than each carrying a
-        copy of it: is an incident still standing now the devices are back? That
-        is the failure signal an interactive run has (there is no step list to
-        read a verdict off), and the implicit run inherits it unchanged, which is
-        what makes a bare effect call abort and recover exactly as the same call
-        does between `bench_run_start` and `bench_run_stop`.
-
-        Returns the run result's `recovery` block, or None when there was nothing
-        to recover from."""
+        """Attempt machine recovery when interactive run teardown leaves an incident."""
         if not ended or not self.coordinator.blocked:
             return None
         return self.recover_after_failed_run(declared)
 
     def _what_the_run_left_held(self, result: JsonObject) -> JsonObject:
-        """`bench_run_stop`'s account of what is still held, read once the call is over.
-
-        The coordinator gives one when the run ends, and the run's teardown and
-        the end of the call both come after that: a call inside the run that
-        failed into an incident keeps its lease until one of them ends the
-        incident and gives the lease back. Read again here, the account names
-        what holds the bench when the call returns, which is what `lease-status`
-        shows right after it, and the advice to stop sessions goes with the
-        leases a live COM, CAN or debug session holds, since stopping a session
-        frees only those."""
+        """Report leases and incidents that remain after the stop attempt."""
         if not isinstance(result, dict) or result.get("ok") is not True:
             return result
         released = result.get("released_devices")
@@ -1955,32 +1703,8 @@ class AgenticHILToolService:
         return self.coordinator.run_status()
 
     def test_reactor_run(self, payload: JsonObject) -> JsonObject:
-        """Run a plan, or start one detached, on the configuration this server holds.
-
-        The whole of what this adds to the command line is the binding: the CLI
-        runs the plan against the configuration it discovers from the working
-        directory a person is standing in, and this runs it against the one this
-        server was started on. Everything after that is the same code: the same
-        plan loader, the same workspace check on the path, the same lock
-        declaration, the same per-step permissions, the same report. So there is
-        no capability here that `agentic-hil test-reactor` did not already have,
-        and nothing an agent can reach through this that it could not reach by
-        shelling out. The point is that it no longer has to.
-
-        The two refusals the command line prints and exits non-zero on are
-        returned rather than raised, and unchanged: a plan that does not load, or
-        resolves outside `workspace_root`, and a coordination failure the run
-        could not answer for itself.
-
-        One refusal is this server's own, because only this server can see it.
-        A plan is a run of its own and takes the devices it names up front, and
-        an agent that opened `bench_run_start` on this server already has a run
-        open: the plan used to meet that hold as `device_busy` naming this
-        process's own pid, with the catalogue's advice to wait for another
-        owner's run to end, which is a run that ends when this agent ends it.
-        It is `run_already_active`, the one-run-per-owner answer, decided here
-        before anything is spawned or locked, so the detached form is refused
-        the same way and leaves no worker and no record behind.
+        """Run a plan against the current configuration, or submit it to a detached worker. A plan owns its own
+        device holds.
         """
         if self.coordinator.run_active:
             run = self.coordinator.run_status()
@@ -2045,20 +1769,7 @@ class AgenticHILToolService:
 
     @staticmethod
     def _bootstrap_selection(result: JsonObject) -> tuple[str | None, str | None]:
-        """The entry and probe an adoption's bootstrap read selected, for recovery to bind to.
-
-        Only an adoption/create/init read carries a `hardware_discovery` block, and
-        only such a read selects a physical probe the startup backend may not be
-        bound to. Every other call's incident is raised on the configured probe the
-        startup backend already targets, so this returns ``(None, None)`` and
-        recovery keeps that backend.
-
-        The probe is the enumerated spelling, never the folded resource id: it is
-        what a toolchain's serial selector (`adapter serial`, `hla_serial`, `sn=`) is matched against, so a
-        case-folded copy could select nothing. The entry is the `debugger_id` the
-        read named: a configuration with several debuggers is loaded unbound, so the
-        probe alone cannot say which toolchain and grants to recover the board
-        under. The two travel together and both come off the adoption result."""
+        """Take the debugger entry and serial from the bootstrap result so recovery targets the same probe."""
         if not isinstance(result, dict):
             return None, None
         discovery = result.get("hardware_discovery")
@@ -2071,27 +1782,7 @@ class AgenticHILToolService:
         return debugger, probe
 
     def _recovery_config(self, selected_probe: str | None, selected_debugger: str | None) -> AgenticHILConfig | None:
-        """The config a recovery action drives, bound to the entry and probe that raised it.
-
-        Returns None to mean "keep the startup config and its backend": there is no
-        ``selected_probe``, or the startup config already targets exactly it. Any
-        other answer is a throwaway config bound to the probe the read left in an
-        unknown state, and it is both the permission the recovery is checked against
-        and the binding its backend is built from.
-
-        Two shapes need binding. When the startup config is bound to one entry, a
-        ``selected_probe`` that does not fold equal to that entry's configured id is
-        the read giving its `probe_id` argument precedence, or an unbound entry that
-        gave the startup backend no selector at all: the entry is kept and only its
-        probe is re-pointed. When the startup config is unbound -- a file with
-        several debuggers, deliberately loaded with `config.debugger is None` -- the
-        `probe_id` alone names no toolchain, so the entry adoption selected
-        (``selected_debugger``) is bound with `bind_debugger` and then pointed at the
-        probe. Recovering through the startup binding in either case would reset, and
-        clear the incident from, the wrong board or no particular board at all.
-
-        A configuration with no debugger to name (none configured, or the read
-        named none) has nothing to bind a probe onto, so the startup config stands."""
+        """Resolve recovery against the debugger entry and physical probe that raised the incident."""
         if selected_probe is None:
             return None
         debugger = self.config.debugger
@@ -2123,22 +1814,7 @@ class AgenticHILToolService:
         return create_debugger_backend(recovery_config), True
 
     def _reset_grant_withheld(self, selected_probe: str | None, selected_debugger: str | None) -> bool:
-        """Whether a missing `allow_reset` is what left this incident standing.
-
-        True in one shape only: the recovery had everything it needed except the
-        grant for the physical act. The bench's policy asks for reset_halt, the
-        open incident is a single reason that only a reset into halt settles (a
-        re-read would have run and settled it otherwise), and the entry this call
-        selected does not grant `allow_reset`.
-
-        The refusal then names it `allow_reset_missing`, the word the run
-        teardown's recovery block already uses for a reset its probe withholds,
-        because it is the same withholding read at a different seam: the operator
-        has the same single decision either way, to grant the reset on that entry
-        or to go to the board. The entry it applies to is the `debugger_id` the
-        refusal already carries.
-
-        Asked before the stand-down, which ends the incident this reads."""
+        """Identify incidents machine recovery left open because the selected debugger's reset grant was closed."""
         config = self._recovery_config(selected_probe, selected_debugger) or self.config
         debugger = config.debugger
         if config.recovery.auto_recover != "reset_halt" or debugger is None or debugger.permissions.allow_reset:
@@ -2152,39 +1828,13 @@ class AgenticHILToolService:
         return reason is not None and reason not in RETRYABLE_CLEANUP_REASONS
 
     def _attempt_machine_recovery(self, selected_probe: str | None = None, selected_debugger: str | None = None) -> JsonObject | None:
-        """Clear a recoverable incident without an operator, or refuse to.
+        """Reap leftover debugger processes and use the least disruptive predicate that can settle the incident. A
+        read-only check excludes probes that reset on contact. Reset and halt require both recovery policy and
+        the selected debugger's reset grant.
 
-        Two safe-state predicates, and the weakest one that can settle the open
-        reason is the one that runs. Both first reap this owner's leftover
-        debugger processes. `readonly_probe` then re-reads the probe through
-        probe_target, which connects without resetting on every backend but
-        esptool (OpenOCD `init; targets`, pyOCD `status`, ST-Link `-HOTPLUG`),
-        so it cannot change the state it is attesting to. esptool reads an ESP32
-        only by resetting it into its ROM bootloader (`probe_resets_target`), so
-        that board has no read-only predicate, and a reason only a re-read was
-        to settle is left to stand down. `reset_halt` additionally drives the target
-        into a defined halted state first, which is what settles an unconfirmed
-        flash, reset, or session start: a physical act, gated on the bench's
-        recovery.auto_recover policy and on the allow_reset of the entry it will
-        be driven through.
-
-        ``selected_probe`` and ``selected_debugger`` are the physical probe and
-        the configured entry the just-finished call quarantined, when the call named
-        them -- an adoption bootstrap read does. The reset and probe run through a
-        backend bound to exactly that entry and probe, so the incident is both
-        settled and cleared from the board that raised it and no other; without them
-        the startup binding could reset, and clear the incident from, a different
-        probe, or (a multi-debugger file loaded unbound) refuse through the startup
-        `UnboundDebuggerBackend` and settle nothing at all. That same bound config
-        is every permission this recovery is checked against, in both directions:
-        an unbound service config neither withholds a read the selected entry in
-        fact grants, nor lends the reset predicate a grant that entry withholds,
-        because an unbound config carries neither. Every other incident is raised
-        on the configured probe the startup backend already targets, so both being
-        None keeps that backend and config.
-
-        Returns the recovery report, or None when the incident is not machine
-        recoverable or a predicate did not confirm the safe state."""
+        Bind recovery and its permission checks to the same entry and probe. Return None if the incident cannot
+        be settled by machine.
+        """
         # Resolved first, and once: it is the grant the recovery is authorized by,
         # the grant the reasons it may settle are derived from, and the binding its
         # backend is built from, so the three can never disagree about which board
@@ -2299,32 +1949,10 @@ class AgenticHILToolService:
         return self.coordinator.hold_for_recovery(resources)
 
     def recover_after_failed_run(self, devices: list[str] | None = None) -> JsonObject:
-        """Put the bench back into a state the next run can start from.
-
-        This is the run teardown's recovery seam. A run that failed has already
-        delivered its verdict (the failure is the result, and nothing here
-        changes it), so what is left to do is leave the bench usable instead of
-        leaving a padlock on it for a person to come and take off. The actions
-        are the ones `_attempt_machine_recovery` performs on the acquire path:
-        reap this owner's leftover debugger processes, drive the target into a
-        halted state where the bench's policy and the probe's grants allow it,
-        and re-read the probe to see that it answers.
-
-        It runs whether or not the failure raised an incident, because the two
-        cases want the same thing: a step that failed on an assertion leaves a
-        board in whatever state the test drove it to, and the next run should not
-        inherit it. When there *is* an incident and the actions performed the
-        thing it named as unconfirmed, the incident is resolved here too. See
-        `RECOVERY_ACTION_REASONS` for which reasons that covers and why the
-        `audit_broken` families are not among them.
-
-        The actions run under a hold on the probe they drive, taken the way a
-        call driving it takes one. A probe another owner holds, through a run, a
-        call or an incident, is not this teardown's to reset or re-read: nothing
-        is driven, and the block names `probe_held_elsewhere` and the refusal.
-
-        Returns the run result's `recovery` block. It never raises: a fault
-        inside recovery must not replace the run's own verdict with a crash."""
+        """Leave the bench ready for the next run without changing this run's verdict. Hold the probe before
+        reaping workers, resetting where permitted and confirming the probe answers. These actions can also
+        settle a matching open incident. Return recovery errors in the recovery report.
+        """
         block: JsonObject = {"attempted": False, "actions": [], "outcome": "skipped"}
         if devices:
             block["devices"] = sorted(devices)
@@ -2515,18 +2143,7 @@ class AgenticHILToolService:
         return merge_audit_status(failure, source)
 
     def _settle_incident_after_recovery(self, reset_halt: bool) -> JsonObject:
-        """Clear the incident the run was standing under, if the actions answered it.
-
-        A read-only re-read only settles what a re-read can settle; a verified
-        reset into halt settles everything but the `audit_broken` families. The
-        distinction is the same one the acquire path draws, and it is the whole
-        reason the wide set is not simply handed to every caller.
-
-        "The incident the run raised" and "the incident the run inherited" are
-        the same thing here, deliberately. A dead owner's unconfirmed cleanup is
-        exactly what the reset just erased, so an incident this owner adopted
-        ends on the same evidence as one its own lease raised; what the previous
-        process failed to confirm is not a fact about the board any more."""
+        """Clear an incident only when completed actions settle its reasons."""
         allowed = RECOVERY_ACTION_REASONS if reset_halt else RETRYABLE_CLEANUP_REASONS
         reason = self.coordinator.retryable_incident(allowed)
         if reason is None:
@@ -2553,18 +2170,7 @@ class AgenticHILToolService:
         return {"incident_resolved": True, "incident_open": False, "resolved_reason": reason, "resolved_quarantine_id": quarantine_id}
 
     def _settle_after_recovery_class_call(self, name: str, blocked_before: bool, result: JsonObject) -> JsonObject:
-        """Let a recovery-class call that succeeded clear the incident it ran under.
-
-        The call is the predicate. Nothing else here attests anything: the reset
-        that came back confirmed, or the probe that reported a detected target,
-        is the same evidence the acquire path's own recovery collects, arrived at
-        because the agent asked for it instead of because a gate ran it. So the
-        incident ends the same way, with the same ledger line.
-
-        Silent on failure by design: a recovery-class call whose incident could
-        not be cleared still returns its own result. The bench stays held and the
-        next call says so; swallowing the call's answer to report a bookkeeping
-        problem would lose the thing the caller actually asked for."""
+        """Use a successful recovery-class call to settle matching reasons on its incident."""
         if not blocked_before or name not in recovery_class_tools() or not isinstance(result, dict):
             return result
         allowed = recovery_class_settles(name, result)
@@ -2621,30 +2227,9 @@ class AgenticHILToolService:
         return True
 
     def _release_recovered_leases(self) -> bool:
-        """Drop every lease handle the cleared incident left behind.
-
-        Machine recovery only runs while no lease is active and it reaps this
-        owner's debugger processes, so any debug session is definitively gone.
-        Keeping its handle would let a later call act as if a live session were
-        still attached to the board. Dropping the service's own handle is not
-        enough on its own, though: the backend that actually owns the session
-        object (`GdbDebugSessions.session`) is told to discard it too, or a
-        session left `cleanup_required` with `hardware_state_unconfirmed` set
-        stays on file there and keeps refusing `debug_start_session` with
-        `session_already_active` even after the coordinator considers the
-        incident it raised settled.
-
-        The handles are not all the incident held. Ending it set every lease it
-        held back to `active`, still registered, and a lease the service keeps no
-        handle on, such as the one an adoption read or a COM call took, goes back
-        here too: the call that took it is over, and a lease left registered is
-        a hold nothing ends, since no run declared it and no session stops it.
-
-        Returns whether every release confirmed. `HardwareLease.release()` fails
-        closed: a release that cannot persist its own record re-quarantines the
-        bench under a fresh `lease_release_unconfirmed` incident, and a caller
-        that stamped `incident_resolved: true` regardless would contradict what
-        `hardware_lease_status` then reports."""
+        """Release retained handles after recovery. Keep an incident visible if the release record cannot be
+        committed.
+        """
         handles: list[HardwareLease] = []
         for lease in (self._debug_lease, self._quarantined_lease):
             if lease is not None and not any(lease is held for held in handles):
@@ -2682,16 +2267,7 @@ class AgenticHILToolService:
         return released
 
     def _lease_release_reblocked(self) -> JsonObject | None:
-        """The open-incident envelope when giving the leases back re-quarantined the bench.
-
-        Inspected after `_release_recovered_leases`, and the coordinator's own
-        final state is the authority: a release that could not be confirmed fails
-        closed, so if the coordinator is blocked again the incident this run
-        raised was cleared but the bench is not free: a new
-        `lease_release_unconfirmed` incident stands in its place. Reporting
-        success here would tell a caller to continue on a quarantined bench, so
-        this returns the new open incident's cleanup/quarantine fields instead;
-        `None` when the release confirmed and the bench really is clear."""
+        """Report the incident that remains when releasing a recovered lease quarantines the bench again."""
         if not self.coordinator.blocked:
             return None
         reasons = sorted({reason for lease in self.coordinator.leases.values() for reason in lease.cleanup_reasons()})
@@ -2762,16 +2338,7 @@ class AgenticHILToolService:
         return self._settle_capture(result, state)
 
     def _settle_capture(self, result: JsonObject, state: JsonObject) -> JsonObject:
-        """Merge what the capture's COM session left to clean up into the answer.
-
-        The probe's lease writes its own lease fields over the flash result, so a
-        session that could not be stopped, or whose audit failed, would vanish
-        from the answer behind a probe lease that settled cleanly. Its
-        `cleanup_required`, `quarantined`, reasons and audit errors are merged in
-        as `com_session_start` and `com_session_stop` reported them, and the
-        report is written again when that changed anything, so the record says
-        what the answer says. The report keeps the capture's `until` and wait in
-        force; the answer leaves them out."""
+        """Add any unsettled COM cleanup from a flash capture to the flash result."""
         sources = [source for source in state.get("sessions", []) if isinstance(source, dict)]
         merged = dict(result)
         for source in sources:
@@ -2985,25 +2552,7 @@ class AgenticHILToolService:
         return {**final, **lease.status()}
 
     def _readonly_failure_is_settled(self, result: JsonObject) -> bool:
-        """Whether a read-only one-shot's failure result leaves nothing unknown.
-
-        The abort point has to be the backend's claim, never this layer's
-        inference from fields the backend did not write. Only the backend knows
-        where its own run stopped, and each one says so the same way, with
-        ``target_contacted: false`` and ``side_effect_status: not_started``,
-        which it writes exactly where it has the evidence: OpenOCD when a
-        classification that names a failure to reach the target meets an absent
-        init-stage marker, pyOCD and ST-Link when the toolchain's own words say
-        no probe was opened or no target answered.
-
-        Absence of those fields is not the opposite claim, and it was read as one
-        until this check demanded them. A returned result proves the spawned
-        toolchain child was reaped, so nothing will act on the board from here
-        on; it proves nothing about what already happened, and a read on this
-        bench is not passive: an SWD attach halts the core, and a process killed
-        at its deadline never ran the ``shutdown`` in its own command string.
-        Exceptions never reach this: a raise proves nothing about the child
-        process and keeps quarantining as ``debugger_call_exception``."""
+        """Recognize a known read-only outcome whose operation and cleanup leave no uncertainty."""
         return (
             result.get("target_contacted") is False
             and result.get("side_effect_status") == "not_started"
@@ -3181,22 +2730,10 @@ def audited_hardware_tools() -> set[str]:
 
 
 def audit_gated_tools() -> set[str]:
-    """The audited tools whose audit trail is proven writable before they run.
+    """List the tools that require a writable audit trail before starting.
 
-    Every audited hardware tool but one. `project_config_create` is the way out
-    of an unusable `state_root`, and `ensure_audit_ready` writes under exactly
-    that root, so gating the two together made the broken thing guard the call
-    that replaces it: a bench whose generated `state_root` the enforcer refuses
-    answered `audit_unavailable` to every hardware action *and* to the
-    regeneration, and the only route left was hand-editing the file the doctrine
-    forbids editing by hand (#353).
-
-    What it costs is stated rather than hidden: this one call reads a probe with
-    no proof that an audit trail can be written, because the proof it would ask
-    for is the thing it exists to restore. It is still refused while a run or a
-    session holds the bench, still blocked while this bench is quarantined, still
-    leases the probe it reads, and it writes a `state_root` chosen by
-    `provisionable_state_root`, whose whole job is that the next write passes.
+    `project_config_create` skips this check so it can replace an unusable
+    `state_root`. Quarantine and device lease checks still apply to discovery.
     """
     return audited_hardware_tools() - {PROJECT_CONFIG_CREATE}
 
@@ -3298,42 +2835,12 @@ def sessionless_capable_debug_tools() -> frozenset[str]:
 
 
 def sessionless_debug_reads(backend: DebuggerBackend) -> frozenset[str]:
-    """Which typed-debug reads this backend answers with no debug session open.
-
-    The one place that answers that question, and it answers it from what the
-    backend implements rather than from what it is called: the backend names the
-    reads it serves standalone (`DebuggerBackend.sessionless_debug_tools`, which
-    ST-Link answers with both of them because its `-r` attaches and reads with no
-    GDB behind it), and that answer is narrowed to the reads whose class is the
-    backend's to decide at all. No backend type is named here or in either
-    caller, so a backend that grows the ability later is admitted by this same
-    call, with nothing else to change.
-
-    Two callers ask it, and they must not be able to disagree: the coordination
-    layer, deciding whether a read takes its own one-shot debugger lease or runs
-    on a session's, and the test reactor, deciding whether a plan carrying that
-    read needs a `debug_start` step at all. A bench where one said yes and the
-    other no would run a plan step outside any lease.
-
-    Narrowed rather than trusted whole because a backend naming something outside
-    that pair would be claiming a class this project never gives away: a
-    breakpoint, a resume or a session lifecycle is a session operation on every
-    backend, and honouring a wider claim would lease one as a standalone probe
-    contact and let a plan carry it with no session open."""
+    """List the typed reads this backend can perform without a persistent debug session."""
     return frozenset(backend.sessionless_debug_tools()) & sessionless_capable_debug_tools()
 
 
 def configured_sessionless_debug_reads(config: AgenticHILConfig, debugger_id: str | None = None) -> frozenset[str]:
-    """The same answer, for a configured probe nothing has built a backend for.
-
-    A caller holding a live backend asks `sessionless_debug_reads` directly. The
-    test reactor's preflight holds none and must not acquire one: a plan it
-    refuses has opened no service, taken no lock and created no directory. So it
-    builds the backend object this configuration names, asks the one place above,
-    and drops it again. That is affordable precisely because a backend does its
-    work in its calls and not in its constructor: building one spawns no process,
-    opens no probe, takes no lock and writes no file, and `close()` on one that
-    never started a session only clears the session it does not have."""
+    """Use the configured backend capabilities even before the service has built that backend."""
     bound = config if debugger_id is None or debugger_id == config.debugger_id else bind_debugger(config, debugger_id)
     backend = create_debugger_backend(bound)
     try:
@@ -3388,15 +2895,7 @@ LISTING_DESCRIPTION_LIMIT = 400
 
 
 def listed_tools(config: AgenticHILConfig | None) -> list[JsonObject]:
-    """The tools a `tools/list` answer holds for `config`, in catalogue order.
-
-    Without a configuration every tool is listed, as before. With one, a tool is
-    hidden only when the configuration cannot use it: CAN tools need a CAN bus,
-    power-supply tools need a supply, and the debug tools need the bound probe to
-    open debug sessions with its permissions allowing it (the symbol reads also
-    stand when the probe serves them without a session). A hidden tool still
-    answers `tools/call` exactly as before; this decides only what is offered.
-    The tools that act on the board name it when its name is a real one."""
+    """Publish the tool definitions available under this configuration in catalogue order."""
     if config is None:
         return list(MCP_TOOLS)
     hidden = listing_hidden_names(config)
@@ -3478,29 +2977,7 @@ def listing_board_tool(tool: JsonObject, board: tuple[str, str]) -> JsonObject:
 
 
 def implicit_run_tools() -> set[str]:
-    """Effect tools that a bare call wraps in a run it declares for itself.
-
-    Derived rather than listed, so a tool that joins the incident-marking set
-    later joins this one with it instead of being silently left outside the run
-    model. The base is `audited_hardware_tools` (precisely the calls whose
-    failure can raise an incident, and whose audit trail is proven writable
-    before the board is touched), less four groups:
-
-    * the read-only ones. A read leaves nothing for a recovery action to put
-      back.
-    * the session starts, for the reason given at `_SESSION_START_TOOLS`.
-    * the calls made *through* an open debug session. A recovery action reaps
-      this owner's debugger processes and drops the debug lease, so a run that
-      opened and closed around one call inside a session would take the session
-      with it, and a session is precisely the case where the agent's own hold
-      already spans several calls. Its teardown is `debug_stop_session` and the
-      containment tools beside it, which stay reachable through an incident on
-      purpose.
-    * the two configuration tools, which refuse while a run holds the bench:
-      wrapping either in a run would make it refuse itself.
-
-    A tool in this set is still only wrapped when there is no run open and no
-    incident standing; see `_in_implicit_run`."""
+    """Effects that need a single-action run when called without one already open."""
     session_scoped_debug = debugger_effect_tools() - debugger_one_shot_tools()
     return audited_hardware_tools() - _READ_ONLY_HARDWARE_TOOLS - _SESSION_START_TOOLS - session_scoped_debug - {
         PROJECT_CONFIG_ADOPT,
@@ -3548,23 +3025,7 @@ def implicit_run_resources(config: AgenticHILConfig, name: str, args: JsonObject
 
 
 def recovery_class_tools() -> set[str]:
-    """The calls that are the remedy for an incident, not a use of the bench.
-
-    An incident is what a failed run leaves behind, and the answer to it is to
-    put the target back into a known state. Refusing exactly the calls that do
-    that (probe it, reset it, flash a known image onto it) made the incident a
-    padlock: the one route out was a person at a command line, for a condition a
-    reset settles. So these run *during* an incident.
-
-    The line is what the call is for, not how physical it is: a reset drives the
-    target harder than a `com_write` does. The stimulus class (`com_write`,
-    `can_send`, session starts, new runs) stays behind the incident, because
-    those neither establish a known state nor are meaningful without one, and a
-    measurement taken across an unresolved incident is a measurement nobody can
-    stand behind afterwards.
-
-    `debug_halt` reaches the same conclusion from the other side and is already
-    in `containment_tools`, which the same gate lets through."""
+    """Calls allowed to run under quarantine when their result can settle the incident."""
     return {"probe_target", "reset_target", "flash_firmware"}
 
 
@@ -3714,40 +3175,11 @@ def probe_addressing_tools() -> set[str]:
 
 
 def unnamed_probe_error(tool: str, config: AgenticHILConfig) -> JsonObject:
-    """Refuse to drive a board when the bound probe cannot be told apart from
-    another configured one.
+    """Refuse ambiguous probe selection when multiple debuggers are configured.
 
-    This is a naming check, not a hardware one. A call here always drives
-    whichever debugger this server is bound to; if that entry has no
-    probe_id while other debuggers are configured, nothing says the bound
-    name and the physical probe actually agree, which is the gap
-    `config.validate_debuggers` closes between *configured* entries and
-    cannot close here, because config load must work with no hardware
-    attached and cannot demand an id nobody has discovered yet. This refusal
-    is what closes it once a board is actually about to be driven, where
-    picking the wrong one is the failure that matters. It fires only once
-    more than one debugger is configured, because that is the only place the
-    naming ambiguity this guards against can exist: a single configured
-    debugger has no other entry to be confused with, so every call here can
-    only ever mean that one, whether or not it names its probe. Refusing it
-    too would not remove any ambiguity; it would only block the common
-    single-board bench, including the Nucleo-F446RE + ST-Link + OpenOCD bench
-    this project documents as its supported first path, for which
-    `debugger_probes_list` answers `not_supported` (OpenOCD cannot
-    self-enumerate a serial to write down), and it would give a probe with no
-    serial pyOCD or ST-Link can read either (the debugger analogue of the
-    CH340-style adapters `com_ports` already has to tolerate) no way to
-    satisfy the demand at all.
-
-    What the single-debugger exemption does not cover: whether the one probe
-    behind an unnamed debugger is still the physical unit it was last run.
-    Nothing here, and nothing at the pyOCD/ST-Link/OpenOCD boundary either,
-    pins that without a probe_id: the coordination lock has the identical
-    blind spot for the identical reason (see
-    devices.DebuggerDevice.identity_warning). An operator who wants that
-    guarantee sets probe_id, checked against the attached probe at the pyOCD
-    and ST-Link hardware boundary and passed to OpenOCD as the serial of the
-    probe to open, whether one debugger is configured or several."""
+    A single configured debugger can omit `probe_id` because the entry is
+    unambiguous. Set `probe_id` to pin the physical probe on any bench.
+    """
     return {
         "ok": False,
         "tool": tool,
@@ -3767,25 +3199,7 @@ def unnamed_probe_error(tool: str, config: AgenticHILConfig) -> JsonObject:
 
 
 def attach_debugger_remediation(result: JsonObject) -> JsonObject:
-    """A debugger-backed refusal with the catalogue's advice for its backend (#644).
-
-    The backends and the debug session answer most of their refusals without the
-    remediation fields, and the advice for those depends on which debugger said
-    it: an OpenOCD timeout and a pyOCD timeout are different waits with different
-    reads. So the one place a debugger tool's result leaves the service fills it
-    here, under the rule below and nowhere else:
-
-    - only a top-level refusal (`ok` false) with an `error_type` is filled; a
-      success that names a target fault (`target_error_type`) is the session's
-      own report and carries its own `suggested_actions`, and a refusal nested
-      inside another object belongs to whatever produced that object;
-    - a refusal that already carries `remediation` keeps it: the producer that
-      wrote advice for its own case knows more than the catalogue does;
-    - a refusal that names no `backend` is left alone, because the scoped entry
-      is chosen by it and a bare fallback without it would be a guess;
-    - the lookup is the catalogue's own, scoped first and bare second, so a
-      pair #516 deliberately keeps silent stays silent: neither key exists.
-    """
+    """Add backend-scoped remediation when a refusal has no more specific advice already."""
     if result.get("ok") is not False or "remediation" in result:
         return result
     error_type = result.get("error_type")
@@ -3810,15 +3224,7 @@ def debugger_tools() -> set[str]:
 
 
 def prominent_config_status_tools() -> set[str]:
-    """The tools that state which configuration decided the answer, always.
-
-    Every other result carries the block only when there is something to report.
-    These two are where an operator goes to compare two answers about one bench
-    (`debugger_info` against `agentic-hil doctor`, and `project_config_describe`
-    for what the file leaves open), so for them "nothing has moved" has to be a
-    statement rather than an absence. It holds for their refusals too: a call
-    that is refused still answered out of some configuration, and which one it
-    was is exactly what the operator is trying to establish."""
+    """Tools that always report which configuration they used."""
     return {"debugger_info", PROJECT_CONFIG_DESCRIBE}
 
 
@@ -3909,38 +3315,15 @@ def generated_default_narrowings(document: JsonObject) -> set[str]:
 
 
 def narrowed_permissions(document: JsonObject) -> list[str]:
-    """Every permission this document withholds *beyond the generated default*.
-
-    Read off the document that is about to be written, which is the only place
-    the answer is. A regeneration puts the permissions of the file it replaces
-    back on the entries that were already there, so a document leaving this list
-    empty and one leaving it long are both ordinary outcomes of the same call,
-    and a result that claimed the first while writing the second would be telling
-    an operator their narrowed bench had just been reopened.
-
-    "Beyond the generated default" rather than "every false value", because a
-    generation writes two of them false itself, and those two are
-    not a narrowing: nobody chose them for this bench and there is nothing for an
-    operator to restore. Reporting them here would answer the question this list
-    exists to answer (did anything survive, or get taken away?) with a standing
-    yes on every fresh file. They are stated in the generated header instead, and
-    `permissions` in the same result still carries the full true/false surface."""
+    """Report refused permissions beyond the generated defaults. The default flash interlocks do not count as
+    narrowings.
+    """
     by_default = generated_default_narrowings(document)
     return sorted(path for path, granted in permission_surface(document).items() if not granted and path not in by_default)
 
 
 def _generated_config_header(document: JsonObject) -> str:
-    """The header of a generated file, saying what the file below it says.
-
-    Not a fixed sentence. `# every permission below is true` was written on a
-    regeneration that had just carried a narrowing over, and a header that
-    contradicts the document under it is worse than no header: it is the one part
-    a person reads before the keys.
-
-    Two things can put a `false` in the document and they read differently, so
-    they are stated apart: the pair a generation writes false on purpose, which is
-    fixed text, and a permission carried over from what the writing server had
-    loaded, which is listed."""
+    """Generate the header from the actual grants in the written document."""
     carried = narrowed_permissions(document)
     opening = (
         "# Every permission below is true (probing, resetting, flashing, and the serial\n"
@@ -3964,21 +3347,7 @@ def _generated_config_header(document: JsonObject) -> str:
 
 
 def _create_discovery_next_step(discovery: JsonObject, current: AgenticHILConfig | None) -> str:
-    """The way forward a failed generation hands back, usable from where the caller is.
-
-    Discovery's own `next_step` is right wherever it points at a command that can
-    run from here. The one place it does not is `probe_inventory_incomplete` on a
-    workspace with no configuration yet: that refusal is written for an operator at
-    a shell, and it says "run this again", which over MCP means this tool and not a
-    command. It is also the one refusal that must never send this caller to
-    `agentic-hil adopt-hardware`, which begins by loading the authoritative
-    configuration: an unprovisioned workspace has none, so following it would land
-    on `config_file_not_found` and redirect straight back to this tool -- a loop
-    rather than a step (review round 2, finding 2). So the unprovisioned case is
-    rewritten to what actually reaches a bound bench from here: attach a probe this
-    host's inventory can see, which this call then binds on its own, or install the
-    vendor CLI for an authoritative count.
-    """
+    """Choose a discovery remedy that works from the caller's interface."""
     if current is None and discovery.get("error_type") == "probe_inventory_incomplete":
         return (
             "This workspace has no configuration yet, and this host's USB serial inventory saw no ST-Link at all, so "
@@ -4002,22 +3371,9 @@ def project_config_create(
     coordinator: HardwareCoordinator | None = None,
     open_holds: JsonObject | None = None,
 ) -> JsonObject:
-    """Generate this workspace's authoritative configuration.
-
-    ``existing`` is the configuration this server is bound to, or None when it
-    started without one. It is never taken from a caller's argument: generation
-    is for the workspace the server is bound to and for no other, and no
-    parameter exists that could name a different one.
-
-    ``coordinator`` and ``open_holds`` are the caller's own, and a configured
-    server passes both. Generation reads a board (hardware discovery enumerates
-    probes and connects in HOTPLUG mode), so it is a hardware call and is held to
-    what every hardware call on this machine is held to: it is refused while this
-    server holds a run or a session, and the probe it reads is leased, so a board
-    another process owns answers `device_busy` instead of being connected to
-    behind its owner's back. A server that has no configuration yet has neither,
-    and there is nothing for it to coordinate against: no policy, no state root,
-    no lease directory, and no run that could be holding anything."""
+    """Generate the authoritative configuration for this workspace. Multiple attached probes require explicit
+    selection.
+    """
     try:
         return _project_config_create(workspace, existing, probe_id=probe_id, coordinator=coordinator, open_holds=open_holds)
     except ConfigError as error:
@@ -4246,17 +3602,7 @@ def _create_in_open_run_refusal(existing: AgenticHILConfig, open_holds: JsonObje
 
 @contextmanager
 def generation_locks(*, frontend: str = "mcp") -> Iterator[BenchMutex]:
-    """The bench a repair generation holds its device locks in, from the read to the write.
-
-    Passed to ``discover_for_generation`` as ``generation_bench``. On the
-    broken-`state_root` repair path -- the one generation path with no open-run
-    check behind it -- discovery takes every configured device lock into this
-    bench and leaves them held; every other path leaves it empty and the release
-    here is a no-op. Releasing only on the way out, once the document has been
-    generated, written and validated (and any rollback done), is what closes the
-    window a foreign UART- or CAN-only run could otherwise start in between the
-    read and the replacement and have its configuration rewritten beneath it
-    (review round 1, finding 2)."""
+    """Keep machine device locks held across repair discovery and the authoritative write."""
     bench = BenchMutex(frontend=frontend)
     try:
         yield bench
@@ -4265,29 +3611,7 @@ def generation_locks(*, frontend: str = "mcp") -> Iterator[BenchMutex]:
 
 
 def _generation_probe_id(current: AgenticHILConfig | None) -> str | None:
-    """The bound probe serial a regeneration reads, when the file names exactly one.
-
-    Generation reads a single board, and when the configuration being regenerated
-    already binds one debugger to a probe serial, that serial is the board this
-    project is about, recorded in the authoritative file. Handing it to discovery
-    selects that board, so an OpenOCD-only host regenerates the already-bound entry
-    instead of refusing it `probe_inventory_incomplete` for a count it could not
-    prove complete (review round 2, finding 1). This is the generation analogue of
-    what `project_config_adopt_hardware` already does with `configured_probe_id`.
-
-    What it is not is anybody naming a probe. The serial in the file was itself
-    read off the USB serial inventory in the ordinary case, so carrying it back
-    proves nothing about how many probes are attached now, and the caller passes it
-    as `probe_named_by: configuration` so the sole-probe caveat is made again.
-    Treating it as the operator's own choice is what silently dropped the caveat
-    off `agentic-hil init --force` over a bound file (#423).
-
-    Returned only when there is exactly one configured debugger and it names a
-    probe: an unbound placeholder leaves the read unbound as before, and a bench of
-    several debuggers is one a single-board read would not resolve unambiguously,
-    so neither carries a selection here. A serial the inventory cannot see is still
-    refused by discovery's own `select_probe_id`, so this only ever narrows a read
-    to the operator's recorded board; it never invents one."""
+    """Reuse the configured serial only if the configuration names exactly one bound probe."""
     if current is None or len(current.debuggers) != 1:
         return None
     (entry,) = current.debuggers.values()
@@ -4305,76 +3629,12 @@ def discover_for_generation(
     profile: JsonObject | None = None,
     probe_id: str | None = None,
 ) -> tuple[JsonObject, JsonObject | None, str | None]:
-    """Read what is attached, holding everything a probe read holds.
+    """Use the same audited, leased discovery as hardware adoption whenever a valid configuration exists. A
+    configured bench without a coordinator gets one for the duration of this read.
 
-    Public because `agentic-hil init` writes the same file out of the same read
-    and so is held to the same lifecycle. ``tool``,
-    ``reason_prefix`` and ``frontend`` are the whole of what a caller varies:
-    which name the audit record and every refusal carry, which name an incident
-    is filed under, and which frontend an owned coordinator announces itself as.
-    What is read, what is locked and what happens when any of it fails are not
-    a caller's to vary: that was the defect.
-
-    ``generation_bench`` is the one thing a caller must vary on the repair path,
-    and it is a lifetime rather than a policy. The broken-`state_root` path takes
-    its device locks into this bench and leaves them held so the caller can keep
-    them across the authoritative write; passing `generation_locks()` and
-    releasing it once the write commits is what closes the window between this
-    read and the replacement (review round 1, finding 2). Every other path leaves
-    it untouched.
-
-    Not a partial copy of the adoption path any more but the same function:
-    `discover_under_hardware_lease` proves the audit trail writable before the
-    board is touched, locks the enumeration pseudo-resource and the probe the
-    enumeration selects, writes the read to the audit trail, checks every release
-    and re-commits the state the leases ended in, and quarantines on an
-    exception, a failed release or a record it cannot write. A regeneration that
-    reported `ok: true` over a board this process is still holding was the one
-    thing that could not be allowed to differ between the two callers, so they no
-    longer have two implementations to differ in.
-
-    ``resources`` is what this call is about, and for a regeneration that is every
-    configured entry that names a physical board, not only the bound one. The
-    file being rewritten states the policy for all of them, so none may be under
-    another owner's run while it is replaced, and the entry another process holds
-    through its `resource_id` is exactly the case a lock on the enumerated serial
-    alone would miss.
-
-    A workspace with no configuration at all has none of that machinery: no
-    policy to audit against, no `state_root` under which a lease could be
-    recorded. It is the first `init` and the first `project_config_create` of a
-    workspace, so refusing it outright would leave no way to reach a configured
-    one at all; the audit trail and the lease record are what it goes without,
-    and the caller says so in its own result rather than letting the read pass
-    unremarked. But "this project holds no lease" was never "nobody holds this
-    board": another workspace, another server, or an `adopt-hardware` in a
-    different project can be mid-HOTPLUG on the same physical ST-Link right now.
-    The enumeration pseudo-resource and the probe lock live under the user's
-    home, keyed on the device and reachable with no configuration
-    (`agentic_hil.bench`), so the bootstrap read still takes them (the host-wide
-    enumeration before it enumerates, `probe:<serial>` before it says the first
-    word to the selected board) and answers `device_busy` without connecting
-    when either is held. Physical-device exclusion is not the part that needed a
-    policy.
-
-    ``current`` decides that, and ``coordinator`` never does. An unprovisioned
-    server has no coordinator and hands None, and the in-lock reread is exactly
-    where it may still find a configuration: the second of two racing servers
-    creates none, it loads the one the first just wrote. Treating "no coordinator"
-    as "no configuration" made that server read the board directly: unaudited,
-    unleased, past the `resource_id` holder the file it had just loaded names, and
-    outside the quarantine path. So a configuration without a coordinator gets one
-    of its own for the length of the read, and the read goes through the same
-    function every other caller uses.
-
-    The third value is why the read went without a lease and an audit record,
-    when it did, for the caller to publish. It is filled in for the one case this
-    function decides on its own: a configuration that loads and names a
-    `state_root` the enforcer refuses, which a regeneration will replace with a
-    usable one, `generation_audit_barrier` is where that case is told apart from
-    a corrupt report state or any other audit failure a regeneration does not
-    repair, which stay refused. A caller that handed None already knows why it did
-    and gets None back rather than a reason invented here.
+    A new project uses machine device locks. Regeneration may use those locks when it can repair an invalid
+    state root, and the caller keeps configured device locks through the authoritative write. Return the reason
+    for unaudited discovery when this function selects that repair path.
     """
     if current is None:
         # No third answer here: the caller handed the None and already holds a
@@ -4459,27 +3719,7 @@ def discover_for_generation(
 
 
 def generation_audit_barrier(current: AgenticHILConfig) -> ConfigError | None:
-    """The `state_root` path failure a regeneration repairs, or None.
-
-    `ensure_audit_ready` refuses for two unrelated reasons, and only one of them
-    is this call's to route around. `unsafe_configured_path` is the `state_root`
-    spelling itself being one the enforcer will not accept, it resolves
-    elsewhere, leaves the workspace, or cannot be written, and that is exactly
-    what a regeneration replaces, because `provisionable_state_root` chooses a
-    root that passes the same check. Every other failure is about content under a
-    `state_root` that is otherwise fine: a corrupt `report-state.json` is
-    `report_state_damaged`, a full disk or a vanished mount is an `OSError`. A
-    regeneration does not touch those, so reading the board around them would
-    bypass the audit gate for a failure it does not repair and then report a
-    repair that never happened, the next hardware call would meet the very same
-    wall (review round 0, finding 1).
-
-    So only the path refusal returns here, and only when the root this workspace
-    would regenerate onto is a real one and a *different* one. A regeneration that
-    lands back on the same broken spelling repairs nothing, and is left to the
-    ordinary `audit_unavailable` refusal, the same answer every other unrepaired
-    audit failure gets.
-    """
+    """Identify state-root failures that regeneration may repair. Other audit failures still refuse discovery."""
     try:
         ensure_audit_ready(current)
     except OSError:
@@ -4492,18 +3732,7 @@ def generation_audit_barrier(current: AgenticHILConfig) -> ConfigError | None:
 
 
 def _regeneration_moves_state_root(current: AgenticHILConfig) -> bool:
-    """Whether regenerating this workspace names a usable, different `state_root`.
-
-    `provisionable_state_root` returns the exact root a regeneration writes,
-    chosen to pass every check a later write applies, so a value it returns is
-    usable by construction. The one thing left to establish is that it *moves*: a
-    broken `state_root` whose replacement is the same spelling, a compromised
-    subtree under a root that itself resolves cleanly, for one, is not repaired
-    by writing the file to name it again, and reading the board around that would
-    claim a repair that never lands. When nothing is provisionable at all a
-    regeneration repairs nothing either, so that is False too, and the read is
-    refused rather than spent.
-    """
+    """Check that regeneration would replace the unusable state root with a different usable one."""
     try:
         # The file in force is the one a regeneration rewrites, and where it
         # stands is half of what the replacement root is chosen from, so this
@@ -4516,68 +3745,12 @@ def _regeneration_moves_state_root(current: AgenticHILConfig) -> bool:
 
 
 def _discover_without_policy(*, tool: str, frontend: str, resources: list[str] | None = None, bench: BenchMutex | None = None, profile: JsonObject | None = None, probe_id: str | None = None, probe_named_by: str = PROBE_NAMED_BY_CONFIGURATION) -> tuple[JsonObject, JsonObject | None]:
-    """Bootstrap discovery with machine-wide physical exclusion but no lease.
+    """Take the enumeration lock, configured device aliases and selected probe lock before contact without a lease.
+    Configured aliases can represent devices another run holds without a probe serial. When given a bench, leave
+    its locks for the caller to release after the repaired configuration is committed.
 
-    Two callers, and both read the board with no `state_root` to record a lease
-    under and no policy to audit against: the first `init`/`project_config_create`
-    of a workspace, which has no configuration at all, and a regeneration whose
-    configuration loads but names a `state_root` the enforcer refuses, which has
-    the same absence of a place to write. What is *not* absent is the risk the
-    mutex exists for: the enumeration and the HOTPLUG connect are the same
-    hardware read they are under a lease, and the same ST-Link can be held by
-    another workspace on this machine. So the device locks are taken directly
-    through `BenchMutex` (the host-wide enumeration pseudo-resource around the
-    whole read, and `probe:<serial>` in `before_connect`, which is the last point
-    before anything is said to the selected board), and a board another owner is
-    holding comes back `device_busy` here exactly as it would through
-    `discover_under_hardware_lease`, with nothing said to it.
-
-    ``resources`` are the configured lock aliases the caller wants held for the
-    read, and they are the whole of what the regeneration caller adds over a first
-    `init`. A first init knows no alias, but a configured bench does, and a run
-    another owner holds through a debugger's `resource_id` locks
-    ``physical:<resource_id>``, a key no enumeration derives, so the
-    `probe:<serial>` locks alone would read the board out from under it. On the
-    broken-`state_root` repair path the caller passes every machine-wide device
-    lock the configuration names -- UART and CAN as well as the probes -- because
-    the open-run check that would otherwise have caught a foreign UART- or
-    CAN-only run was skipped, and those runs hold no probe alias
-    (`configured_device_resources`). Acquired up front beside the enumeration
-    lock, so the regeneration honours the same device exclusion a leased run would
-    even though it has no `state_root` under which to record a lease (review round
-    0, finding 2).
-
-    ``bench`` is who releases those locks. Without one this function owns a bench
-    for the length of the read and releases everything on the way out, which is
-    the first-`init` case with no configuration to hold the read past. A
-    regeneration hands its own bench in and does *not* have it released here: the
-    file it is about to rewrite is one a foreign UART- or CAN-only run could
-    otherwise take between this read and the authoritative write, so the caller
-    keeps every configured device lock held across discovery, document generation
-    and the replacement, and releases only once that is done (review round 1,
-    finding 2).
-
-    ``probe_id`` is the selection a regeneration carries out of the file being
-    rewritten, when that file already binds one probe. Passing it makes the read an
-    explicit selection rather than an inference off the USB serial inventory, so an
-    OpenOCD-only host regenerates the bound entry instead of refusing it
-    `probe_inventory_incomplete` off a count that could not rule out a second probe
-    (review round 2, finding 1). None on the first `init`/`project_config_create`
-    of a workspace, which binds nothing yet.
-
-    It is carried as `probe_named_by: configuration`, which is the whole of what
-    this path claims about it: a serial out of a file is not somebody looking at
-    the bench and naming a board, so it selects exactly like an operator's
-    `--probe-id` and suppresses nothing. The USB inventory that produced it could
-    not rule out a VCP-less probe when the file was written and still cannot, so
-    the regenerated file carries the same caveat the first one did rather than
-    losing it on the way through (#423).
-
-    Returns the discovery and, when a lock refused, the refusal that is the whole
-    answer. A refusal from `before_connect` is surfaced as that refusal rather
-    than as the discovery result: `discover_attached_hardware` would otherwise
-    hand it back as an unsuccessful read, which the caller would write a
-    placeholder file from instead of refusing.
+    Keep the source of the probe selection in the report. Surface lock refusals directly so the caller cannot
+    mistake a busy device for incomplete discovery and write a placeholder.
     """
     caller_owns_bench = bench is not None
     if bench is None:
