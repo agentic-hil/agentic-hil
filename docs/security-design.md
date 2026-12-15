@@ -1,6 +1,6 @@
 # Security Design
 
-Agentic Hardware-in-the-Loop (Agentic HIL) is a local MCP stdio server for agent-driven embedded hardware workflows, with an optional bench server, `agentic-hil serve`, that takes test plans over HTTP from a trusted network. Its security design focuses on keeping host and hardware actions explicit, narrow, configured, and auditable.
+Agentic Hardware-in-the-Loop (Agentic HIL) is a local MCP stdio server for agent-driven embedded hardware workflows, with an optional bench server, `agentic-hil serve`, that takes test plans over authenticated HTTPS from a trusted network. Its security design focuses on keeping host and hardware actions explicit, narrow, configured, and auditable.
 
 ## Threat Model
 
@@ -61,21 +61,23 @@ for their defaults and restart behavior.
 ## The shared bench
 
 `agentic-hil serve` is the only part of Agentic HIL that listens on the
-network. Without `server.listen` it listens on 127.0.0.1 alone; an operator who
-wants other machines to submit names one of the bench's IPv4 addresses or
-`0.0.0.0`, and a name or an IPv6 address is refused at startup, so the listener
-is never wherever a name happened to resolve. [Shared bench](shared-bench.md)
-is the operator's guide.
+network. Without `server.listen` it listens on 127.0.0.1 alone. An operator who
+wants other machines to submit binds one of the bench's IPv4 addresses or
+`0.0.0.0`. The server refuses names and IPv6 addresses at startup.
 
-Every request is authenticated before any route answers it: it carries the
-`Authorization: Bearer` token of a bench user, and a request without a token the
-bench holds is refused as `unauthorized`. Within what a user may do, a holder of a
-token can submit a plan and read the queue, the inventory and the metadata of the
-jobs a device has run, owners included. A user's job list shows only its own jobs,
-and another user's job shows no verdict. A submitter label is self-declared and
-never changes a job's owner. Beyond that the boundary rests on the rest of this
-list: a submission carries nothing but a plan and its artifacts, read by the bench
-under its own policy.
+A listener off loopback requires TLS. The client verifies the certificate
+chain against a trusted CA and checks that the certificate matches the hostname
+in the URL. This authenticates the endpoint and protects plans, artifacts and
+tokens in transit. The [shared bench guide](shared-bench.md) shows how to start a
+second listener for a candidate and check two clients' device assignments.
+
+The bench authenticates each request before routing it. The
+`Authorization: Bearer` token identifies the principal that owns any job
+created by the request. The bench refuses a missing or invalid token as
+`unauthorized`. A self-declared submitter label never changes the owner or the
+user's grants. Authenticated users can read the queue, the device inventory
+and recent job metadata, including owners. A user's job list shows only its
+own jobs, and a job's verdict is available to its owner and admins.
 
 - **Who is answered.** A connection whose socket peer is outside
   `allowed_networks` (the private ranges by default, loopback always) is closed
@@ -94,32 +96,32 @@ under its own policy.
   printed once by `server token add`, after the digest is saved, from that command's
   own document rather than through the output redaction, which would hide the very
   value it shows.
-- **What a job may do.** The plan is admitted against the bench's
-  authoritative configuration exactly as a local run is, uploads are stored as
-  bytes and never built, imported or executed, and the worker derives its
-  policy from the bench as described above. `max_job_runtime_s` bounds how long
-  one job holds its devices, and `max_queued_jobs_per_user` counts the jobs each
-  verified user owns, whatever name each was submitted under.
+- **What a job may do.** The users file must grant the principal the `submit`
+  role and access to every device the plan names in its `devices` list.
+  The server refuses requests for unassigned and unknown devices with the
+  same `forbidden_device` response before queueing, without disclosing whether
+  a device exists. The plan must also meet the bench's authoritative policy.
+  The worker derives its policy from that configuration and treats uploads
+  as data. It never builds, imports or executes them. `max_job_runtime_s` bounds
+  how long one job holds its devices, and `max_queued_jobs_per_user` counts the
+  jobs each verified user owns, whatever name each was submitted under.
 - **Who may change a job.** A job belongs to the verified user whose token
   submitted it. That user alone uploads its artifacts and withdraws it; the owner
   and an admin read its report, JUnit file, logs and evidence, and an admin does so
   with no job token. Each job also has a token, answered once at submission and
-  stored only as its SHA-256, which the owner's reads and its withdrawal take. A
-  job's status takes no token.
+  stored only as its SHA-256, which the owner's result reads and withdrawal take.
+  A job's status requires the owner's or an admin's bearer token and no job token.
 - **Who may change the bench.** Draining and recovering a device are answered only
   to a user holding the admin role, from any peer the listener admits. Any other
   user is refused `forbidden_device` before the request body is read.
 
-What this does not protect against is named rather than implied. A listener off
-loopback speaks TLS, so a plan, an artifact or a token on the wire is not readable
-by anybody on the path, but TLS is not authentication: a submitter label is a
-claim, and a token is the only thing that admits a request, so a leaked token is a
-user's submissions until that user is issued a new one. Behind a reverse
-proxy every request arrives from loopback, so the proxy has to limit who reaches
-it. A runner on the bench machine that holds an admin token can drain or recover a
-device, so keep the admin token off any runner that executes untrusted code. A
-shared bench belongs on a network the operator trusts, behind a host firewall;
-`allowed_networks` is the server's own refusal, not a firewall.
+Anyone holding a leaked bearer token can act with that user's grants until the
+token is replaced. Behind a TLS-terminating reverse proxy, requests arrive at
+the loopback listener from the proxy, so the proxy has to limit who reaches it.
+A runner on the bench machine that holds an admin token can drain or recover a
+device. Keep the admin token off any runner that executes untrusted code.
+Put the shared bench behind a host firewall on a trusted network.
+`allowed_networks` filters connections that already reached the server.
 
 ## Where Enforcement Sits
 

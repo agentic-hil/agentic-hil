@@ -172,6 +172,151 @@ def test_security_design_states_the_shared_bench_boundary() -> None:
     assert stray_addresses(design) == []
 
 
+def yaml_examples(page: str) -> list[dict]:
+    examples = []
+    for block in re.findall(r"^```(?:yaml|yml)[ \t]*\n(.*?)^```[ \t]*$", page, re.MULTILINE | re.DOTALL):
+        try:
+            example = yaml.safe_load(block)
+        except yaml.YAMLError:
+            continue
+        if isinstance(example, dict):
+            examples.append(example)
+    return examples
+
+
+def test_shared_bench_documents_a_second_tls_listener_for_the_candidate() -> None:
+    page = read("docs/shared-bench.md")
+    listeners = [
+        (example, example["server"])
+        for example in yaml_examples(page)
+        if example.get("version") == 4 and isinstance(example.get("server"), dict)
+    ]
+    has_separate_listener = False
+    for candidate, server in listeners:
+        tls = server.get("tls")
+        if not (
+            candidate.get("workspace_root") and candidate.get("state_root")
+            and server.get("listen") and server.get("job_root")
+            and server.get("allowed_networks") and server.get("hostnames")
+            and isinstance(tls, dict) and tls.get("cert_file") and tls.get("key_file")
+        ):
+            continue
+        port = str(server["listen"]).rpartition(":")[2]
+        has_separate_listener = any(
+            existing.get("listen") and existing.get("job_root")
+            and str(existing["listen"]).rpartition(":")[2] != port
+            and existing["job_root"] != server["job_root"]
+            and server is not existing
+            and candidate["state_root"] != existing_config.get("state_root")
+            for existing_config, existing in listeners
+        )
+        if has_separate_listener:
+            break
+    page_words = words(page).replace("`", "")
+    if not has_separate_listener or missing_from(
+        page_words, ("candidate", "second listener", "AGENTIC_HIL_CONFIG", "agentic-hil serve"),
+    ):
+        raise AssertionError(
+            "docs/shared-bench.md lacks a worked second TLS listener using the candidate configuration, "
+            "separate port and storage, certificate and key, and serve command"
+        )
+
+
+def test_shared_bench_issues_two_tokens_and_grants_disjoint_devices() -> None:
+    page = read("docs/shared-bench.md")
+    issued = set(re.findall(r"\bagentic-hil server token add[ \t]+([\w.-]+)", page))
+    disjoint_grants = False
+    for example in yaml_examples(page):
+        users = example.get("users")
+        if not isinstance(users, dict):
+            continue
+        grants = [
+            set(user["devices"])
+            for name, user in users.items()
+            if name in issued and isinstance(user, dict) and user.get("roles") == ["submit"]
+            and user.get("token_sha256") and isinstance(user.get("devices"), list)
+            and user["devices"] and all(isinstance(device, str) for device in user["devices"])
+        ]
+        if any(left.isdisjoint(right) for index, left in enumerate(grants) for right in grants[index + 1:]):
+            disjoint_grants = True
+            break
+    boundary = words(section(page, "what this release protects")).replace("`", "")
+    if (
+        not disjoint_grants
+        or missing_from(page, ("server/users.yaml",))
+        or not any(
+            not missing_from(sentence, ("submit", "device"))
+            and re.search(r"\b(?:role|grant|assign)\w*", sentence)
+            for sentence in re.split(r"[.!?]\s+", boundary)
+        )
+        or re.search(r"any user[^.!?]*token[^.!?]*can submit", boundary)
+    ):
+        raise AssertionError(
+            "docs/shared-bench.md must show separate token issuance and submit grants for two users "
+            "on different physical boards and explain that a token alone grants no submission rights"
+        )
+
+
+def test_shared_bench_documents_verified_client_reads_and_crossed_submissions() -> None:
+    page = read("docs/shared-bench.md")
+    paragraphs = [words(part).replace("`", "") for part in page.split("\n\n")]
+    verified_tls = any(
+        not missing_from(part, ("certificate", "hostname"))
+        and "verif" in part
+        for part in paragraphs
+    )
+    own_token = any(
+        re.search(r"\b(?:each|both|two)\b", part)
+        and re.search(r"\b(?:own|separate|distinct|different)\b", part)
+        and "token" in part
+        for part in paragraphs
+    )
+    assigned_read = any(not missing_from(part, ("assigned", "read")) for part in paragraphs)
+    waits_for_read = any(
+        not missing_from(part, ("agentic-hil remote submit", "--plan", "--wait"))
+        for part in paragraphs
+    )
+    crossed_refusal = any(
+        "forbidden_device" in part
+        and re.search(r"\b(?:before\b[^.!?]*\bqueu\w*|pre-queue)\b", part)
+        and re.search(r"\b(?:cross\w*|other (?:board|device|plan|user))", part)
+        for part in paragraphs
+    )
+    if (
+        not all((verified_tls, own_token, assigned_read, waits_for_read, crossed_refusal))
+        or missing_from(page, ("https://", "AGENTIC_HIL_BENCH_TOKEN", "AGENTIC_HIL_BENCH_CA_FILE"))
+    ):
+        raise AssertionError(
+            "docs/shared-bench.md must show both clients verifying the HTTPS certificate and hostname "
+            "with their own credentials, reading their assigned boards and crossing plans for "
+            "pre-queue forbidden_device refusals"
+        )
+
+
+def test_security_design_explains_authenticated_device_admission() -> None:
+    design = read("docs/security-design.md")
+    boundary = section(design, "shared bench")
+    paragraphs = [words(part).replace("`", "") for part in boundary.split("\n\n")]
+    if (
+        not any(not missing_from(part, ("tls", "certificate", "hostname")) and "verif" in part for part in paragraphs)
+        or not any(not missing_from(part, ("authorization: bearer", "principal")) for part in paragraphs)
+        or not any(
+            not missing_from(part, ("submit", "devices", "unassigned", "unknown", "forbidden_device"))
+            and re.search(r"\b(?:before\b[^.!?]*\bqueu\w*|pre-queue)\b", part)
+            for part in paragraphs
+        )
+        or not any(
+            not missing_from(part, ("status", "bearer token"))
+            and re.search(r"\b(?:no job token|without (?:a|the) job token)\b", part)
+            for part in paragraphs
+        )
+    ):
+        raise AssertionError(
+            "docs/security-design.md must distinguish TLS endpoint verification, bearer identity and submit rights, "
+            "refuse unassigned and unknown devices as forbidden_device before queueing and clarify status credentials"
+        )
+
+
 def test_support_and_action_design_say_no_hosted_bench() -> None:
     support = read("docs/support.md")
     action = read("docs/github-action-design.md")

@@ -1,13 +1,12 @@
-# Shared bench: one board, several machines
+# Shared bench
 
 A shared bench is a machine with the hardware plugged into it that takes test
 plans from other machines on its network. It runs the bench server,
-`agentic-hil serve`, which queues each plan as a job, runs it with the bench's
-own configuration and permissions, and answers with the report, the JUnit file
-and the evidence bundle. A machine that submits needs no probe, no
-configuration and no permission: a plan and the artifacts it names are all a
-submission carries, and nothing in one can name a device the plan does not,
-grant a permission or change the configuration.
+`agentic-hil serve`, which queues each admitted plan as a job, runs it with the
+bench's configuration and permissions, and provides a report, a JUnit file and
+an evidence bundle. A client needs a bench user token, the right to submit on
+the devices in its plan, and a way to verify the HTTPS endpoint. It needs no
+local probe or bench configuration.
 
 This page is the bench operator's setup, what a submitter does, and what this
 release protects and what it does not. The configuration keys are specified in
@@ -130,9 +129,117 @@ a request is answered as the user whose token it carries, so a drain or recover
 is answered only to an admin token, whichever client the proxy serves. The proxy
 still has to limit who reaches it, the way a firewall would.
 
+## Run a second listener for the candidate version
+
+On the bench machine, make an operator-controlled copy of the authoritative
+configuration for the candidate. Keep both boards' hardware bindings and
+permissions, and set `workspace_root` to the absolute path of the candidate
+workspace. Give the candidate its own `state_root` for its users and its own
+`server.job_root` for its queue and jobs. Run both listeners under the same
+bench account and keep the physical-device identities consistent so they
+share the device locks.
+
+Bind the candidate to an unused port on the bench's IPv4 address, such as 8766
+alongside the existing listener on 8765.
+In this example, both clients resolve `bench.example` to `192.168.1.20`.
+Allow the clients' network through the host firewall and in `allowed_networks`.
+The server certificate must include `bench.example` in its DNS subject
+alternative names. Use the existing certificate and key if they cover that
+name and the candidate service account can read them. Merge these settings
+into the candidate copy, preserving its hardware entries.
+
+```yaml
+version: 4
+workspace_root: /srv/agentic-hil/candidate
+state_root: /var/lib/agentic-hil/candidate-state
+server:
+  listen: 192.168.1.20:8766
+  job_root: /var/lib/agentic-hil/candidate-jobs
+  tls:
+    cert_file: /etc/agentic-hil/bench.pem
+    key_file: /etc/agentic-hil/bench.key
+  allowed_networks: [192.168.1.0/24]
+  hostnames: [bench.example]
+```
+
+In the candidate workspace, set `AGENTIC_HIL_CONFIG` to the absolute path of
+that copy and use the candidate executable to issue two separate tokens.
+
+```bash
+cd /srv/agentic-hil/candidate
+export AGENTIC_HIL_CONFIG=/etc/agentic-hil/candidate.yaml
+/opt/agentic-hil-candidate/bin/agentic-hil server token add alice
+/opt/agentic-hil-candidate/bin/agentic-hil server token add bob
+```
+
+Give each user only their own token through a private channel. Issuing a token
+grants no submission rights. Edit the existing owner-only
+`<state_root>/server/users.yaml` on the bench, keeping each generated
+`token_sha256` value. Give Alice and Bob the `submit` role and one device
+each. Here `f446_uart` and `h533_uart` are configured `com_ports` entries
+bound to separate physical boards, using each adapter's own hardware identity.
+
+```yaml
+users:
+  alice:
+    token_sha256: "<keep Alice's generated digest>"
+    roles: [submit]
+    devices: [f446_uart]
+  bob:
+    token_sha256: "<keep Bob's generated digest>"
+    roles: [submit]
+    devices: [h533_uart]
+```
+
+Start the second listener from the same directory and shell.
+
+```bash
+/opt/agentic-hil-candidate/bin/agentic-hil serve
+```
+
+### Verify the two device assignments
+
+Use two separate client machines. On each, set the same HTTPS URL and load
+that client's own token into `AGENTIC_HIL_BENCH_TOKEN`. On every HTTPS
+connection, the client verifies the certificate chain and checks the hostname
+against the certificate. If the CA is already in the client's system trust
+store, leave `AGENTIC_HIL_BENCH_CA_FILE` unset. Otherwise, copy the trusted CA
+certificate to that client and set its path as shown in this Bash example.
+
+```bash
+export AGENTIC_HIL_BENCH_URL=https://bench.example:8766
+export AGENTIC_HIL_BENCH_CA_FILE=/path/to/bench-ca.pem
+read -r -s -p 'Bench token: ' AGENTIC_HIL_BENCH_TOKEN
+export AGENTIC_HIL_BENCH_TOKEN
+```
+
+Put both read plans on each client. In this example, each board is already
+running firmware that emits a known UART line. In `read-f446.yaml`, open
+`f446_uart` with `uart_open`, use `uart_read` with a `comparator.pattern`
+matching the expected line, then close with `uart_close`. Route all three
+steps with `port_id: f446_uart`. Use `port_id: h533_uart` and that board's
+expected line in `read-h533.yaml`. See the [test plan contract](test-plan-contract.md)
+for the step syntax.
+
+Run `agentic-hil --json remote submit --plan <file> --wait` on each client,
+first with its assigned board's plan. Check that the job passes and that the
+report shows a successful hardware read. Then submit the other board's plan
+from each client with its original token. Both crossed submissions must
+return `forbidden_device` before queueing, with no job ID.
+
+| Client | Assigned read | Crossed submission |
+| --- | --- | --- |
+| Alice | `read-f446.yaml` | `read-h533.yaml` |
+| Bob | `read-h533.yaml` | `read-f446.yaml` |
+
+For the acceptance record, note each client, its assigned board, the
+certificate and hostname verification, the two successful read job IDs and
+both crossed refusals. Keep bearer tokens, job tokens and credential files
+out of the record.
+
 ## The queue
 
-Each submission becomes a job in one queue for the whole bench. A job starts
+Each admitted submission becomes a job in the listener's queue. A job starts
 when every device its plan names is free, and the bench's own device locks are
 the ones a local run takes, so a run started on the bench machine and a job
 never drive a device at once. After `reserve_after_s` in the queue a job's
@@ -340,12 +447,13 @@ when reading from a different MCP session.
 
 ## What this release protects, and what it does not
 
-Every request is authenticated: a bench user's token admits it, and a request with
-no token, or one the bench does not hold, is refused as `unauthorized`. Any user the
-bench holds a token for can submit a plan, and can read the queue, the device
-inventory and the metadata of the jobs a device has run, including their owners'
-names, so issue a token only to someone the bench trusts. A user's job list shows
-only that user's own jobs, and a job's verdict reaches only its owner and an admin.
+Every request needs a valid bench user token. The bench refuses a missing or
+invalid token as `unauthorized`. To submit a plan, the user needs the `submit`
+role and a grant for every device the plan names. An authenticated user can read
+the queue, the device inventory and the metadata of the jobs a device has run,
+including their owners' names. Issue tokens only to users the bench trusts. A
+user's job list shows only their own jobs, and a job's verdict reaches only its
+owner and admins.
 The owner's `job_token` keeps a job's report, logs, evidence and withdrawal to
 whoever submitted it, and the admin role reads them without it.
 
@@ -359,23 +467,21 @@ it is stopped as `plan_runtime_exceeded`. The per-submitter limit counts the job
 each verified user owns, so a name a client sends does not move a job onto another
 user's limit.
 
-Off loopback the server speaks TLS, so a plan, an artifact or a token is not
-readable by anybody on the path. TLS is not authentication: the user's token is what
-admits a request, and the certificate lets a client check the bench, not the bench
-check a client. A token that leaks is a user's submissions until the operator
-issues that user a new one, which replaces the old. A listener on loopback without `server.tls` is plain
-HTTP, and only the bench machine reaches it. Run a shared bench on a network you
-trust, and put a firewall in front of it: `allowed_networks` is the server
-refusing connections it has already accepted, not a firewall, and the host
-firewall is what should keep the port closed to everything outside the
-submitters' network.
+Off loopback the server speaks TLS to encrypt plans, artifacts and tokens
+in transit. The client uses the certificate to verify the bench's identity.
+The bench uses the bearer token to verify the user's identity. Anyone who
+obtains that token can act with the user's grants until the operator replaces
+the token. A listener on loopback without `server.tls` is plain HTTP and only
+the bench machine reaches it. Run a shared bench on a trusted network and use
+the host firewall to restrict the port to the submitters' network.
+`allowed_networks` filters connections that already reached the server.
 
 A CI runner on the bench machine itself needs one rule. Drain and recover are
 answered to the admin role, not to an account's address, so a runner that executes
 a pull request's code must never hold an admin token. Give the runner a user token
-without `admin`, and keep the admin token off the machine: a runner holding only a
-submit token can submit and read its own jobs, and is refused drain and recover
-whatever address it reaches the bench by.
+without `admin` and keep the admin token off the machine. A runner with the
+`submit` role can submit plans for its granted devices and read its own jobs.
+The bench refuses drain and recover for that runner from every address.
 
 The server is the only part of Agentic HIL that listens on the network. The MCP
 server an agent starts speaks over its standard input and output, and the CAN
