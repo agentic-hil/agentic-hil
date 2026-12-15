@@ -39,6 +39,7 @@ from bench_job_fakes import (
 )
 from httpserver_fakes import GRANTED_RIGHTS, USER, USER_TOKEN, FixtureUsers, request
 from support import scaled_time_bound
+from test_error_catalogue_can import catalogue_source_expressions, package_module_paths
 
 from agentic_hil import configstate, httpserver, test_reactor
 from agentic_hil.benchjobs import JobWorkerSource, JobWorkspacePreparer
@@ -781,12 +782,49 @@ def test_the_job_worker_writes_the_self_declared_submitter_into_the_report(tmp_p
 
 def test_each_harmonized_refusal_has_one_name() -> None:
     """One name for the per-submitter limit and one for the runtime cap: the scheduler's (#891)."""
-    texts = {name: (REPO / "src" / "agentic_hil" / name).read_text(encoding="utf-8") for name in ("httpserver.py", "knowledge.py")}
-    if any(old in text for text in texts.values() for old in ("per_user_limit", "job_runtime_exceeded")):
-        raise AssertionError("per_user_limit and job_runtime_exceeded are still refusal names")
+    package_root = REPO / "src" / "agentic_hil"
+    module_paths = package_module_paths()
+    paths = {package_root / "httpserver.py", package_root / "knowledge.py"}
+    paths.update(module_paths[module] for module, _ in catalogue_source_expressions())
+    for path in sorted(paths):
+        text = path.read_text(encoding="utf-8")
+        for old in ("per_user_limit", "job_runtime_exceeded"):
+            if old in text:
+                raise AssertionError(f"retired refusal name {old} in {path.relative_to(REPO).as_posix()}")
     assert "plan_runtime_exceeded" in httpserver._ENDED_ERRORS
     assert httpserver._ERROR_STATUS["max_queued_jobs_per_user"] == 429
     assert httpserver._ERROR_STATUS["job_not_ended"] == 409
     for name in ("max_queued_jobs_per_user", "plan_runtime_exceeded", "job_not_ended"):
         assert lookup_remedy(name) is not None, name
     assert not {"per_user_limit", "job_runtime_exceeded", "job_store_unavailable"} & set(ERROR_CATALOGUE)
+
+
+@pytest.mark.parametrize("old", ["per_user_limit", "job_runtime_exceeded"])
+@pytest.mark.parametrize(
+    ("filename", "prose"),
+    [
+        pytest.param("_remedies_setup.py", "Picotool could not find an accessible RP-series board", id="_remedies_setup.py"),
+        pytest.param("_remedies_operations.py", "A test plan was refused before its first step ran", id="_remedies_operations.py"),
+        pytest.param("_remedies_backends.py", "This bench runs `type: stlink`", id="_remedies_backends.py"),
+        pytest.param("_remedy_constants.py", "Read `next_step` inside `validation_error` first", id="_remedy_constants.py"),
+    ],
+)
+def test_harmonized_refusal_check_rejects_retired_name_in_relocated_prose(
+    monkeypatch: pytest.MonkeyPatch, filename: str, prose: str, old: str
+) -> None:
+    relative_path = Path("src", "agentic_hil", filename)
+    source_path = REPO / relative_path
+    original_read_text = Path.read_text
+    source = source_path.read_text(encoding="utf-8")
+    assert prose in source, relative_path
+    mutated_source = source.replace(prose, f"{prose} (`{old}`)", 1)
+
+    def read_text(path: Path, *args: Any, **kwargs: Any) -> str:
+        if path == source_path:
+            return mutated_source
+        return original_read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    message = f"retired refusal name {old} in {relative_path.as_posix()}"
+    with pytest.raises(AssertionError, match=f"^{re.escape(message)}$"):
+        test_each_harmonized_refusal_has_one_name()
