@@ -152,11 +152,14 @@
       ],
       "defects": [
         {
-          "file": "src/agentic_hil/knowledge.py",
+          "file": "src/agentic_hil/_remedies_backends.py",
           "find": "\"bridge_process_reap_failed\": ErrorRemedy(",
           "replace": "\"bridge_process_reap_failed_renamed\": ErrorRemedy(",
           "caught_before": "tests/test_error_catalogue_can.py::test_the_entry_resolves_at_its_reference_uri[bridge_process_reap_failed]",
-          "caught_after": "tests/test_error_catalogue_can.py::test_the_entry_resolves_at_its_reference_uri"
+          "caught_after": "tests/test_error_catalogue_can.py::test_the_entry_resolves_at_its_reference_uri",
+          "before": {
+            "file": "src/agentic_hil/knowledge.py"
+          }
         }
       ]
     },
@@ -174,11 +177,14 @@
       ],
       "defects": [
         {
-          "file": "src/agentic_hil/knowledge.py",
+          "file": "src/agentic_hil/_remedies_backends.py",
           "find": "\"bridge_process_reap_failed\": ErrorRemedy(",
           "replace": "\"bridge_process_reap_failed_renamed\": ErrorRemedy(",
           "caught_before": "tests/test_error_catalogue_can.py::test_remediation_fields_hand_a_refusal_the_entry[bridge_process_reap_failed]",
-          "caught_after": "tests/test_error_catalogue_can.py::test_remediation_fields_hand_a_refusal_the_entry"
+          "caught_after": "tests/test_error_catalogue_can.py::test_remediation_fields_hand_a_refusal_the_entry",
+          "before": {
+            "file": "src/agentic_hil/knowledge.py"
+          }
         }
       ]
     },
@@ -196,11 +202,14 @@
       ],
       "defects": [
         {
-          "file": "src/agentic_hil/knowledge.py",
+          "file": "src/agentic_hil/_remedies_backends.py",
           "find": "\"bridge_process_reap_failed\": ErrorRemedy(",
           "replace": "\"bridge_process_reap_failed_renamed\": ErrorRemedy(",
           "caught_before": "tests/test_error_catalogue_can.py::test_every_new_entry_says_what_its_refusal_means[bridge_process_reap_failed]",
-          "caught_after": "tests/test_error_catalogue_can.py::test_every_new_entry_says_what_its_refusal_means"
+          "caught_after": "tests/test_error_catalogue_can.py::test_every_new_entry_says_what_its_refusal_means",
+          "before": {
+            "file": "src/agentic_hil/knowledge.py"
+          }
         }
       ]
     },
@@ -225,11 +234,14 @@
           "caught_after": "tests/test_error_catalogue_can.py::test_advice_that_fits_any_refusal_fits_none"
         },
         {
-          "file": "src/agentic_hil/knowledge.py",
+          "file": "src/agentic_hil/_remedies_backends.py",
           "find": "Read `backend_error` inside `cleanup_error`:",
           "replace": "Ignore the bridge's reported error:",
           "caught_before": "tests/test_error_catalogue_can.py::test_every_new_entry_says_what_its_refusal_means[bridge_process_reap_failed]",
-          "caught_after": "tests/test_error_catalogue_can.py::test_every_new_entry_says_what_its_refusal_means"
+          "caught_after": "tests/test_error_catalogue_can.py::test_every_new_entry_says_what_its_refusal_means",
+          "before": {
+            "file": "src/agentic_hil/knowledge.py"
+          }
         }
       ]
     },
@@ -247,11 +259,14 @@
       ],
       "defects": [
         {
-          "file": "src/agentic_hil/knowledge.py",
+          "file": "src/agentic_hil/_remedies_backends.py",
           "find": "\"bridge_process_reap_failed\": ErrorRemedy(",
           "replace": "\"bridge_process_reap_failed_renamed\": ErrorRemedy(",
           "caught_before": "tests/test_error_catalogue_can.py::test_every_new_step_names_something_the_code_has[bridge_process_reap_failed]",
-          "caught_after": "tests/test_error_catalogue_can.py::test_every_new_step_names_something_the_code_has"
+          "caught_after": "tests/test_error_catalogue_can.py::test_every_new_step_names_something_the_code_has",
+          "before": {
+            "file": "src/agentic_hil/knowledge.py"
+          }
         }
       ]
     },
@@ -276,11 +291,14 @@
           "caught_after": "tests/test_error_catalogue_can.py::test_an_entry_that_makes_the_forbidden_claim_fails_on_that_claim_alone"
         },
         {
-          "file": "src/agentic_hil/knowledge.py",
+          "file": "src/agentic_hil/_remedies_backends.py",
           "find": "Read `backend_error` inside `cleanup_error`:",
           "replace": "Ignore the bridge's reported error:",
           "caught_before": "tests/test_error_catalogue_can.py::test_every_new_entry_says_what_its_refusal_means[bridge_process_reap_failed]",
-          "caught_after": "tests/test_error_catalogue_can.py::test_every_new_entry_says_what_its_refusal_means"
+          "caught_after": "tests/test_error_catalogue_can.py::test_every_new_entry_says_what_its_refusal_means",
+          "before": {
+            "file": "src/agentic_hil/knowledge.py"
+          }
         }
       ]
     },
@@ -298,11 +316,14 @@
       ],
       "defects": [
         {
-          "file": "src/agentic_hil/knowledge.py",
+          "file": "src/agentic_hil/_remedies_setup.py",
           "find": "\"audit_write_failed\": ErrorRemedy(",
           "replace": "\"audit_write_failed_renamed\": ErrorRemedy(",
           "caught_before": "tests/test_error_catalogue_com.py::test_every_com_error_type_has_a_catalogue_entry[audit_write_failed]",
-          "caught_after": "tests/test_error_catalogue_com.py::test_every_com_error_type_has_a_catalogue_entry"
+          "caught_after": "tests/test_error_catalogue_com.py::test_every_com_error_type_has_a_catalogue_entry",
+          "before": {
+            "file": "src/agentic_hil/knowledge.py"
+          }
         }
       ]
     },
@@ -320,11 +341,14 @@
       ],
       "defects": [
         {
-          "file": "src/agentic_hil/knowledge.py",
+          "file": "src/agentic_hil/_remedies_setup.py",
           "find": "\"audit_write_failed\": ErrorRemedy(",
           "replace": "\"audit_write_failed_renamed\": ErrorRemedy(",
           "caught_before": "tests/test_error_catalogue_com.py::test_the_reference_resolves_every_com_error_type[audit_write_failed]",
-          "caught_after": "tests/test_error_catalogue_com.py::test_the_reference_resolves_every_com_error_type"
+          "caught_after": "tests/test_error_catalogue_com.py::test_the_reference_resolves_every_com_error_type",
+          "before": {
+            "file": "src/agentic_hil/knowledge.py"
+          }
         }
       ]
     },
@@ -342,11 +366,14 @@
       ],
       "defects": [
         {
-          "file": "src/agentic_hil/knowledge.py",
+          "file": "src/agentic_hil/_remedies_setup.py",
           "find": "\"audit_write_failed\": ErrorRemedy(",
           "replace": "\"audit_write_failed_renamed\": ErrorRemedy(",
           "caught_before": "tests/test_error_catalogue_com.py::test_a_new_entry_says_what_the_code_does[audit_write_failed]",
-          "caught_after": "tests/test_error_catalogue_com.py::test_a_new_entry_says_what_the_code_does"
+          "caught_after": "tests/test_error_catalogue_com.py::test_a_new_entry_says_what_the_code_does",
+          "before": {
+            "file": "src/agentic_hil/knowledge.py"
+          }
         }
       ]
     },
@@ -364,11 +391,14 @@
       ],
       "defects": [
         {
-          "file": "src/agentic_hil/knowledge.py",
+          "file": "src/agentic_hil/_remedies_setup.py",
           "find": "\"audit_write_failed\": ErrorRemedy(",
           "replace": "\"audit_write_failed_renamed\": ErrorRemedy(",
           "caught_before": "tests/test_error_catalogue_com.py::test_a_new_entry_orders_its_steps_the_way_the_state_needs[audit_write_failed]",
-          "caught_after": "tests/test_error_catalogue_com.py::test_a_new_entry_orders_its_steps_the_way_the_state_needs"
+          "caught_after": "tests/test_error_catalogue_com.py::test_a_new_entry_orders_its_steps_the_way_the_state_needs",
+          "before": {
+            "file": "src/agentic_hil/knowledge.py"
+          }
         }
       ]
     },
@@ -386,11 +416,14 @@
       ],
       "defects": [
         {
-          "file": "src/agentic_hil/knowledge.py",
+          "file": "src/agentic_hil/_remedies_backends.py",
           "find": "\"com_port_not_configured:esptool\": ErrorRemedy(",
           "replace": "\"com_port_not_configured:esptool_renamed\": ErrorRemedy(",
           "caught_before": "tests/test_error_catalogue_ec1_debug.py::test_a_refusal_the_bare_key_cannot_answer_has_its_own[com_port_not_configured:esptool]",
-          "caught_after": "tests/test_error_catalogue_ec1_debug.py::test_a_refusal_the_bare_key_cannot_answer_has_its_own"
+          "caught_after": "tests/test_error_catalogue_ec1_debug.py::test_a_refusal_the_bare_key_cannot_answer_has_its_own",
+          "before": {
+            "file": "src/agentic_hil/knowledge.py"
+          }
         }
       ]
     },
@@ -408,11 +441,14 @@
       ],
       "defects": [
         {
-          "file": "src/agentic_hil/knowledge.py",
+          "file": "src/agentic_hil/_remedies_operations.py",
           "find": "\"adapter_not_found:openocd\": ErrorRemedy(",
           "replace": "\"adapter_not_found:openocd_renamed\": ErrorRemedy(",
           "caught_before": "tests/test_error_catalogue_ec1_debug.py::test_the_reference_resolves_every_debug_refusal[adapter_not_found-openocd]",
-          "caught_after": "tests/test_error_catalogue_ec1_debug.py::test_the_reference_resolves_every_debug_refusal"
+          "caught_after": "tests/test_error_catalogue_ec1_debug.py::test_the_reference_resolves_every_debug_refusal",
+          "before": {
+            "file": "src/agentic_hil/knowledge.py"
+          }
         }
       ]
     },
@@ -430,11 +466,14 @@
       ],
       "defects": [
         {
-          "file": "src/agentic_hil/knowledge.py",
+          "file": "src/agentic_hil/_remedies_backends.py",
           "find": "\"cleanup_failed\": ErrorRemedy(",
           "replace": "\"cleanup_failed_renamed\": ErrorRemedy(",
           "caught_before": "tests/test_error_catalogue_ec1_debug.py::test_the_bare_entries_this_area_writes_resolve_at_their_own_uri[cleanup_failed]",
-          "caught_after": "tests/test_error_catalogue_ec1_debug.py::test_the_bare_entries_this_area_writes_resolve_at_their_own_uri"
+          "caught_after": "tests/test_error_catalogue_ec1_debug.py::test_the_bare_entries_this_area_writes_resolve_at_their_own_uri",
+          "before": {
+            "file": "src/agentic_hil/knowledge.py"
+          }
         }
       ]
     },
@@ -452,11 +491,14 @@
       ],
       "defects": [
         {
-          "file": "src/agentic_hil/knowledge.py",
+          "file": "src/agentic_hil/_remedies_backends.py",
           "find": "\"audit_broken:openocd\": ErrorRemedy(",
           "replace": "\"audit_broken:openocd_renamed\": ErrorRemedy(",
           "caught_before": "tests/test_error_catalogue_ec1_debug.py::test_the_entry_says_what_its_producers_make_true[audit_broken:openocd]",
-          "caught_after": "tests/test_error_catalogue_ec1_debug.py::test_the_entry_says_what_its_producers_make_true"
+          "caught_after": "tests/test_error_catalogue_ec1_debug.py::test_the_entry_says_what_its_producers_make_true",
+          "before": {
+            "file": "src/agentic_hil/knowledge.py"
+          }
         }
       ]
     },
@@ -481,11 +523,16 @@
           "caught_after": "tests/test_error_catalogue_ec1_debug.py::test_the_settle_detector_reads_each_clause_on_its_own"
         },
         {
-          "file": "src/agentic_hil/knowledge.py",
-          "find": "when the connection went away.\"\n        ),\n        remediation=(\n            \"Call probe_target.",
-          "replace": "when the connection went away.\"\n        ),\n        remediation=(\n            \"Do not call probe_target.",
+          "file": "src/agentic_hil/_remedies_backends.py",
+          "find": "when the connection went away.\"\n            ),\n            remediation=(\n                \"Call probe_target.",
+          "replace": "when the connection went away.\"\n            ),\n            remediation=(\n                \"Do not call probe_target.",
           "caught_before": "tests/test_error_catalogue_ec1_debug.py::test_an_unsettled_stop_names_the_call_that_settles_it[halt_not_confirmed-openocd]",
-          "caught_after": "tests/test_error_catalogue_ec1_debug.py::test_an_unsettled_stop_names_the_call_that_settles_it"
+          "caught_after": "tests/test_error_catalogue_ec1_debug.py::test_an_unsettled_stop_names_the_call_that_settles_it",
+          "before": {
+            "file": "src/agentic_hil/knowledge.py",
+            "find": "when the connection went away.\"\n        ),\n        remediation=(\n            \"Call probe_target.",
+            "replace": "when the connection went away.\"\n        ),\n        remediation=(\n            \"Do not call probe_target."
+          }
         }
       ]
     },
@@ -503,11 +550,16 @@
       ],
       "defects": [
         {
-          "file": "src/agentic_hil/knowledge.py",
-          "find": "when the connection went away.\"\n        ),\n        remediation=(\n            \"Call probe_target.",
-          "replace": "when the connection went away.\"\n        ),\n        remediation=(\n            \"Do not call probe_target.",
+          "file": "src/agentic_hil/_remedies_backends.py",
+          "find": "when the connection went away.\"\n            ),\n            remediation=(\n                \"Call probe_target.",
+          "replace": "when the connection went away.\"\n            ),\n            remediation=(\n                \"Do not call probe_target.",
           "caught_before": "tests/test_error_catalogue_ec1_debug.py::test_an_unsettled_stop_names_the_call_that_settles_it[halt_not_confirmed-openocd]",
-          "caught_after": "tests/test_error_catalogue_ec1_debug.py::test_an_unsettled_stop_names_the_call_that_settles_it"
+          "caught_after": "tests/test_error_catalogue_ec1_debug.py::test_an_unsettled_stop_names_the_call_that_settles_it",
+          "before": {
+            "file": "src/agentic_hil/knowledge.py",
+            "find": "when the connection went away.\"\n        ),\n        remediation=(\n            \"Call probe_target.",
+            "replace": "when the connection went away.\"\n        ),\n        remediation=(\n            \"Do not call probe_target."
+          }
         }
       ]
     },
@@ -525,11 +577,14 @@
       ],
       "defects": [
         {
-          "file": "src/agentic_hil/knowledge.py",
+          "file": "src/agentic_hil/_remedies_backends.py",
           "find": "\"cleanup_failed\": ErrorRemedy(",
           "replace": "\"cleanup_failed_renamed\": ErrorRemedy(",
           "caught_before": "tests/test_error_catalogue_ec1_debug.py::test_a_teardown_entry_counts_the_proofs_a_stop_takes[cleanup_failed]",
-          "caught_after": "tests/test_error_catalogue_ec1_debug.py::test_a_teardown_entry_counts_the_proofs_a_stop_takes"
+          "caught_after": "tests/test_error_catalogue_ec1_debug.py::test_a_teardown_entry_counts_the_proofs_a_stop_takes",
+          "before": {
+            "file": "src/agentic_hil/knowledge.py"
+          }
         }
       ]
     },
@@ -547,11 +602,14 @@
       ],
       "defects": [
         {
-          "file": "src/agentic_hil/knowledge.py",
+          "file": "src/agentic_hil/_remedies_operations.py",
           "find": "f\"adapter_not_found:{DISCOVERY_SCOPE}\": ErrorRemedy(",
           "replace": "f\"adapter_not_found:{DISCOVERY_SCOPE}_renamed\": ErrorRemedy(",
           "caught_before": "tests/test_error_catalogue_ec2_artifacts_reports.py::test_each_new_entry_is_complete[adapter_not_found:discovery]",
-          "caught_after": "tests/test_error_catalogue_ec2_artifacts_reports.py::test_each_new_entry_is_complete"
+          "caught_after": "tests/test_error_catalogue_ec2_artifacts_reports.py::test_each_new_entry_is_complete",
+          "before": {
+            "file": "src/agentic_hil/knowledge.py"
+          }
         }
       ]
     },
@@ -569,11 +627,14 @@
       ],
       "defects": [
         {
-          "file": "src/agentic_hil/knowledge.py",
+          "file": "src/agentic_hil/_remedies_operations.py",
           "find": "f\"adapter_not_found:{DISCOVERY_SCOPE}\": ErrorRemedy(",
           "replace": "f\"adapter_not_found:{DISCOVERY_SCOPE}_renamed\": ErrorRemedy(",
           "caught_before": "tests/test_error_catalogue_ec2_artifacts_reports.py::test_each_new_entry_says_what_its_refusal_means_and_what_to_do[adapter_not_found:discovery]",
-          "caught_after": "tests/test_error_catalogue_ec2_artifacts_reports.py::test_each_new_entry_says_what_its_refusal_means_and_what_to_do"
+          "caught_after": "tests/test_error_catalogue_ec2_artifacts_reports.py::test_each_new_entry_says_what_its_refusal_means_and_what_to_do",
+          "before": {
+            "file": "src/agentic_hil/knowledge.py"
+          }
         }
       ]
     },
@@ -591,11 +652,14 @@
       ],
       "defects": [
         {
-          "file": "src/agentic_hil/knowledge.py",
+          "file": "src/agentic_hil/_remedies_operations.py",
           "find": "f\"adapter_not_found:{DISCOVERY_SCOPE}\": ErrorRemedy(",
           "replace": "f\"adapter_not_found:{DISCOVERY_SCOPE}_renamed\": ErrorRemedy(",
           "caught_before": "tests/test_error_catalogue_ec2_artifacts_reports.py::test_each_new_entry_resolves_as_a_reference_resource[adapter_not_found:discovery]",
-          "caught_after": "tests/test_error_catalogue_ec2_artifacts_reports.py::test_each_new_entry_resolves_as_a_reference_resource"
+          "caught_after": "tests/test_error_catalogue_ec2_artifacts_reports.py::test_each_new_entry_resolves_as_a_reference_resource",
+          "before": {
+            "file": "src/agentic_hil/knowledge.py"
+          }
         }
       ]
     },
@@ -620,11 +684,16 @@
           "caught_after": "tests/test_error_catalogue_ec2_artifacts_reports.py::test_the_meaning_check_refuses_an_inverted_entry"
         },
         {
-          "file": "src/agentic_hil/knowledge.py",
-          "find": "\"artifact_staging_failed\": ErrorRemedy(\n        meaning=(",
-          "replace": "\"artifact_staging_failed\": ErrorRemedy(\n        meaning=(\n            \"The bench is quarantined until an operator signs. \"",
+          "file": "src/agentic_hil/_remedies_operations.py",
+          "find": "\"artifact_staging_failed\": ErrorRemedy(\n            meaning=(",
+          "replace": "\"artifact_staging_failed\": ErrorRemedy(\n            meaning=(\n                \"The bench is quarantined until an operator signs. \"",
           "caught_before": "tests/test_error_catalogue_ec2_artifacts_reports.py::test_each_new_entry_says_what_its_refusal_means_and_what_to_do[artifact_staging_failed]",
-          "caught_after": "tests/test_error_catalogue_ec2_artifacts_reports.py::test_each_new_entry_says_what_its_refusal_means_and_what_to_do"
+          "caught_after": "tests/test_error_catalogue_ec2_artifacts_reports.py::test_each_new_entry_says_what_its_refusal_means_and_what_to_do",
+          "before": {
+            "file": "src/agentic_hil/knowledge.py",
+            "find": "\"artifact_staging_failed\": ErrorRemedy(\n        meaning=(",
+            "replace": "\"artifact_staging_failed\": ErrorRemedy(\n        meaning=(\n            \"The bench is quarantined until an operator signs. \""
+          }
         }
       ]
     },
@@ -642,11 +711,14 @@
       ],
       "defects": [
         {
-          "file": "src/agentic_hil/knowledge.py",
+          "file": "src/agentic_hil/_remedies_operations.py",
           "find": "\"run_not_found\": ErrorRemedy(",
           "replace": "\"run_not_found_renamed\": ErrorRemedy(",
           "caught_before": "tests/test_error_catalogue_ec3_run_coordination.py::test_each_entry_says_what_the_code_does[run_not_found]",
-          "caught_after": "tests/test_error_catalogue_ec3_run_coordination.py::test_each_entry_says_what_the_code_does"
+          "caught_after": "tests/test_error_catalogue_ec3_run_coordination.py::test_each_entry_says_what_the_code_does",
+          "before": {
+            "file": "src/agentic_hil/knowledge.py"
+          }
         }
       ]
     },
@@ -664,11 +736,14 @@
       ],
       "defects": [
         {
-          "file": "src/agentic_hil/knowledge.py",
+          "file": "src/agentic_hil/_remedies_operations.py",
           "find": "\"cleanup_failed:test_reactor\": ErrorRemedy(",
           "replace": "\"cleanup_failed:test_reactor_renamed\": ErrorRemedy(",
           "caught_before": "tests/test_error_catalogue_ec3_run_coordination.py::test_the_reference_resource_serves_each_entry[cleanup_failed:test_reactor]",
-          "caught_after": "tests/test_error_catalogue_ec3_run_coordination.py::test_the_reference_resource_serves_each_entry"
+          "caught_after": "tests/test_error_catalogue_ec3_run_coordination.py::test_the_reference_resource_serves_each_entry",
+          "before": {
+            "file": "src/agentic_hil/knowledge.py"
+          }
         }
       ]
     },
@@ -693,11 +768,14 @@
           "caught_after": "tests/test_error_catalogue_whole.py::test_an_entry_that_holds_a_lease_state_against_a_record_the_check_lets_through_fails"
         },
         {
-          "file": "src/agentic_hil/knowledge.py",
+          "file": "src/agentic_hil/_remedies_backends.py",
           "find": "null one passes this check), `side_effect_status`",
           "replace": "null one fails this check), `side_effect_status`",
           "caught_before": "tests/test_error_catalogue_whole.py::test_the_unknown_debugger_error_entry_lets_through_every_lease_state_the_check_does",
-          "caught_after": "tests/test_error_catalogue_whole.py::test_the_unknown_debugger_error_entry_lets_through_every_lease_state_the_check_does"
+          "caught_after": "tests/test_error_catalogue_whole.py::test_the_unknown_debugger_error_entry_lets_through_every_lease_state_the_check_does",
+          "before": {
+            "file": "src/agentic_hil/knowledge.py"
+          }
         }
       ]
     },
@@ -722,11 +800,14 @@
           "caught_after": "tests/test_error_catalogue_whole.py::test_an_entry_that_lets_each_passing_lease_state_through_another_way_passes"
         },
         {
-          "file": "src/agentic_hil/knowledge.py",
+          "file": "src/agentic_hil/_remedies_backends.py",
           "find": "null one passes this check), `side_effect_status`",
           "replace": "null one fails this check), `side_effect_status`",
           "caught_before": "tests/test_error_catalogue_whole.py::test_the_unknown_debugger_error_entry_lets_through_every_lease_state_the_check_does",
-          "caught_after": "tests/test_error_catalogue_whole.py::test_the_unknown_debugger_error_entry_lets_through_every_lease_state_the_check_does"
+          "caught_after": "tests/test_error_catalogue_whole.py::test_the_unknown_debugger_error_entry_lets_through_every_lease_state_the_check_does",
+          "before": {
+            "file": "src/agentic_hil/knowledge.py"
+          }
         }
       ]
     },
@@ -751,11 +832,14 @@
           "caught_after": "tests/test_error_catalogue_whole.py::test_a_meaning_that_says_a_refusal_carries_fields_it_does_not_fails"
         },
         {
-          "file": "src/agentic_hil/knowledge.py",
+          "file": "src/agentic_hil/_remedies_setup.py",
           "find": "A refusal of one path carries `path`; an executable",
           "replace": "A refusal of one path never carries `path`; an executable",
           "caught_before": "tests/test_error_catalogue_whole.py::test_the_mcp_command_untrusted_entry_names_the_fields_of_each_refusal_together",
-          "caught_after": "tests/test_error_catalogue_whole.py::test_the_mcp_command_untrusted_entry_names_the_fields_of_each_refusal_together"
+          "caught_after": "tests/test_error_catalogue_whole.py::test_the_mcp_command_untrusted_entry_names_the_fields_of_each_refusal_together",
+          "before": {
+            "file": "src/agentic_hil/knowledge.py"
+          }
         }
       ]
     },
@@ -780,11 +864,14 @@
           "caught_after": "tests/test_error_catalogue_whole.py::test_a_meaning_that_says_each_refusal_carries_its_fields_another_way_passes"
         },
         {
-          "file": "src/agentic_hil/knowledge.py",
+          "file": "src/agentic_hil/_remedies_setup.py",
           "find": "A refusal of one path carries `path`; an executable",
           "replace": "A refusal of one path never carries `path`; an executable",
           "caught_before": "tests/test_error_catalogue_whole.py::test_the_mcp_command_untrusted_entry_names_the_fields_of_each_refusal_together",
-          "caught_after": "tests/test_error_catalogue_whole.py::test_the_mcp_command_untrusted_entry_names_the_fields_of_each_refusal_together"
+          "caught_after": "tests/test_error_catalogue_whole.py::test_the_mcp_command_untrusted_entry_names_the_fields_of_each_refusal_together",
+          "before": {
+            "file": "src/agentic_hil/knowledge.py"
+          }
         }
       ]
     },
@@ -2309,11 +2396,14 @@
       ],
       "defects": [
         {
-          "file": "src/agentic_hil/knowledge.py",
+          "file": "src/agentic_hil/_remedies_setup.py",
           "find": "\"config_write_in_open_run\": ErrorRemedy(",
           "replace": "\"config_write_in_open_run_renamed\": ErrorRemedy(",
           "caught_before": "tests/test_tool_definition_td6_config_recovery_upgrade.py::test_the_catalogue_says_what_the_definitions_leave_to_it[config_write_in_open_run-meaning]",
-          "caught_after": "tests/test_tool_definition_td6_config_recovery_upgrade.py::test_the_catalogue_says_what_the_definitions_leave_to_it"
+          "caught_after": "tests/test_tool_definition_td6_config_recovery_upgrade.py::test_the_catalogue_says_what_the_definitions_leave_to_it",
+          "before": {
+            "file": "src/agentic_hil/knowledge.py"
+          }
         }
       ]
     },

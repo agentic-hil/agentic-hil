@@ -127,7 +127,8 @@ def on_revision(
     witnesses: dict[tuple[str, str, str, str], list[str]] = {}
     for cluster in clusters:
         for defect in cluster["defects"]:
-            mutation = (defect["file"], defect["find"], defect["replace"], defect[witness_key])
+            target = {**defect, **defect.get("before", {})} if witness_key == "caught_before" else defect
+            mutation = (target["file"], target["find"], target["replace"], defect[witness_key])
             witnesses.setdefault(mutation, []).append(cluster["id"])
     jobs = list(witnesses.items())
     nodes = sorted({node for _, _, _, node in witnesses})
