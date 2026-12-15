@@ -5,10 +5,13 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 from check_shipped_references import (  # noqa: E402
+    INDEX_LINK,
+    REPOSITORY_BLOB,
     index_problems,
     main,
     package_version,
@@ -177,3 +180,46 @@ def test_a_link_that_climbs_out_of_the_repository_is_refused(tmp_path: Path) -> 
 def test_a_tree_with_no_index_is_not_a_failure(tmp_path: Path) -> None:
     """The gate runs against sdists and checkouts that carry no llms.txt."""
     assert index_problems(tmp_path) == []
+
+
+def test_credential_flow_source_links_resolve_on_the_published_site() -> None:
+    source_paths = (
+        "src/agentic_hil/cli.py",
+        "src/agentic_hil/config.py",
+        "src/agentic_hil/schemas/config.schema.json",
+        "src/agentic_hil/remote.py",
+        "src/agentic_hil/upgrade.py",
+        "plugins/agentic-hil/.claude-plugin/plugin.json",
+        "src/agentic_hil/backends/common.py",
+        "src/agentic_hil/adopt.py",
+        "src/agentic_hil/bootstrap.py",
+        "plugins/agentic-hil/server/launch.py",
+        "evals/install/REGISTRATION_GATES.md",
+    )
+    page = (REPOSITORY_ROOT / "docs" / "plugin-credential-flows.md").read_text(encoding="utf-8")
+    destinations = {match.group("url") for match in INDEX_LINK.finditer(page)}
+
+    if not all(
+        f"{REPOSITORY_BLOB}{path}" in destinations
+        and f"../{path}" not in destinations
+        and (REPOSITORY_ROOT / path).is_file()
+        for path in source_paths
+    ):
+        raise AssertionError(
+            "The credential-flow page must link all 11 source files with absolute GitHub URLs that match existing repository paths."
+        )
+
+
+def _navigation_contains(entries: object, page: str) -> bool:
+    if isinstance(entries, dict):
+        return any(_navigation_contains(value, page) for value in entries.values())
+    if isinstance(entries, list):
+        return any(_navigation_contains(entry, page) for entry in entries)
+    return entries == page
+
+
+def test_credential_flow_page_is_in_mkdocs_navigation() -> None:
+    config = yaml.safe_load((REPOSITORY_ROOT / "mkdocs.yml").read_text(encoding="utf-8"))
+
+    if not _navigation_contains(config.get("nav", []), "plugin-credential-flows.md"):
+        raise AssertionError("plugin-credential-flows.md is missing from the MkDocs navigation.")
