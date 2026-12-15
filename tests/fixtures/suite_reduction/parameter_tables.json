@@ -1390,11 +1390,14 @@
           "caught_after": "tests/test_debug_backend_refusals.py::test_the_flash_failed_stlink_content_check_accepts_advice_true_for_both_causes"
         },
         {
-          "file": "src/agentic_hil/knowledge.py",
+          "file": "src/agentic_hil/_remedies_operations.py",
           "find": "Those words alone do not tell the two causes apart.",
           "replace": "The error message distinguishes the two causes.",
           "caught_before": "tests/test_debug_backend_refusals.py::test_each_bucket_the_catalogue_left_unanswered_has_its_own_backend_scoped_entry[flash_failed-stlink]",
-          "caught_after": "tests/test_debug_backend_refusals.py::test_each_bucket_the_catalogue_left_unanswered_has_its_own_backend_scoped_entry"
+          "caught_after": "tests/test_debug_backend_refusals.py::test_each_bucket_the_catalogue_left_unanswered_has_its_own_backend_scoped_entry",
+          "before": {
+            "file": "src/agentic_hil/knowledge.py"
+          }
         }
       ]
     },
@@ -1419,11 +1422,14 @@
           "caught_after": "tests/test_debug_backend_refusals.py::test_the_flash_failed_stlink_content_check_refuses_advice_the_out_of_range_recording_contradicts"
         },
         {
-          "file": "src/agentic_hil/knowledge.py",
+          "file": "src/agentic_hil/_remedies_operations.py",
           "find": "Those words alone do not tell the two causes apart.",
           "replace": "The error message distinguishes the two causes.",
           "caught_before": "tests/test_debug_backend_refusals.py::test_each_bucket_the_catalogue_left_unanswered_has_its_own_backend_scoped_entry[flash_failed-stlink]",
-          "caught_after": "tests/test_debug_backend_refusals.py::test_each_bucket_the_catalogue_left_unanswered_has_its_own_backend_scoped_entry"
+          "caught_after": "tests/test_debug_backend_refusals.py::test_each_bucket_the_catalogue_left_unanswered_has_its_own_backend_scoped_entry",
+          "before": {
+            "file": "src/agentic_hil/knowledge.py"
+          }
         }
       ]
     },
@@ -1441,11 +1447,14 @@
       ],
       "defects": [
         {
-          "file": "src/agentic_hil/knowledge.py",
+          "file": "src/agentic_hil/_remedies_operations.py",
           "find": "Those words alone do not tell the two causes apart.",
           "replace": "The error message distinguishes the two causes.",
           "caught_before": "tests/test_debug_backend_refusals.py::test_each_bucket_the_catalogue_left_unanswered_has_its_own_backend_scoped_entry[flash_failed-stlink]",
-          "caught_after": "tests/test_debug_backend_refusals.py::test_each_bucket_the_catalogue_left_unanswered_has_its_own_backend_scoped_entry"
+          "caught_after": "tests/test_debug_backend_refusals.py::test_each_bucket_the_catalogue_left_unanswered_has_its_own_backend_scoped_entry",
+          "before": {
+            "file": "src/agentic_hil/knowledge.py"
+          }
         }
       ]
     },
@@ -1463,11 +1472,14 @@
       ],
       "defects": [
         {
-          "file": "src/agentic_hil/knowledge.py",
+          "file": "src/agentic_hil/_remedies_operations.py",
           "find": "\"verify_failed:stlink\": ErrorRemedy(",
           "replace": "\"verify_failed:openocd\": ErrorRemedy(",
           "caught_before": "tests/test_debug_backend_refusals.py::test_a_bucket_on_a_backend_the_catalogue_does_not_name_stays_silent[verify_failed-openocd]",
-          "caught_after": "tests/test_debug_backend_refusals.py::test_a_bucket_on_a_backend_the_catalogue_does_not_name_stays_silent"
+          "caught_after": "tests/test_debug_backend_refusals.py::test_a_bucket_on_a_backend_the_catalogue_does_not_name_stays_silent",
+          "before": {
+            "file": "src/agentic_hil/knowledge.py"
+          }
         }
       ]
     },
@@ -1485,11 +1497,14 @@
       ],
       "defects": [
         {
-          "file": "src/agentic_hil/knowledge.py",
+          "file": "src/agentic_hil/_remedies_operations.py",
           "find": "\"verify_failed:stlink\": ErrorRemedy(",
           "replace": "\"verify_failed\": ErrorRemedy(",
           "caught_before": "tests/test_debug_backend_refusals.py::test_the_three_buckets_grow_no_unscoped_entry[verify_failed]",
-          "caught_after": "tests/test_debug_backend_refusals.py::test_the_three_buckets_grow_no_unscoped_entry"
+          "caught_after": "tests/test_debug_backend_refusals.py::test_the_three_buckets_grow_no_unscoped_entry",
+          "before": {
+            "file": "src/agentic_hil/knowledge.py"
+          }
         }
       ]
     },
@@ -3061,11 +3076,14 @@
       ],
       "defects": [
         {
-          "file": "src/agentic_hil/knowledge.py",
+          "file": "src/agentic_hil/_remedies_setup.py",
           "find": "\"power_supply_limit_exceeded\": ErrorRemedy(",
           "replace": "\"power_supply_limit_reached\": ErrorRemedy(",
           "caught_before": "tests/test_power_supply_tools.py::test_each_new_error_type_has_a_catalogue_entry[power_supply_limit_exceeded]",
-          "caught_after": "tests/test_power_supply_tools.py::test_each_new_error_type_has_a_catalogue_entry"
+          "caught_after": "tests/test_power_supply_tools.py::test_each_new_error_type_has_a_catalogue_entry",
+          "before": {
+            "file": "src/agentic_hil/knowledge.py"
+          }
         }
       ]
     },
@@ -3083,11 +3101,14 @@
       ],
       "defects": [
         {
-          "file": "src/agentic_hil/knowledge.py",
+          "file": "src/agentic_hil/_remedies_setup.py",
           "find": "\"not_supported:power_supply\": ErrorRemedy(",
           "replace": "\"not_supported:supply\": ErrorRemedy(",
           "caught_before": "tests/test_power_supply_tools.py::test_the_scoped_entries_carry_advice[not_supported-power_supply]",
-          "caught_after": "tests/test_power_supply_tools.py::test_the_scoped_entries_carry_advice"
+          "caught_after": "tests/test_power_supply_tools.py::test_the_scoped_entries_carry_advice",
+          "before": {
+            "file": "src/agentic_hil/knowledge.py"
+          }
         }
       ]
     },
@@ -3171,11 +3192,14 @@
       ],
       "defects": [
         {
-          "file": "src/agentic_hil/knowledge.py",
+          "file": "src/agentic_hil/_remedies_operations.py",
           "find": "\"pyOCD's flash reported a failure other than an erase it named. The run is \"",
           "replace": "\"pyOCD flash programs and verifies. The run is \"",
           "caught_before": "tests/test_pyocd_issue_regressions.py::test_pyocd_flash_remedy_does_not_claim_an_unperformed_readback[flash_failed]",
-          "caught_after": "tests/test_pyocd_issue_regressions.py::test_pyocd_flash_remedy_does_not_claim_an_unperformed_readback"
+          "caught_after": "tests/test_pyocd_issue_regressions.py::test_pyocd_flash_remedy_does_not_claim_an_unperformed_readback",
+          "before": {
+            "file": "src/agentic_hil/knowledge.py"
+          }
         }
       ]
     },
@@ -3590,10 +3614,14 @@
       "defects": [
         {
           "file": "src/agentic_hil/cli.py",
-          "find": "return 0 if result_succeeded(result) else 1",
-          "replace": "return 1 if result_succeeded(result) else 0",
+          "find": "return 0 if job_ok and result_succeeded(result) else 1",
+          "replace": "return 1 if job_ok and result_succeeded(result) else 0",
           "caught_before": "tests/test_renderings_and_exit_codes.py::test_every_command_exits_with_its_verdict[config-reload]",
-          "caught_after": "tests/test_renderings_and_exit_codes.py::test_every_command_exits_with_its_verdict"
+          "caught_after": "tests/test_renderings_and_exit_codes.py::test_every_command_exits_with_its_verdict",
+          "before": {
+            "find": "return 0 if result_succeeded(result) else 1",
+            "replace": "return 1 if result_succeeded(result) else 0"
+          }
         }
       ]
     },
