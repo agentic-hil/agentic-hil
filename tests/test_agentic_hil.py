@@ -5562,6 +5562,15 @@ def test_bundled_launcher_preserves_required_child_environment(
         required = platform_settings | stage_settings.get(stage, {})
         assert {name: observed.get(name.upper()) for name in required} == required, stage
 
+    def observe_probe(command, env):
+        assert os_name == "nt"
+        assert command[1:] == ["-I", "-c", "pass"]
+        observe("probe", env)
+
+    def spawn_probe(command, *, env=None, **options):
+        observe_probe(command, env)
+        return SimpleNamespace(returncode=0, wait=lambda timeout=None: 0)
+
     def run(command, *, env=None, **options):
         if command[2:4] == ["-m", "venv"]:
             observe("venv", env)
@@ -5574,9 +5583,7 @@ def test_bundled_launcher_preserves_required_child_environment(
             assert os_name == "nt"
             observe("server", env)
         else:
-            assert os_name == "nt"
-            assert command[1:] == ["-I", "-c", "pass"]
-            observe("probe", env)
+            observe_probe(command, env)
         return subprocess.CompletedProcess(command, 0)
 
     def execve(executable, command, env):
@@ -5586,6 +5593,10 @@ def test_bundled_launcher_preserves_required_child_environment(
 
     monkeypatch.setattr(launch, "os", SimpleNamespace(**(vars(os) | {"name": os_name, "execve": execve})))
     monkeypatch.setattr(launch, "subprocess", SimpleNamespace(**(vars(subprocess) | {"run": run})))
+    for module in (launch, process_module):
+        if hasattr(module, "spawn_managed_process"):
+            monkeypatch.setattr(module, "spawn_managed_process", spawn_probe)
+            monkeypatch.setattr(module, "terminate_process_tree", lambda *_args, **_options: None)
 
     launch.bootstrap([])
     assert stages == ["venv", "pip", "server"]

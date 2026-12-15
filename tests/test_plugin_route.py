@@ -14,10 +14,13 @@ import json
 import math
 import os
 import re
+import shlex
 import signal
 import subprocess
 import sys
 import tempfile
+import time
+import venv
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from types import SimpleNamespace
@@ -32,6 +35,7 @@ from support import (
 )
 
 from agentic_hil import canbroker
+from agentic_hil import process as process_module
 from agentic_hil.knowledge import catalogue_entry
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
@@ -1011,6 +1015,14 @@ def _partial_beside(environment: Path, pid: int) -> Path:
     return environment.with_name(f"{environment.name}.partial-{pid}")
 
 
+def _stand_in_for_managed_probe(launch, monkeypatch, spawn, terminate=lambda *_args, **_options: None):
+    monkeypatch.setattr(process_module, "spawn_managed_process", spawn)
+    monkeypatch.setattr(process_module, "terminate_process_tree", terminate)
+    if hasattr(launch, "spawn_managed_process"):
+        monkeypatch.setattr(launch, "spawn_managed_process", spawn)
+        monkeypatch.setattr(launch, "terminate_process_tree", terminate)
+
+
 def _start_with_stand_ins(
     launch, monkeypatch: pytest.MonkeyPatch, *, accepts: Callable[[list[str], Mapping[str, str]], bool] | None = None,
 ) -> tuple[object, list[list[str]]]:
@@ -1045,7 +1057,12 @@ def _start_with_stand_ins(
         nonlocal replaced_status
         replaced_status = exit_status(command, env)
 
+    def spawn_probe(command, *, env=None, **_options):
+        status = exit_status(command, env)
+        return SimpleNamespace(returncode=status, wait=lambda timeout=None: status)
+
     monkeypatch.setattr(launch.subprocess, "run", stand_in)
+    _stand_in_for_managed_probe(launch, monkeypatch, spawn_probe)
     monkeypatch.setattr(launch.os, "execv", exec_stand_in)
     monkeypatch.setattr(launch.os, "execve", exec_stand_in)
     status = launch.bootstrap([])
@@ -1090,6 +1107,18 @@ def test_windows_bootstrap_recovers_a_present_but_unusable_interpreter(
             os.rename(winner, environment)
         os.rename(source, destination)
 
+    def probe_status(command):
+        assert command == [str(interpreter), "-I", "-c", "pass"]
+        if interpreter.read_bytes() == stale:
+            if concurrent_install:
+                raise OSError("the Windows interpreter could not start")
+            return 1
+        return 0
+
+    def spawn_probe(command, **_options):
+        status = probe_status(command)
+        return SimpleNamespace(returncode=status, wait=lambda timeout=None: status)
+
     def stand_in(command, *, check=False, **_options):
         status = 0
         if command[2:4] == ["-m", "venv"]:
@@ -1105,11 +1134,7 @@ def test_windows_bootstrap_recovers_a_present_but_unusable_interpreter(
             steps.append(("serve", command, image))
             status = 97 if image == stale else expected_status
         else:
-            assert command == [str(interpreter), "-I", "-c", "pass"]
-            if interpreter.read_bytes() == stale:
-                if concurrent_install:
-                    raise OSError("the Windows interpreter could not start")
-                status = 1
+            status = probe_status(command)
         if status and check:
             raise subprocess.CalledProcessError(status, command)
         return subprocess.CompletedProcess(command, status)
@@ -1117,6 +1142,7 @@ def test_windows_bootstrap_recovers_a_present_but_unusable_interpreter(
     # Keep Path and pytest on the host's real OS even when exercising Windows on POSIX.
     monkeypatch.setattr(launch, "os", SimpleNamespace(**(vars(os) | {"name": "nt", "rename": rename})))
     monkeypatch.setattr(launch, "subprocess", SimpleNamespace(**(vars(subprocess) | {"run": stand_in})))
+    _stand_in_for_managed_probe(launch, monkeypatch, spawn_probe)
 
     status = launch.bootstrap(argv)
 
@@ -1153,9 +1179,16 @@ def test_windows_bootstrap_terminates_a_stalled_probe_and_serves_from_the_rebuil
     interpreter.write_bytes(stale)
     steps = []
     real_popen = subprocess.Popen
+    real_spawn = process_module.spawn_managed_process
+    real_terminate = process_module.terminate_process_tree
+    owned_probes = set()
     # Use the base interpreter directly so the test owns the stalled process on Windows too.
     probe_python = getattr(sys, "_base_executable", None) or sys.executable
     stalled_command = [probe_python, "-I", "-c", "import threading\nthreading.Event().wait()"]
+
+    def require_bounded_timeout(timeout):
+        if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or not math.isfinite(timeout) or timeout <= 0:
+            raise AssertionError("Windows interpreter probe requires a finite positive timeout")
 
     def run_stalled_probe(timeout, options):
         child = None
@@ -1179,6 +1212,39 @@ def test_windows_bootstrap_terminates_a_stalled_probe_and_serves_from_the_rebuil
                 child.wait(timeout=scaled_time_bound(5.0))
         raise AssertionError("the stalled interpreter probe returned before timing out")
 
+    def spawn_probe(command, **options):
+        assert command == [str(interpreter), "-I", "-c", "pass"]
+        if interpreter.read_bytes() == rebuilt:
+            def wait_for_rebuilt_probe(timeout=None):
+                require_bounded_timeout(timeout)
+                return 0
+
+            return SimpleNamespace(returncode=0, wait=wait_for_rebuilt_probe)
+
+        child = real_spawn(stalled_command, **options)
+        owned_probes.add(child)
+        wait = child.wait
+        waiting_for_timeout = True
+
+        def wait_for_stalled_probe(timeout=None):
+            nonlocal waiting_for_timeout
+            if not waiting_for_timeout:
+                return wait(timeout=timeout)
+            waiting_for_timeout = False
+            require_bounded_timeout(timeout)
+            wait(timeout=scaled_time_bound(min(timeout, 0.2)))
+            raise AssertionError("the stalled interpreter probe returned before timing out")
+
+        child.wait = wait_for_stalled_probe
+        return child
+
+    def terminate_probe(child, *args, **options):
+        if isinstance(child, subprocess.Popen) and child in owned_probes:
+            real_terminate(child, *args, **options)
+            assert child.poll() is not None, "timed-out interpreter probe was still running"
+            owned_probes.remove(child)
+            steps.append("probe terminated")
+
     def stand_in(command, *, timeout=None, **options):
         if command[2:4] == ["-m", "venv"]:
             replacement = launch.interpreter(Path(command[4]))
@@ -1194,19 +1260,168 @@ def test_windows_bootstrap_terminates_a_stalled_probe_and_serves_from_the_rebuil
             steps.append("serve")
         else:
             assert command == [str(interpreter), "-I", "-c", "pass"]
-            if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or not math.isfinite(timeout) or timeout <= 0:
-                raise AssertionError("Windows interpreter probe requires a finite positive timeout")
+            require_bounded_timeout(timeout)
             if interpreter.read_bytes() == stale:
                 run_stalled_probe(timeout, options)
         return subprocess.CompletedProcess(command, 0)
 
     monkeypatch.setattr(launch, "subprocess", SimpleNamespace(**(vars(subprocess) | {"run": stand_in})))
+    _stand_in_for_managed_probe(launch, monkeypatch, spawn_probe, terminate_probe)
 
-    status = launch.bootstrap(["mcp-stdio", "--claude-code-plugin"])
+    try:
+        status = launch.bootstrap(["mcp-stdio", "--claude-code-plugin"])
+    finally:
+        for child in owned_probes:
+            real_terminate(child, scaled_time_bound(5.0))
 
     # The first rename collides with the existing environment, provoking a second stale probe.
     assert steps == ["probe terminated", "locked install", "probe terminated", "serve"]
     assert status == 0
+
+
+def test_windows_bootstrap_reaps_the_redirector_and_its_stalled_interpreter_before_recovery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    launch = _load_launcher()
+    monkeypatch.setenv("CLAUDE_PLUGIN_DATA", str(tmp_path / "plugin-data"))
+    native_windows = os.name == "nt"
+    environment = launch.environment_directory(hashlib.sha256(launch.LOCK.read_bytes()).hexdigest())
+    redirector = environment / "Scripts" / "python.exe"
+    release = tmp_path / "release-probes"
+    expired = tmp_path / "probe-stall-expired"
+    partial = _partial_beside(environment, os.getpid())
+    if native_windows:
+        venv.create(environment, with_pip=False, symlinks=False)
+        startup = environment / "Lib" / "site-packages" / "sitecustomize.py"
+    else:
+        startup = tmp_path / "stalled_probe.py"
+        redirector.parent.mkdir(parents=True)
+        redirector.write_text(
+            f'#!/bin/sh\n{shlex.quote(sys.executable)} -I {shlex.quote(str(startup))} "$@" &\nwait "$!"\n', encoding="utf-8",
+        )
+        redirector.chmod(0o755)
+
+    # Record the pair from inside the interpreter while both processes are alive.
+    # The release file lets teardown end a survivor without signalling a reused PID.
+    startup.write_text(
+        f"""\
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+{PUBLISH_ATOMICALLY_SOURCE}
+sys.path.insert(0, {str(REPOSITORY_ROOT / 'src')!r})
+from agentic_hil.process import process_creation_time, snapshot_process_images
+
+assert sys.orig_argv[-3:] == ['-I', '-c', 'pass'], sys.orig_argv
+pid, parent_pid = os.getpid(), os.getppid()
+record = {{'child': [pid, process_creation_time(pid)], 'parent': [parent_pid, process_creation_time(parent_pid)]}}
+if os.name == 'nt':
+    images = {{entry.pid: entry for entry in snapshot_process_images() or ()}}
+    if pid in images and parent_pid in images:
+        child, parent = images[pid], images[parent_pid]
+        record.update(child_image=child.image, parent_image=parent.image,
+                      child_parent=child.parent_pid, parent_parent=parent.parent_pid)
+directory = Path({str(tmp_path)!r})
+publish_atomically(directory / f'probe-{{pid}}-{{time.monotonic_ns()}}.json', json.dumps(record))
+deadline = time.monotonic() + {scaled_time_bound(120.0)!r}
+while not Path({str(release)!r}).exists():
+    if time.monotonic() >= deadline:
+        Path({str(expired)!r}).touch()
+        break
+    time.sleep(0.02)
+""",
+        encoding="utf-8",
+    )
+
+    seen = set()
+    steps = []
+    first_probe_survived = False
+    argv = ["mcp-stdio", "--claude-code-plugin"]
+
+    def running_members(record):
+        return [
+            pid for pid, created in (record["child"], record["parent"])
+            if pid != os.getpid() and created is not None and process_module.process_creation_time(pid) == created
+        ]
+
+    def observe_stalled_pair():
+        publications = set(tmp_path.glob("probe-*.json")) - seen
+        assert len(publications) == 1, "the stalled probe did not publish exactly one process pair"
+        (publication,) = publications
+        seen.add(publication)
+        record = json.loads(publication.read_text(encoding="utf-8"))
+        child_pid, child_created = record["child"]
+        parent_pid, parent_created = record["parent"]
+        assert child_pid != parent_pid and child_created and parent_created, record
+        assert parent_pid != os.getpid(), "the scratch interpreter started without a redirector"
+        if native_windows:
+            assert record.get("child_parent") == parent_pid and record.get("parent_parent") == os.getpid(), record
+            assert Path(record["parent_image"]).resolve() == redirector.resolve(), record
+            assert not Path(record["child_image"]).resolve().is_relative_to(environment.resolve()), record
+        assert not expired.exists(), "a probe reached the fixture's own stall deadline"
+        return running_members(record)
+
+    def rename(source, destination):
+        if source == environment:
+            survivors = observe_stalled_pair()
+            assert not survivors, f"the second timed-out probe was still running during stale replacement: {survivors}"
+            steps.append("second probe ended")
+        os.rename(source, destination)
+
+    def stand_in(command, **options):
+        nonlocal first_probe_survived
+        if command[2:4] == ["-m", "venv"]:
+            assert Path(command[4]) == partial and options.get("check")
+            first_probe_survived = bool(observe_stalled_pair())
+            if first_probe_survived:
+                raise subprocess.CalledProcessError(1, command)
+            steps.append("first probe ended")
+            if native_windows:
+                venv.create(partial, with_pip=False, symlinks=False)
+            else:
+                replacement = partial / "Scripts" / "python.exe"
+                replacement.parent.mkdir(parents=True)
+                replacement.symlink_to(sys.executable)
+        elif command[2:4] == ["-m", "pip"]:
+            assert Path(command[0]) == launch.interpreter(partial)
+            assert "--require-hashes" in command and command[-2:] == ["-r", str(launch.LOCK)]
+            (partial / "locked-install").touch()
+            steps.append("locked install")
+        elif launch.SERVE in command:
+            assert command == [str(redirector), "-I", "-B", str(launch.THIS_FILE), launch.SERVE, *argv]
+            assert (environment / "locked-install").is_file(), "the server did not start from the replacement"
+            assert options.get("timeout") is None, "the plugin server inherited the interpreter probe timeout"
+            steps.append("serve")
+        else:
+            assert command == [str(redirector), "-I", "-c", "pass"], command
+            return subprocess.run(command, **options)
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(launch, "os", SimpleNamespace(**(vars(os) | {"name": "nt", "rename": rename})))
+    monkeypatch.setattr(launch, "subprocess", SimpleNamespace(**(vars(subprocess) | {"run": stand_in})))
+    monkeypatch.setattr(launch, "_WINDOWS_INTERPRETER_PROBE_TIMEOUT_S", scaled_time_bound(launch._WINDOWS_INTERPRETER_PROBE_TIMEOUT_S))
+    try:
+        status = launch.bootstrap(argv)
+        if status and first_probe_survived:
+            raise AssertionError("Windows bootstrap could not recover while a timed-out interpreter probe process was still running")
+        assert status == 0, f"Windows bootstrap unexpectedly failed with status {status}"
+        assert steps == ["first probe ended", "locked install", "second probe ended", "serve"]
+        assert not expired.exists()
+    finally:
+        release.touch()
+        deadline = time.monotonic() + scaled_time_bound(5.0)
+        while True:
+            survivors = [
+                pid for publication in tmp_path.glob("probe-*.json")
+                for pid in running_members(json.loads(publication.read_text(encoding="utf-8")))
+            ]
+            if not survivors:
+                break
+            assert time.monotonic() < deadline, f"the stalled probe fixture could not release its processes: {survivors}"
+            time.sleep(0.02)
 
 
 def test_plugin_bootstrap_succeeds_with_venv_pip_and_server_stand_ins_that_reject_ambient_credentials(
