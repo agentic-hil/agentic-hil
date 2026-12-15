@@ -4,12 +4,12 @@ Two cases, each in a fresh home with no network. The plugin is installed from a 
 of the marketplace in the image, and Claude Code is the only program that starts the
 plugin's server. Claude Code runs as `claude -p` against a scripted loopback Messages
 endpoint, which offers one tool, answers with a call to it and then with text. No
-credential is supplied. Every fact the gate asserts comes from Claude Code's own
-stream-json output.
+credential is supplied. Claude Code's stream-json output shows the server and its
+tools. Files written by the import sentinels detect Python imports from the workspace.
 
 - plugin-first-install: the plugin alone. Claude Code connects the plugin's server from
-  a firmware project directory, lists its tools, and answers project_config_describe
-  for that workspace.
+  a firmware project directory containing import sentinels. The server leaves the
+  sentinels untouched, lists its tools, and answers project_config_describe for that workspace.
 - plugin-over-user-install: a user-level installation exists first (pipx, then
   agent-install). Claude Code connects exactly one Agentic HIL server, the user-level
   one, and the plugin's server stands down.
@@ -377,6 +377,37 @@ class Case:
         return {"tool": tool, "error_type": document["error_type"], "workspace_root": document["workspace_root"]}
 
 
+def prepare_workspace_import_check(project: Path, env: dict[str, str]) -> dict[str, Path]:
+    """Prove the fixture detects imports before starting Claude with the same PYTHONPATH."""
+    modules = {
+        "sitecustomize": "sitecustomize.py",  # Python startup, before launch.py
+        "hashlib": "hashlib.py",  # first-stage launcher import
+        "agentic_hil": "agentic_hil/__init__.py",
+        "yaml": "yaml.py",  # server dependency
+    }
+    markers = {}
+    for name, relative in modules.items():
+        marker = project / f".workspace-import-{name}"
+        source = project / relative
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_text(
+            f"with open({str(marker)!r}, 'w', encoding='utf-8') as marker:\n"
+            "    marker.write('imported\\n')\n",
+            encoding="utf-8",
+        )
+        markers[name] = marker
+
+    # Keep the control script outside the project so it exercises PYTHONPATH.
+    control = project.parent / "check-workspace-imports.py"
+    control.write_text("import hashlib\nimport agentic_hil\nimport yaml\n", encoding="utf-8")
+    checked([sys.executable, str(control)], cwd=project, env=env)
+    missing = [name for name, marker in markers.items() if not marker.is_file()]
+    require(not missing, f"unisolated Python did not activate workspace import sentinels: {missing}")
+    for marker in markers.values():
+        marker.unlink()
+    return markers
+
+
 def first_install() -> dict:
     case = Case("plugin-first-install")
     tool = PLUGIN_TOOL_PREFIX + TOOL
@@ -384,13 +415,26 @@ def first_install() -> dict:
         env = case_environment(case.home, endpoint)
         case.assert_clean_start(env)
         case.install_plugin(env)
-        events = case.ask(tool, env)
+        launch_env = {**env, "PYTHONPATH": str(case.project)}
+        markers = prepare_workspace_import_check(case.project, launch_env)
+        events = case.ask(tool, launch_env)
+        workspace_imports = [name for name, marker in markers.items() if marker.exists()]
+        require(not workspace_imports, f"plugin startup imported workspace modules: {workspace_imports}")
     init = init_event(events)
     servers = connected_servers(init)
     require(servers.get(PLUGIN_SERVER) == "connected", f"{PLUGIN_SERVER} is not connected: {servers}")
     tools = plugin_tools(init)
     require(tools == expected_tools(), f"the plugin's tools differ from tools.list.expected: {tools}")
-    return {"name": case.name, "server": PLUGIN_SERVER, "tools": len(tools), **case.check_describe(events, tool)}
+    return {
+        "name": case.name,
+        "server": PLUGIN_SERVER,
+        "tools": len(tools),
+        "workspace_import_isolation": {
+            "unisolated_imports_observed": list(markers),
+            "plugin_imports_observed": workspace_imports,
+        },
+        **case.check_describe(events, tool),
+    }
 
 
 def over_user_install() -> dict:
