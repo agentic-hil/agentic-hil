@@ -1,4 +1,4 @@
-"""Explicit child-process settings for launch, installation and discovery."""
+"""Explicit child-process settings for backend launches and installation."""
 
 from __future__ import annotations
 
@@ -14,11 +14,13 @@ _PLATFORM_ENV = frozenset({
     "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME",
 })
 
-TOOLCHAIN_ENV = frozenset({
+_LIBRARY_PATH_ENV = frozenset({"LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"})
+TOOLCHAIN_ENV = _LIBRARY_PATH_ENV | {
     "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "OPENOCD_SCRIPTS",
-    "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH",
-})
-PYTHON_INSTALL_ENV = frozenset({"PYTHONUSERBASE", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"})
+}
+PYTHON_INSTALL_ENV = _LIBRARY_PATH_ENV | {"PYTHONUSERBASE"}
+# Configured backend executables can be Python entry points, such as pyOCD.
+BACKEND_TOOLCHAIN_ENV = TOOLCHAIN_ENV | PYTHON_INSTALL_ENV
 
 _NETWORK_INSTALL_ENV = frozenset({
     "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",

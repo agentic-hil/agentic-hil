@@ -41,6 +41,7 @@ from agentic_hil.backends.common import (
     spawn_command,
     which,
 )
+from agentic_hil.childenv import PYTHON_INSTALL_ENV, child_environment
 from agentic_hil.comports import com_port_unbound, verify_port_identity
 from agentic_hil.config import ConfigError, display_path, resolve_work_path, safe_write_text
 from agentic_hil.knowledge import (
@@ -187,31 +188,16 @@ BACKEND_ERROR_TO_PUBLIC_ERROR = {
 # about where the run stopped only when no contact marker contradicts it.
 PRE_CONTACT_BACKEND_ERRORS = frozenset({"port_open_failed", "chip_argument_invalid", "usage_error"})
 
-# The environment esptool and the libraries it is built on read: its own
-# defaults for chip, port and baud rate (`ESPTOOL_PORT`, `ESPTOOL_CHIP`,
-# `ESPTOOL_BAUD`, ...), its configuration file (`ESPTOOL_CFGFILE`), ESP-IDF's
-# variables and the IDE hooks (`ESP_IDE_WS`, `ESPRESSIF_IDE_WS`), and the
-# terminal and colour settings of the console library its help and errors go
-# through. None of them may decide what a flash does: a port left in an
-# operator's shell would otherwise pick the board.
-ESPTOOL_ENV_PREFIXES = ("ESPTOOL", "ESP_", "ESPRESSIF_", "IDF_", "RICH_CLICK")
-ESPTOOL_ENV_NAMES = frozenset({"FORCE_COLOR", "NO_COLOR", "TTY_COMPATIBLE", "TTY_INTERACTIVE", "TERMINAL_WIDTH", "COLUMNS", "LINES", "CLICOLOR", "CLICOLOR_FORCE"})
-
 
 def esptool_environment(config_file: str, base: Mapping[str, str] | None = None) -> dict[str, str]:
-    """The environment an esptool run gets: this one, without esptool's own settings.
+    """Keep platform and Python installation settings and control esptool's defaults.
 
-    Every variable esptool or its console library reads is removed, compared
-    case-insensitively because Windows is, and the run is pointed at a private,
-    empty configuration file, so neither a variable nor an `esptool.cfg`,
-    `setup.cfg` or `tox.ini` in some directory esptool searches can add an
-    option to the command this backend built. Colour is off and the console is
-    wide, so the output is the plain lines the markers are read against, and
-    Python writes UTF-8 unbuffered, so a run killed at its deadline still leaves
-    what it had printed in the log.
+    A private, empty configuration file and an explicit environment keep the
+    operator's esptool defaults from changing the command. Disable colour and
+    use a wide console so output markers stay on plain lines. Write UTF-8
+    without buffering so a run killed at its deadline still leaves a log.
     """
-    source = os.environ if base is None else base
-    environment = {name: value for name, value in source.items() if not name.upper().startswith(ESPTOOL_ENV_PREFIXES) and name.upper() not in ESPTOOL_ENV_NAMES}
+    environment = child_environment(PYTHON_INSTALL_ENV, source=base)
     environment.update(
         {
             "ESPTOOL_CFGFILE": config_file,

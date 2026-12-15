@@ -15,6 +15,7 @@ from typing import Protocol
 
 from agentic_hil.backends.common import command_for_log, invocation
 from agentic_hil.bridge import BRIDGE_PROTOCOL_VERSION, BridgeCleanupError, ProcessBridgeSession, public_backend_result
+from agentic_hil.childenv import PYTHON_INSTALL_ENV, child_environment
 from agentic_hil.config import ConfigError, display_path, resolve_work_path, safe_append_text
 from agentic_hil.coordination import (
     CoordinationError,
@@ -2140,7 +2141,14 @@ def socketcan_link_listen_only(channel: str) -> JsonObject:
         return {"listen_only": False, "detail": "SocketCAN interfaces, and the listen-only control mode, exist only on Linux." if os.name == "nt" else f"{unknown}: iproute2 (`ip`) is not installed at any of {', '.join(IP_COMMAND_PATHS)}."}
     command = [executable, "-details", "-json", "link", "show", "dev", channel]
     try:
-        completed = subprocess.run(command, capture_output=True, text=True, timeout=LINK_QUERY_TIMEOUT_S, check=False)
+        completed = subprocess.run(
+            command,
+            env=child_environment(),
+            capture_output=True,
+            text=True,
+            timeout=LINK_QUERY_TIMEOUT_S,
+            check=False,
+        )
     except (OSError, subprocess.SubprocessError) as error:
         return {"listen_only": False, "detail": f"{unknown}: `ip link show dev {channel}` could not be run ({type(error).__name__}: {error})."}
     if completed.returncode != 0:
@@ -2291,7 +2299,17 @@ def open_process_adapter(config: AgenticHILConfig, bus_id: str, bus_config: CanB
         return {"ok": False, "tool": "can_session_start", "bus_id": bus_id, "adapter": "process", "error_type": "can_adapter_not_found", "summary": "CAN adapter bridge executable could not be found.", "side_effect_committed": False, **remediation_fields("can_adapter_not_found"), **can_likely_causes("can_adapter_not_found")}
     command = invocation(executable)
     try:
-        child = spawn_managed_process(command, cwd=str(Path(executable).parent), text=True, encoding="utf-8", errors="replace", stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        child = spawn_managed_process(
+            command,
+            cwd=str(Path(executable).parent),
+            env=child_environment(PYTHON_INSTALL_ENV),
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
     except OSError as error:
         return {"ok": False, "tool": "can_session_start", "bus_id": bus_id, "adapter": "process", "error_type": "can_adapter_process_start_failed", "summary": "CAN adapter bridge process could not be started.", "backend_error": str(error), "side_effect_committed": False, **remediation_fields("can_adapter_process_start_failed"), **can_likely_causes("can_adapter_process_start_failed")}
     session = ProcessCanAdapterSession(child, bus_config.timeout_s)

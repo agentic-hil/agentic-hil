@@ -85,7 +85,9 @@ from agentic_hil.bench import (
     utc_now_iso,
 )
 from agentic_hil.can import can_likely_causes
+from agentic_hil.childenv import PYTHON_INSTALL_ENV, child_environment
 from agentic_hil.config import (
+    CONFIG_ENV,
     ConfigError,
     atomic_write_text,
     display_path,
@@ -98,6 +100,9 @@ from agentic_hil.knowledge import CAN_SEND_FAILED_ERROR, permission_denied_field
 from agentic_hil.process import spawn_detached_process
 from agentic_hil.report import logs_directory, safe_filename, timestamp_for_filename
 from agentic_hil.types import AgenticHILConfig, CanBusConfig, CanShareConfig, JsonObject
+
+# The broker imports the package, reloads the bench config and chooses its IPC path.
+_BROKER_ENV = PYTHON_INSTALL_ENV | {CONFIG_ENV, "UV_CACHE_DIR", "XDG_RUNTIME_DIR"}
 
 # Bumped whenever a message name, a field name or the meaning of a field moves.
 # It seeds the connection counter, so a client built against another revision
@@ -1862,6 +1867,7 @@ def _spawn_broker(config: AgenticHILConfig, bus_id: str, bus_key: str, lock_root
             stdout=handle,
             stderr=handle,
             cwd=str(config.work_dir),
+            env=child_environment(_BROKER_ENV),
         )
 
 

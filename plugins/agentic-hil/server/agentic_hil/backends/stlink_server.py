@@ -52,6 +52,7 @@ from pathlib import Path
 
 from agentic_hil.backends.common import invocation
 from agentic_hil.bench import BenchMutex, DeviceBusyError, device_lock_root, lock_file_mode, utc_now_iso
+from agentic_hil.childenv import BACKEND_TOOLCHAIN_ENV, child_environment
 from agentic_hil.config import ConfigError, atomic_write_text, safe_read_text
 from agentic_hil.process import ProcessImage, snapshot_process_images, spawn_detached_process, terminate_process_tree
 from agentic_hil.types import JsonObject
@@ -242,7 +243,14 @@ def _take_share(port: int, find_executable: Callable[[], str | None], log_path: 
     began = time.monotonic()
     try:
         with open(log_path, "wb") as log:
-            process = spawn_detached_process([*invocation(executable)], cwd=str(Path(executable).parent), stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+            process = spawn_detached_process(
+                invocation(executable),
+                cwd=str(Path(executable).parent),
+                env=child_environment(BACKEND_TOOLCHAIN_ENV),
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+            )
     except OSError as error:
         return Share(port, {**_direct(f"stlink-server could not be started ({type(error).__name__}: {error})"), "executable": executable})
     deadline = began + max(0.0, min(timeout_s, STLINK_SERVER_LISTEN_TIMEOUT_S))
@@ -349,7 +357,13 @@ def _end_by_number(pid: int, created_ns: int, timeout_s: float) -> bool:
 
 def _signal(pid: int, force: bool) -> None:
     if os.name == "nt":
-        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        subprocess.run(
+            ["taskkill", "/PID", str(pid), "/T", "/F"],
+            env=child_environment(),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
         return
     sig = signal.SIGKILL if force else signal.SIGTERM
     try:
