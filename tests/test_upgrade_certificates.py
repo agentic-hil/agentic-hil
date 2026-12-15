@@ -325,14 +325,16 @@ UNRELATED_INSTALL_CREDENTIALS = {
         ),
         pytest.param(
             "uv", UV_TOOL_UPGRADE,
-            "uv tool must preserve named index usernames and passwords, UV_HTTP_TIMEOUT, UV_HTTP_CONNECT_TIMEOUT and "
-            "UV_HTTP_RETRIES on both attempts while excluding malformed names and unrelated credentials.",
+            "uv tool must preserve UV_INDEX_URL, named index usernames and passwords, UV_HTTP_TIMEOUT, "
+            "UV_HTTP_CONNECT_TIMEOUT and UV_HTTP_RETRIES on both attempts while excluding malformed names "
+            "and unrelated credentials.",
             id="uv-tool",
         ),
         pytest.param(
             "uv", UV_PIP_UPGRADE,
-            "uv pip must preserve named index usernames and passwords, UV_HTTP_TIMEOUT, UV_HTTP_CONNECT_TIMEOUT and "
-            "UV_HTTP_RETRIES on both attempts while excluding malformed names and unrelated credentials.",
+            "uv pip must preserve UV_INDEX_URL, named index usernames and passwords, UV_HTTP_TIMEOUT, "
+            "UV_HTTP_CONNECT_TIMEOUT and UV_HTTP_RETRIES on both attempts while excluding malformed names "
+            "and unrelated credentials.",
             id="uv-pip",
         ),
     ],
@@ -342,11 +344,16 @@ def test_manager_environment_on_initial_attempt_and_certificate_retry(
 ) -> None:
     system_bundle = str(tmp_path / "system-ca.pem")
     monkeypatch.setattr(upgrade, "_system_cert_bundle", lambda: system_bundle)
-    for name, value in (PIP_INDEX_SETTINGS | UV_INDEX_SETTINGS | UNRELATED_INSTALL_CREDENTIALS).items():
+    proxies = {
+        "HTTPS_PROXY": "https://upgrade-proxy.example.invalid:8443",
+        "NO_PROXY": "upgrade-internal.example.invalid",
+    }
+    uv_settings = UV_INDEX_SETTINGS | {"UV_INDEX_URL": "https://uv-index.example.invalid/legacy/simple"}
+    for name, value in (proxies | PIP_INDEX_SETTINGS | uv_settings | UNRELATED_INSTALL_CREDENTIALS).items():
         monkeypatch.setenv(name, value)
     before = dict(os.environ)
     if manager == "uv":
-        wanted = UV_INDEX_SETTINGS
+        wanted = uv_settings
         excluded = PIP_INDEX_SETTINGS
         trust_name, trust_value = "UV_SYSTEM_CERTS", "1"
         initial_failure = UV_TRUST_FAILURE
@@ -373,6 +380,7 @@ def test_manager_environment_on_initial_attempt_and_certificate_retry(
     assert retried == initial | {trust_name: trust_value}
     assert dict(os.environ) == before
     for env in environments:
+        assert {name: env.get(name) for name in proxies} == proxies
         if any(env.get(name) != value for name, value in wanted.items()) or excluded.keys() & env.keys():
             raise AssertionError(message)
 
