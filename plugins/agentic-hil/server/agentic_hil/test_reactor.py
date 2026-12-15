@@ -416,25 +416,30 @@ class UartReadBuffer:
     encoding: str = "utf-8"
     decoder: codecs.IncrementalDecoder | None = None
     pending_text: str = ""
-    utf16_comparator_encoding: str | None = None
+    _comparator_encoding: str | None = field(default=None, init=False)
     # Characters to skip when the retained UTF-7 shift next emits text.
     _utf7_consumed: int = field(default=0, init=False)
 
-    def _utf16_encoding_and_bom_size(self) -> tuple[str | None, int]:
+    def _comparator_encoding_and_bom_size(self) -> tuple[str | None, int]:
         """Resolve the wire byte order before the comparison window loses its BOM."""
         try:
             encoding = codecs.lookup(self.encoding).name
         except LookupError:
             return None, 0
-        if encoding in ("utf-16-le", "utf-16-be"):
+        if encoding in ("utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be"):
             return encoding, 0
-        if encoding != "utf-16":
+        if encoding == "utf-16":
+            bom_le, bom_be = codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE
+        elif encoding == "utf-32":
+            bom_le, bom_be = codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE
+        else:
             return None, 0
-        if self.raw.startswith(codecs.BOM_UTF16_LE):
-            return "utf-16-le", len(codecs.BOM_UTF16_LE)
-        if self.raw.startswith(codecs.BOM_UTF16_BE):
-            return "utf-16-be", len(codecs.BOM_UTF16_BE)
-        return ("utf-16-le" if sys.byteorder == "little" else "utf-16-be"), 0
+        if self.raw.startswith(bom_le):
+            return f"{encoding}-le", len(bom_le)
+        if self.raw.startswith(bom_be):
+            return f"{encoding}-be", len(bom_be)
+        suffix = "le" if sys.byteorder == "little" else "be"
+        return f"{encoding}-{suffix}", 0
 
     def _decoder(self) -> codecs.IncrementalDecoder:
         if self.decoder is None:
@@ -552,11 +557,11 @@ class UartReadBuffer:
         if excess <= 0:
             return
         if not retain_unread and self.decoder is None:
-            encoding, bom_size = self._utf16_encoding_and_bom_size()
+            encoding, bom_size = self._comparator_encoding_and_bom_size()
             if encoding is not None:
                 # The explicit codec keeps the wire byte order after the trim.
                 # Remove the BOM as a unit, even if the trim cuts through it.
-                self.utf16_comparator_encoding = encoding
+                self._comparator_encoding = encoding
                 self.decoder = codecs.getincrementaldecoder(encoding)(errors="replace")
                 del self.raw[:bom_size]
                 excess = max(0, excess - bom_size)
@@ -571,14 +576,14 @@ class UartReadBuffer:
 
     def comparator_match_bytes(self, span: tuple[int, int]) -> tuple[bytes | None, str]:
         """Slice the original bytes using the alignment and codec of the comparison."""
-        if self.decoder is not None and self.utf16_comparator_encoding is not None:
+        if self.decoder is not None and self._comparator_encoding is not None:
             buffered, _ = self.decoder.getstate()
             raw = buffered + self.raw
-            encoding = self.utf16_comparator_encoding
+            encoding = self._comparator_encoding
         else:
-            utf16_encoding, bom_size = self._utf16_encoding_and_bom_size()
+            resolved_encoding, bom_size = self._comparator_encoding_and_bom_size()
             raw = bytes(self.raw)[bom_size:]
-            encoding = utf16_encoding or self.encoding
+            encoding = resolved_encoding or self.encoding
         return matched_span_bytes(raw, encoding, span), encoding
 
 

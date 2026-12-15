@@ -4518,6 +4518,38 @@ steps:
     assert read["matched_text"]["hex"] == stream[512:518].hex()
 
 
+def test_uart_read_comparator_matches_utf32_after_misaligned_trim_and_reports_wire_bytes(tmp_path: Path) -> None:
+    config = uart_config(tmp_path)
+    plan_path = write_test_config(
+        tmp_path,
+        """version: 3
+steps:
+  - {device: dut_uart, action: uart_open}
+  - {device: dut_uart, action: uart_read, comparator: {pattern: '(?<=Ωx{126})x!β'}, timeout_s: 0.5}
+""",
+    )
+    payload = "Ω" + "x" * 127 + "!βγ"
+    # The BOM selects the opposite of native byte order.
+    if sys.byteorder == "little":
+        stream = codecs.BOM_UTF32_BE + payload.encode("utf-32-be")
+    else:
+        stream = codecs.BOM_UTF32_LE + payload.encode("utf-32-le")
+    # Trimming to 512 bytes removes the BOM and the first byte of Ω, which
+    # the lookbehind needs. The first read ends inside !.
+    service = RecordingService(uart_reads=[stream[:517], stream[517:]], uart_encoding="utf-32")
+
+    result = TestReactor(config, service).run(load_test_config(str(plan_path), str(tmp_path)))  # type: ignore[arg-type]
+
+    if result.get("failed_step") == 2 and result.get("step_error_type") == "comparator_unmet":
+        assert result["steps"][1]["result"]["bytes_received"] == len(stream)
+        raise AssertionError("uart_read comparator missed the UTF-32 pattern spanning two reads after a misaligned trim")
+    assert result["ok"] is True, result
+    read = result["steps"][1]["result"]
+    assert read["reads"] == 2
+    assert read["matched_text"]["text"] == "x!β"
+    assert read["matched_text"]["hex"] == stream[512:524].hex()
+
+
 def test_a_met_pattern_over_invalid_utf8_reports_the_bytes_that_were_on_the_wire(tmp_path: Path) -> None:
     # `matched_text.hex` is sliced out of the receive buffer, not re-encoded from
     # the decoded string: a `replace` decode turns the invalid byte 0xff into `�`,
