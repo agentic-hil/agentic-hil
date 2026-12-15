@@ -11,6 +11,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import math
 import os
 import re
 import signal
@@ -1136,6 +1137,76 @@ def test_windows_bootstrap_recovers_a_present_but_unusable_interpreter(
         "Windows bootstrap did not replace the unusable interpreter, install the locked dependencies "
         "and serve once from the replacement during the same startup"
     )
+
+
+def test_windows_bootstrap_terminates_a_stalled_probe_and_serves_from_the_rebuilt_environment_without_a_server_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stalled Windows interpreter is terminated so the same start can rebuild and serve."""
+    launch = _load_launcher()
+    monkeypatch.setattr(launch, "os", SimpleNamespace(**(vars(os) | {"name": "nt"})))
+    monkeypatch.setenv("CLAUDE_PLUGIN_DATA", str(tmp_path / "plugin-data"))
+    environment = launch.environment_directory(hashlib.sha256(launch.LOCK.read_bytes()).hexdigest())
+    interpreter = launch.interpreter(environment)
+    stale, rebuilt = b"stale", b"rebuilt"
+    interpreter.parent.mkdir(parents=True)
+    interpreter.write_bytes(stale)
+    steps = []
+    real_popen = subprocess.Popen
+    # Use the base interpreter directly so the test owns the stalled process on Windows too.
+    probe_python = getattr(sys, "_base_executable", None) or sys.executable
+    stalled_command = [probe_python, "-I", "-c", "import threading\nthreading.Event().wait()"]
+
+    def run_stalled_probe(timeout, options):
+        child = None
+
+        def capture_child(*args, **kwargs):
+            nonlocal child
+            child = real_popen(*args, **kwargs)
+            return child
+
+        try:
+            with monkeypatch.context() as probe_patch:
+                probe_patch.setattr(subprocess, "Popen", capture_child)
+                subprocess.run(stalled_command, timeout=scaled_time_bound(min(timeout, 0.2)), **options)
+        except subprocess.TimeoutExpired:
+            assert child is not None and child.poll() is not None, "timed-out interpreter probe was still running"
+            steps.append("probe terminated")
+            raise
+        finally:
+            if child is not None and child.poll() is None:
+                child.kill()
+                child.wait(timeout=scaled_time_bound(5.0))
+        raise AssertionError("the stalled interpreter probe returned before timing out")
+
+    def stand_in(command, *, timeout=None, **options):
+        if command[2:4] == ["-m", "venv"]:
+            replacement = launch.interpreter(Path(command[4]))
+            replacement.parent.mkdir(parents=True)
+            replacement.write_bytes(rebuilt)
+        elif command[2:4] == ["-m", "pip"]:
+            assert Path(command[0]).read_bytes() == rebuilt
+            assert command[-2:] == ["-r", str(launch.LOCK)]
+            steps.append("locked install")
+        elif launch.SERVE in command:
+            assert command[0] == str(interpreter) and interpreter.read_bytes() == rebuilt
+            assert timeout is None, "the plugin server inherited the interpreter probe timeout"
+            steps.append("serve")
+        else:
+            assert command == [str(interpreter), "-I", "-c", "pass"]
+            if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or not math.isfinite(timeout) or timeout <= 0:
+                raise AssertionError("Windows interpreter probe requires a finite positive timeout")
+            if interpreter.read_bytes() == stale:
+                run_stalled_probe(timeout, options)
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(launch, "subprocess", SimpleNamespace(**(vars(subprocess) | {"run": stand_in})))
+
+    status = launch.bootstrap(["mcp-stdio", "--claude-code-plugin"])
+
+    # The first rename collides with the existing environment, provoking a second stale probe.
+    assert steps == ["probe terminated", "locked install", "probe terminated", "serve"]
+    assert status == 0
 
 
 def test_plugin_bootstrap_succeeds_with_venv_pip_and_server_stand_ins_that_reject_ambient_credentials(
