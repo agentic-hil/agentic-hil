@@ -301,6 +301,7 @@ UV_INDEX_SETTINGS = {
 UNRELATED_INSTALL_CREDENTIALS = {
     "AGENTIC_HIL_BENCH_TOKEN": "fixture-bench-token",
     "OPENAI_API_KEY": "fixture-api-key",
+    "FIXTURE_SERVICE_SECRET": "fixture-manager-service-secret",
     "UV_INDEX__PASSWORD": "fixture-empty-index-name",
     "UV_INDEX_FIXTURE-1_PASSWORD": "fixture-unnormalized-index-name",
     "UV_INDEX_FIXTURE_1_TOKEN": "fixture-unrecognized-suffix",
@@ -366,9 +367,9 @@ def test_manager_environment_on_initial_attempt_and_certificate_retry(
     environments: list[dict[str, str]] = []
     answers = iter([initial_failure, MANAGER_INSTALLED])
 
-    def run(argv, *, env, **options):
+    def run(argv, *, env=None, **options):
         assert argv == command
-        environments.append(dict(env))
+        environments.append(dict(os.environ if env is None else env))
         return next(answers)
 
     monkeypatch.setattr(upgrade.subprocess, "run", run)
@@ -376,13 +377,17 @@ def test_manager_environment_on_initial_attempt_and_certificate_retry(
 
     assert completed.returncode == 0
     initial, retried = environments
-    assert trust_name not in initial
-    assert retried == initial | {trust_name: trust_value}
     assert dict(os.environ) == before
     for env in environments:
         assert {name: env.get(name) for name in proxies} == proxies
-        if any(env.get(name) != value for name, value in wanted.items()) or excluded.keys() & env.keys():
+        if (
+            any(env.get(name) != value for name, value in wanted.items())
+            or excluded.keys() & {name.upper() for name in env}
+            or not set(UNRELATED_INSTALL_CREDENTIALS.values()).isdisjoint(env.values())
+        ):
             raise AssertionError(message)
+    assert trust_name not in initial
+    assert retried == initial | {trust_name: trust_value}
 
 
 def test_resolution_queries_forward_manager_settings_and_match_troubleshooting_section_14(

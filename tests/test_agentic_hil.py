@@ -5507,7 +5507,11 @@ def test_mcp_version_check_succeeds_with_a_launcher_that_rejects_inherited_bench
 ) -> None:
     command = str(tmp_path / "agentic-hil")
     platform_settings = {"PATH": str(tmp_path / "bin"), "SYSTEMROOT": str(tmp_path / "Windows")}
-    credentials = {"AGENTIC_HIL_BENCH_TOKEN": "fixture-launcher-bench-token", "OPENAI_API_KEY": "fixture-launcher-api-key"}
+    credentials = {
+        "AGENTIC_HIL_BENCH_TOKEN": "fixture-launcher-bench-token",
+        "OPENAI_API_KEY": "fixture-launcher-api-key",
+        "FIXTURE_SERVICE_SECRET": "fixture-launcher-service-secret",
+    }
     for name, value in (platform_settings | credentials).items():
         monkeypatch.setenv(name, value)
     calls = []
@@ -5515,9 +5519,9 @@ def test_mcp_version_check_succeeds_with_a_launcher_that_rejects_inherited_bench
     def launcher(argv, *, env=None, **options):
         calls.append(argv)
         effective = os.environ if env is None else env
-        if not set(credentials.values()).isdisjoint(effective.values()):
-            return subprocess.CompletedProcess(argv, 1, "", "")
         observed = {name.upper(): value for name, value in effective.items()}
+        if credentials.keys() & observed.keys() or not set(credentials.values()).isdisjoint(effective.values()):
+            return subprocess.CompletedProcess(argv, 1, "", "")
         assert {name: observed.get(name) for name in platform_settings} == platform_settings
         return subprocess.CompletedProcess(argv, 0, f"{__version__}\n", "")
 
@@ -5547,7 +5551,11 @@ def test_bundled_launcher_preserves_required_child_environment(
         "NO_PROXY": "plugin-internal.example.invalid",
         "PIP_INDEX_URL": "https://plugin-index.example.invalid/simple",
     }
-    credentials = {"AGENTIC_HIL_BENCH_TOKEN": "fixture-bundled-bench-token", "OPENAI_API_KEY": "fixture-bundled-api-key"}
+    credentials = {
+        "AGENTIC_HIL_BENCH_TOKEN": "fixture-bundled-bench-token",
+        "OPENAI_API_KEY": "fixture-bundled-api-key",
+        "FIXTURE_SERVICE_SECRET": "fixture-bundled-service-secret",
+    }
     for name, value in (platform_settings | toolchain_settings | pip_settings | credentials).items():
         monkeypatch.setenv(name, value)
     stage_settings = {"pip": pip_settings, "server": toolchain_settings}
@@ -5556,9 +5564,9 @@ def test_bundled_launcher_preserves_required_child_environment(
     def observe(stage: str, env: Mapping[str, str] | None) -> None:
         stages.append(stage)
         effective = os.environ if env is None else env
-        if not set(credentials.values()).isdisjoint(effective.values()):
-            pytest.fail(f"The bundled launcher forwarded an unrelated credential during {stage}.")
         observed = {name.upper(): value for name, value in effective.items()}
+        if credentials.keys() & observed.keys() or not set(credentials.values()).isdisjoint(effective.values()):
+            pytest.fail(f"The bundled launcher forwarded an unrelated credential during {stage}.")
         required = platform_settings | stage_settings.get(stage, {})
         assert {name: observed.get(name.upper()) for name in required} == required, stage
 
@@ -5579,12 +5587,14 @@ def test_bundled_launcher_preserves_required_child_environment(
             observe("probe", env)
         return subprocess.CompletedProcess(command, 0)
 
-    def execve(executable, command, env):
+    def replace_process(executable, command, env=None):
         assert os_name == "posix"
         assert executable == command[0] and launch.SERVE in command
         observe("server", env)
 
-    monkeypatch.setattr(launch, "os", SimpleNamespace(**(vars(os) | {"name": os_name, "execve": execve})))
+    monkeypatch.setattr(
+        launch, "os", SimpleNamespace(**(vars(os) | {"name": os_name, "execv": replace_process, "execve": replace_process})),
+    )
     monkeypatch.setattr(launch, "subprocess", SimpleNamespace(**(vars(subprocess) | {"run": run})))
 
     launch.bootstrap([])
