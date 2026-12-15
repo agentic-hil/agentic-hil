@@ -2733,6 +2733,34 @@ steps:
     assert result["steps"][1]["result"]["bytes_received"] == len(banner)
 
 
+def test_uart_expect_matches_utf7_split_at_byte_nine_in_one_read_per_expectation(tmp_path: Path) -> None:
+    config = uart_config(tmp_path)
+    plan_path = write_test_config(
+        tmp_path,
+        """version: 2
+steps:
+  - {port_id: dut_uart, action: uart_open}
+  - {port_id: dut_uart, action: uart_expect, text: "日本語", timeout_s: 0.1}
+  - {port_id: dut_uart, action: uart_expect, text: "東京駅", timeout_s: 0.1}
+  - {port_id: dut_uart, action: uart_close}
+""",
+    )
+    wire = "日本語東京駅".encode("utf-7")
+    service = RecordingService(uart_reads=[wire[:9], wire[9:]], uart_encoding="utf-7")
+
+    result = TestReactor(config, service).run(load_test_config(str(plan_path), str(tmp_path)))  # type: ignore[arg-type]
+
+    expectations = [step["result"] for step in result["steps"] if step["action"] == "uart_expect"]
+    assert expectations and expectations[0]["ok"] is True, result
+    assert expectations[0]["reads"] == 1
+    if len(expectations) == 2 and expectations[1].get("error_type") == "uart_expect_timeout":
+        raise AssertionError("uart_expect timed out on 東京駅 after matching 日本語 in the first nine UTF-7 bytes")
+    assert result["ok"] is True, result
+    assert [step["ok"] for step in expectations] == [True, True]
+    assert [step["reads"] for step in expectations] == [1, 1]
+    assert sum(name == "com_read" for name, _ in service.calls) == 2
+
+
 def test_uart_expect_preserves_utf16_across_odd_byte_trim_and_retains_output(tmp_path: Path) -> None:
     config = uart_config(tmp_path)
     plan_path = write_test_config(
@@ -2831,6 +2859,31 @@ def test_uart_read_buffer_bounds_utf7_decoder_across_repeated_trims_and_preserve
     assert (shifted_text + "!").endswith(decoded)
     buffer.consume(1)
     assert buffer.decode() == decoded[1:]
+
+
+def test_uart_read_buffer_bounds_utf7_decoder_and_excludes_consumed_text_across_repeated_open_shift_matches() -> None:
+    window = 512
+    groups = 80
+    wire = ("日本語" * groups + "東京駅").encode("utf-7")
+    # Each eight-digit group carries three UTF-16 code units within the same
+    # shift. Leave one unread character after each match until the final read.
+    before_final_read = 1 + 8 * groups
+    buffer = test_reactor.UartReadBuffer(encoding="utf-7")
+    buffer.raw.extend(wire[:1])
+    unread = ""
+    for start in range(1, before_final_read, 8):
+        buffer.raw.extend(wire[start : start + 8])
+        if buffer.decode() != unread + "日本語":
+            raise AssertionError("UTF-7 continuation did not decode to just the unread text after consuming an unfinished shift")
+        buffer.consume(len(unread) + 2)
+        unread = "語"
+        assert buffer.decode() == unread
+        decoder = buffer.decoder
+        retained = len(decoder.getstate()[0]) if decoder is not None else 0
+        assert retained + len(buffer.raw) <= window
+
+    buffer.raw.extend(wire[before_final_read:])
+    assert buffer.decode() == "語東京駅"
 
 
 def test_uart_open_hands_the_plans_clean_buffer_choice_to_the_session(tmp_path: Path) -> None:
