@@ -13,6 +13,8 @@ from dataclasses import dataclass, field
 from functools import cache
 from typing import Any
 
+from agentic_hil.childenv import child_environment
+
 CHILD_REAP_TIMEOUT_S = 5.0
 _PROCESS_RECORDS: dict[int, ManagedProcessRecord] = {}
 _PROCESS_RECORDS_LOCK = threading.RLock()
@@ -255,11 +257,12 @@ def _terminate_process_tree(child: subprocess.Popen, timeout_s: float, *, gracef
             return
         if child.poll() is not None:
             raise RuntimeError("Windows process tree was not registered before its leader exited.")
-        subprocess.run(["taskkill", "/PID", str(child.pid), "/T", "/F"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        command = ["taskkill", "/PID", str(child.pid), "/T", "/F"]
+        subprocess.run(command, env=child_environment(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
         try:
             child.wait(timeout=max(0.1, timeout_s))
         except subprocess.TimeoutExpired:
-            subprocess.run(["taskkill", "/PID", str(child.pid), "/T", "/F"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+            subprocess.run(command, env=child_environment(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
             child.wait(timeout=max(0.1, timeout_s))
         if child.poll() is None:
             raise RuntimeError("Windows process tree remained active after taskkill.")

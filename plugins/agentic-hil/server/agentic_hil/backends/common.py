@@ -10,7 +10,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from agentic_hil.childenv import TOOLCHAIN_ENV, child_environment
+from agentic_hil.childenv import BACKEND_TOOLCHAIN_ENV, TOOLCHAIN_ENV, child_environment
 from agentic_hil.knowledge import remediation_fields
 from agentic_hil.process import (
     CHILD_REAP_TIMEOUT_S,
@@ -202,7 +202,8 @@ class CompletedCommand:
 def spawn_command(command: list[str], cwd: str, timeout_seconds: float, env: dict[str, str] | None = None) -> CompletedCommand:
     """Run `command` to completion and hand back what it printed.
 
-    An explicit `env` replaces this process's environment for the child.
+    By default the child gets platform and toolchain settings. An explicit
+    `env` supplies the entire child environment.
     """
     try:
         child = spawn_managed_process(
@@ -210,7 +211,7 @@ def spawn_command(command: list[str], cwd: str, timeout_seconds: float, env: dic
             cwd=cwd,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            env=env,
+            env=child_environment(BACKEND_TOOLCHAIN_ENV) if env is None else env,
         )
     except FileNotFoundError:
         return CompletedCommand(stdout="", stderr="", returncode=None, timed_out=False, not_found=True)

@@ -7,6 +7,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from agentic_hil.childenv import BACKEND_TOOLCHAIN_ENV, child_environment
 from agentic_hil.config import atomic_write_text, safe_read_text
 from agentic_hil.process import spawn_managed_process, terminate_process_tree
 from agentic_hil.types import JsonObject
@@ -71,6 +72,7 @@ class GdbMiClient:
         self.child = spawn_managed_process(
             [*invocation(executable), *GDB_MI_ARGS],
             cwd=work_dir,
+            env=child_environment(BACKEND_TOOLCHAIN_ENV),
             text=True,
             encoding="utf-8",
             errors="replace",

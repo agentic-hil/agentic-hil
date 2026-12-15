@@ -18,8 +18,10 @@ from pathlib import Path
 import defmt_fixtures
 import pytest
 import yaml
+from child_site.sitecustomize import BackendFixtureSubprocess
 
 from agentic_hil import bench as product_bench
+from agentic_hil import process as product_process
 
 pytest_plugins = ["pytester", "suite_ledger", "tdqs_model_selection"]
 
@@ -830,6 +832,7 @@ def _no_host_machine_device_locks(isolation: pytest.MonkeyPatch) -> None:
     """
     isolation.setattr(product_bench, "MACHINE_DEVICE_LOCK_ROOT", SUITE_MACHINE_DEVICE_LOCK_ROOT)
     isolation.setenv(MACHINE_DEVICE_LOCK_ROOT_VARIABLE, str(SUITE_MACHINE_DEVICE_LOCK_ROOT))
+    isolation.setattr(product_process, "subprocess", BackendFixtureSubprocess(subprocess))
     inherited = absolute_python_path(os.environ.get("PYTHONPATH", ""), SESSION_CWD)
     isolation.setenv("PYTHONPATH", os.pathsep.join(part for part in (str(CHILD_SITE), inherited) if part))
 

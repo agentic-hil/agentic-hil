@@ -22,6 +22,7 @@ from agentic_hil.backends.common import (
     spawn_command,
     which,
 )
+from agentic_hil.childenv import BACKEND_TOOLCHAIN_ENV, child_environment
 from agentic_hil.config import (
     GDB_AUTODETECT_CANDIDATES,
     ConfigError,
@@ -478,6 +479,7 @@ class GdbDebugSessions:
             server = spawn_managed_process(
                 server_args,
                 cwd=str(Path(str(resolved_server["executable_path"])).parent),
+                env=child_environment(BACKEND_TOOLCHAIN_ENV),
                 text=True,
                 encoding="utf-8",
                 errors="replace",
