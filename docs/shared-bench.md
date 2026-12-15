@@ -137,7 +137,12 @@ permissions, and set `workspace_root` to the absolute path of the candidate
 workspace. Give the candidate its own `state_root` for its users and its own
 `server.job_root` for its queue and jobs. Run both listeners under the same
 bench account and keep the physical-device identities consistent so they
-share the device locks.
+share the physical device locks.
+
+Each configuration keeps separate quarantine records and debugger discovery
+locks under its own `state_root`. Each listener maintains its own drains and
+queue reservations. A board quarantined or drained on one listener can remain
+available through the other.
 
 Bind the candidate to an unused port on the bench's IPv4 address, such as 8766
 alongside the existing listener on 8765.
@@ -191,7 +196,14 @@ users:
     devices: [h533_uart]
 ```
 
-Start the second listener from the same directory and shell.
+Before starting the candidate, run `agentic-hil lease-status` under both the
+existing and candidate configurations. For each check, use the corresponding
+workspace and executable, and set `AGENTIC_HIL_CONFIG` to the absolute path of
+that configuration. Resolve any standing incidents under the configuration
+that reports them.
+
+When both configurations are clear of standing incidents, start the second
+listener from the candidate workspace with its configuration selected.
 
 ```bash
 /opt/agentic-hil-candidate/bin/agentic-hil serve
@@ -236,6 +248,22 @@ For the acceptance record, note each client, its assigned board, the
 certificate and hostname verification, the two successful read job IDs and
 both crossed refusals. Keep bearer tokens, job tokens and credential files
 out of the record.
+
+### Drain a board before removal
+
+Send `POST /v1/devices/<device>/drain` to both listeners, using ports 8765 and
+8766 in this example. Use each listener's admin token and its configured device
+names. Repeat the request for every configured device on the board, including
+any separately configured debugger and UART. See
+[Draining and recovering a device](#draining-and-recovering-a-device) for an
+authenticated request example.
+
+Confirm the drains on both listeners by checking that each response reports
+`"drained": true`. Check `GET /v1/leases` on both listeners for any remaining
+holds on the board. Wait for any jobs using the board on either listener to
+finish and verify the holds have cleared before removing it. A restart clears
+that listener's drains. If a listener restarts before removal, repeat the drain
+requests on that listener and check for holds again.
 
 ## The queue
 

@@ -222,6 +222,103 @@ def test_shared_bench_documents_a_second_tls_listener_for_the_candidate() -> Non
         )
 
 
+def second_listener_section() -> str:
+    return section(read("docs/shared-bench.md"), "Run a second listener")
+
+
+def has_statement(text: str, *patterns: str) -> bool:
+    """Look for related terms in one sentence, list item or table row."""
+    statements = re.split(r"(?<=[.!?])\s+|\n\s*\n|\n(?=[ \t]*(?:[-*] |\d+\. |\|))", text)
+    for statement in statements:
+        plain = words(statement).replace("`", "").replace("*", "")
+        if all(re.search(pattern, plain) for pattern in patterns):
+            return True
+    return False
+
+
+def test_second_listener_control_boundaries() -> None:
+    guide = second_listener_section()
+    separate = r"\b(?:each|own|separat\w*|per|local|independent)\b"
+    configuration = r"\b(?:configurations?|state_root|state roots?)\b"
+    listener = r"\b(?:listeners?|schedulers?)\b"
+    availability = r"\b(?:available|accessible|usable|admit\w*|run|start|accept\w*)\b"
+    if not all((
+        has_statement(guide, r"\bphysical\b", r"\bdevice locks?\b", r"\bshar\w*\b"),
+        has_statement(guide, configuration, separate, r"\bquarantine records?\b"),
+        has_statement(guide, configuration, separate, r"\bdebugger discovery locks?\b"),
+        has_statement(guide, listener, separate, r"\bdrains?\b"),
+        has_statement(guide, listener, separate, r"\b(?:queue )?reservations?\b|\breserv\w* (?:jobs?|devices?)\b"),
+        all(has_statement(guide, action, r"\b(?:one|either|first)\b", r"\b(?:other|second)\b", availability)
+            for action in (r"\bquarantin\w*\b", r"\bdrain\w*\b")),
+    )):
+        raise AssertionError(
+            "The second-listener section must distinguish shared physical device locks, per-configuration quarantine "
+            "records and debugger discovery locks, and per-listener drains and queue reservations, and warn that a "
+            "board quarantined or drained on one listener can remain available through the other"
+        )
+
+
+def test_second_listener_checks_both_configurations_before_startup() -> None:
+    guide = second_listener_section()
+    serve = re.search(r"(?m)^[ \t]*(?:[^ \t\n`]*/)?agentic-hil[ \t]+serve\b", guide)
+    before_serve = guide[:serve.start()] if serve else ""
+    command = r"\bagentic-hil lease-status\b"
+    both = r"\b(?:both|each|existing and candidate|respective)\b"
+    config = r"\b(?:configurations?|configs?|agentic_hil_config)\b"
+    recovery = r"\b(?:resolv\w*|recover\w*|clear\w*|address\w*)\b"
+    status_commands = re.findall(
+        r"(?m)^[ \t]*(?:AGENTIC_HIL_CONFIG=\S+[ \t]+)?(?:\S*/)?agentic-hil[ \t]+lease-status\b", before_serve,
+    )
+    workspaces = r"\bworkspaces?\b"
+    if not (
+        (has_statement(before_serve, command, both, config) or len(status_commands) >= 2)
+        and (has_statement(before_serve, workspaces, both)
+             or len(set(re.findall(r"(?m)^[ \t]*cd[ \t]+(.+)$", before_serve))) >= 2)
+        and has_statement(before_serve, recovery, r"\b(?:standing|outstanding|unresolved|open)\b", r"\bincidents?\b")
+        and has_statement(before_serve, r"\b(?:incident|resolv|recover|clear)\w*\b", config,
+                          r"\b(?:own|same|report\w*|affected|found|corresponding|respective)\b")
+    ):
+        raise AssertionError(
+            "Before the candidate serve command, the second-listener section must direct operators to run agentic-hil "
+            "lease-status in each workspace under its own configuration and resolve standing incidents where reported "
+            "before starting the candidate"
+        )
+
+
+def test_second_listener_drains_both_listeners_before_removal() -> None:
+    guide = second_listener_section()
+    body = words(guide).replace("`", "")
+    both = r"\b(?:both|each|existing and candidate|respective)\b"
+    route = r"/v1/devices/[^/\s]+/drain\b"
+    finish = (
+        r"(?:\bjobs?\b[^.!?]*\b(?:finish|end|complete|stop|exit)\w*\b"
+        r"|\b(?:no|neither)\b[^.!?]*\b(?:active|running)\b[^.!?]*\bjobs?\b)"
+    )
+    remove = r"\b(?:remov|disconnect|unplug|take)\w*\b"
+    removal_after_jobs = (
+        rf"{finish}[^.!?]*(?:[.!?]\s+)?\b(?:before|then|once|when)\b[^.!?]*{remove}"
+        rf"|{remove}[^.!?]*\b(?:after|once|until|when)\b[^.!?]*{finish}"
+        rf"|\bbefore\b[^.!?]*{remove}[^.!?]*{finish}"
+        rf"|\b(?:after|once|when)\b[^.!?]*{finish}[^.!?]*{remove}"
+    )
+    if not (
+        re.search(r"\bpost\b", body)
+        and re.search(route, body)
+        and (has_statement(guide, both, r"\b(?:listeners?|endpoints?)\b", r"\bdrain\w*\b")
+             or all(re.search(rf":{port}{route}", body) for port in (8765, 8766)))
+        and has_statement(guide, r"\badmin\b", r"\b(?:token|credential|bearer)\w*\b", both)
+        and has_statement(guide, r"\b(?:check|confirm|verif|succeed|success)\w*\b", r"\bdrain\w*\b", both)
+        and re.search(removal_after_jobs, body)
+        and has_statement(guide, r"\brestart\w*\b", r"\bdrains?\b",
+                          r"\b(?:clear|reset|lose|lost|end|until|reapply|repeat)\w*\b")
+    ):
+        raise AssertionError(
+            "The second-listener section must explain how to POST the device drain with each listener's admin "
+            "credentials on both listeners, confirm both drains and wait for active jobs on either listener to "
+            "finish before removal, and note that a restart clears that listener's drain"
+        )
+
+
 def test_shared_bench_issues_two_tokens_and_grants_disjoint_devices() -> None:
     page = read("docs/shared-bench.md")
     issued = set(re.findall(r"\bagentic-hil server token add[ \t]+([\w.-]+)", page))
