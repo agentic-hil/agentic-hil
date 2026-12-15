@@ -6,7 +6,7 @@ import math
 import re
 import sys
 import time
-from base64 import b64decode, b64encode
+from base64 import b64decode
 from collections import deque
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -417,7 +417,8 @@ class UartReadBuffer:
     decoder: codecs.IncrementalDecoder | None = None
     pending_text: str = ""
     utf16_comparator_encoding: str | None = None
-    _utf7_padding: bool = field(default=False, init=False)
+    # Characters to skip when the retained UTF-7 shift next emits text.
+    _utf7_consumed: int = field(default=0, init=False)
 
     def _utf16_encoding_and_bom_size(self) -> tuple[str | None, int]:
         """Resolve the wire byte order before the comparison window loses its BOM."""
@@ -454,9 +455,9 @@ class UartReadBuffer:
         self, decoder: codecs.IncrementalDecoder, data: bytes | bytearray, *, final: bool = False,
     ) -> str:
         output = decoder.decode(data, final=final)
-        if self._utf7_padding and output:
-            self._utf7_padding = False
-            return output.removeprefix("\x00")
+        if self._utf7_consumed and output:
+            output = output[self._utf7_consumed:]
+            self._utf7_consumed = 0
         return output
 
     def _compact_utf7(self, decoder: codecs.IncrementalDecoder, window: int) -> None:
@@ -473,27 +474,57 @@ class UartReadBuffer:
         boundary = b64decode(buffered[cut - digits_per_group : cut + digits_per_group])
         before = int.from_bytes(boundary[4:6], "big")
         after = int.from_bytes(boundary[6:8], "big")
-        self._utf7_padding = 0xD800 <= before <= 0xDBFF and 0xDC00 <= after <= 0xDFFF
-        retained = buffered[cut:]
-        if self._utf7_padding:
-            # The cut discards the high surrogate. Replace its low surrogate
-            # with padding to keep the later bits in place without exposing
-            # half a character to comparison or consumption.
-            retained = b64encode(b"\x00\x00" + boundary[8:]) + retained[digits_per_group:]
-        decoder.setstate((buffered[:1] + retained, flag))
+        # Dropping a group clears any previously consumed prefix. If the cut
+        # splits a pair, skip the low surrogate that now decodes on its own.
+        self._utf7_consumed = int(0xD800 <= before <= 0xDBFF and 0xDC00 <= after <= 0xDFFF)
+        decoder.setstate((buffered[:1] + buffered[cut:], flag))
+
+    def _consume_open_utf7(self, decoder: codecs.IncrementalDecoder, remaining: int) -> bool:
+        """Retain the open shift after consuming a match from its preview."""
+        buffered, flag = decoder.getstate()
+        if not buffered:
+            return False
+        end = self._utf7_consumed + remaining
+        # A match can include a replacement character for unfinished bits.
+        # Count only complete characters so later input can finish the text.
+        consumed = buffered.decode("utf-7", errors="ignore")[:end]
+        units = consumed.encode("utf-16-be", errors="surrogatepass")
+        # Eight digits carry six UTF-16 bytes. Keep at least one digit so a
+        # later '-' closes a shift instead of turning a bare '+' into text.
+        groups = len(units) // 6
+        if groups and 1 + groups * 8 == len(buffered):
+            groups -= 1
+        # If the cut splits a consumed pair, the low surrogate in the
+        # retained digits decodes on its own and is skipped with this prefix.
+        self._utf7_consumed = len(units[groups * 6:].decode("utf-16-be", errors="surrogatepass"))
+        # Round up to the digit containing the last consumed bit. Keep that
+        # prefix in the decoder and leave only unread digits in reports.
+        unread_offset = 1 + (len(units) * 8 + 5) // 6
+        if len(consumed) < end:
+            # The match covered the incomplete preview too. Keep its bits in
+            # the decoder until more bytes arrive.
+            unread_offset = len(buffered)
+        decoder.setstate((buffered[:1] + buffered[1 + groups * 8:unread_offset], flag))
+        self.raw[:] = buffered[unread_offset:]
+        self.pending_text = ""
+        return True
 
     def decode(self) -> str:
         if self.decoder is None:
             return decode_bytes(bytes(self.raw), self.encoding)
+        if not self.raw and isinstance(self.decoder, _UTF7_INCREMENTAL_DECODER):
+            # The decoder can still hold bits from a matched preview. With no
+            # unread bytes, finalizing those bits would replay that preview.
+            return self.pending_text
         # A comparison may see an incomplete character at the end of a read.
         # The next comparison still needs the original decoder state and bytes.
         state = self.decoder.getstate()
-        padding = self._utf7_padding
+        consumed = self._utf7_consumed
         try:
             return self.pending_text + self._decode_incrementally(self.decoder, self.raw, final=True)
         finally:
             self.decoder.setstate(state)
-            self._utf7_padding = padding
+            self._utf7_consumed = consumed
 
     def consume(self, end: int) -> None:
         """Consume through a character offset without re-encoding the text."""
@@ -511,6 +542,8 @@ class UartReadBuffer:
                 del self.raw[:offset]
                 return
             remaining -= len(output)
+        if isinstance(decoder, _UTF7_INCREMENTAL_DECODER) and self._consume_open_utf7(decoder, remaining):
+            return
         self.pending_text = self._decode_incrementally(decoder, b"", final=True)[remaining:]
         self.raw.clear()
 
