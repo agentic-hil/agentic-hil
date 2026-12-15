@@ -44,6 +44,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+from fnmatch import fnmatchcase
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -552,6 +553,33 @@ def test_dependency_graph_runs_on_docs_lock_changes_on_master() -> None:
     push = triggers(workflow).get("push") or {}
     if "master" not in push.get("branches", []) or "docs/requirements.txt" not in push.get("paths", []):
         raise AssertionError("A push changing only docs/requirements.txt on master must trigger dependency graph submission")
+
+
+def test_dependency_graph_submits_on_requirements_only_push_to_master() -> None:
+    path = WORKFLOW.with_name("dependency-graph.yml")
+    assert path.is_file(), "The dependency graph workflow is missing"
+    workflow = workflow_document(path)
+    push = triggers(workflow).get("push") or {}
+    branches = push.get("branches", [])
+    paths = push.get("paths", [])
+    assert "master" in branches, "Dependency graph submission must run on pushes to master"
+    assert "requirements/*.txt" in paths, "A requirements lock must trigger submission on its own"
+    assert {"branches-ignore", "paths-ignore"}.isdisjoint(push), push
+
+    # A later negative pattern can undo either inclusion.
+    for pattern in branches[branches.index("master") + 1:]:
+        assert not (pattern.startswith("!") and fnmatchcase("master", pattern[1:])), pattern
+    lock_paths = [lock.relative_to(REPOSITORY_ROOT).as_posix() for lock in REPOSITORY_ROOT.glob("requirements/*.txt")]
+    for pattern in paths[paths.index("requirements/*.txt") + 1:]:
+        if pattern.startswith("!"):
+            assert not any(fnmatchcase(lock, pattern[1:]) for lock in lock_paths), pattern
+
+    job = workflow["jobs"]["submit"]
+    assert "if" not in job, "The submission job must be eligible on a lock-only push"
+    assert any(
+        "if" not in step and "python3 tools/submit_lock_graph.py" in run_lines({"steps": [step]})
+        for step in job["steps"]
+    ), "The submission script must run on a lock-only push"
 
 
 def test_pull_requests_install_docs_requirements_and_gate_required_ci_on_strict_mkdocs() -> None:
