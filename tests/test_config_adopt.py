@@ -241,7 +241,11 @@ def test_discovery_target_reads_exclude_ambient_credentials_from_every_child(
         "SYSTEMROOT": str(tmp_path / "Windows"),
         "ProgramFiles": str(tmp_path / "Program Files"),
     }
-    credentials = {"AGENTIC_HIL_BENCH_TOKEN": "fixture-target-bench-token", "OPENAI_API_KEY": "fixture-target-api-key"}
+    credentials = {
+        "AGENTIC_HIL_BENCH_TOKEN": "fixture-target-bench-token",
+        "OPENAI_API_KEY": "fixture-target-api-key",
+        "FIXTURE_SERVICE_SECRET": "fixture-target-service-secret",
+    }
     for name, value in (platform_settings | credentials).items():
         monkeypatch.setenv(name, value)
     launched = []
@@ -253,7 +257,7 @@ def test_discovery_target_reads_exclude_ambient_credentials_from_every_child(
         effective = os.environ if env is None else env
         observed = {name.upper(): value for name, value in effective.items()}
         assert {name: observed.get(name.upper()) for name in platform_settings} == platform_settings, command
-        if not set(credentials.values()).isdisjoint(effective.values()):
+        if credentials.keys() & observed.keys() or not set(credentials.values()).isdisjoint(effective.values()):
             credential_exposures.append(command)
         stdout = responses[command]
         return SimpleNamespace(communicate=lambda **kwargs: (stdout, ""), returncode=0)
