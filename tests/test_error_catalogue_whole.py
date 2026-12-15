@@ -31,7 +31,6 @@ the inventory and fails the guard.
 from __future__ import annotations
 
 import ast
-import hashlib
 import importlib
 import importlib.util
 import inspect
@@ -40,6 +39,7 @@ import re
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from functools import cache
+from itertools import zip_longest
 from pathlib import Path
 from types import MappingProxyType, ModuleType
 
@@ -79,7 +79,7 @@ from test_mcp_result_text import assert_table
 from agentic_hil import humanize
 from agentic_hil.backends import common, esptool, gdbdebug, openocd, pyocd, stlink
 from agentic_hil.config import load_config
-from agentic_hil.knowledge import ERROR_CATALOGUE, ERROR_URI_PREFIX, catalogue_entry, lookup_remedy
+from agentic_hil.knowledge import ERROR_CATALOGUE, ERROR_URI_PREFIX, ErrorRemedy, catalogue_entry, lookup_remedy
 from agentic_hil.mcp import MCP_RESOURCE_NOT_FOUND, handle_mcp_message
 from agentic_hil.report import SUCCESS_CHECKS, classify_failure_report, write_report
 from agentic_hil.tools import AgenticHILToolService
@@ -1933,16 +1933,104 @@ def test_a_meaning_that_says_each_refusal_carries_its_fields_another_way_passes(
     assert_table(rows, check_row)
 
 
-def test_catalogue_preserves_pre_split_keys_order_and_unformatted_remedies() -> None:
-    # Snapshot all 344 entries from c880e05c before host-specific substitutions.
-    rows = [
-        (key, entry.meaning, entry.remediation, entry.do_not, entry.cli_remediation)
-        for key, entry in ERROR_CATALOGUE.items()
+def catalogue_problems(
+    expected: list[tuple[str, ErrorRemedy]], actual: Mapping[str, ErrorRemedy]
+) -> list[str]:
+    expected_keys = [key for key, _ in expected]
+    expected_key_set = set(expected_keys)
+    missing = expected_key_set - actual.keys()
+    unexpected = actual.keys() - expected_key_set
+    problems = [f"Missing catalogue key {key!r}" for key in sorted(missing)]
+    problems.extend(f"Unexpected catalogue key {key!r}" for key in sorted(unexpected))
+    if not problems:
+        for position, (expected_key, actual_key) in enumerate(zip_longest(expected_keys, actual), start=1):
+            if expected_key != actual_key:
+                problems.append(f"Catalogue key order at position {position} expected {expected_key!r}, got {actual_key!r}")
+                break
+
+    for key, expected_entry in expected:
+        if key in missing:
+            continue
+        for field in ("meaning", "remediation", "do_not", "cli_remediation"):
+            expected_value = getattr(expected_entry, field)
+            actual_value = getattr(actual[key], field)
+            if expected_value != actual_value:
+                problems.append(f"{key} {field} differs\n  expected {expected_value!r}\n  got {actual_value!r}")
+    return problems
+
+
+def test_catalogue_matches_recorded_keys_order_and_unformatted_remedies() -> None:
+    # The initial fixture matches the pre-split catalogue verified by the retired digest.
+    fixture_path = Path(__file__).with_name("fixtures") / "error_catalogue.json"
+    expected = [
+        (
+            row["key"],
+            ErrorRemedy(
+                meaning=row["meaning"],
+                remediation=tuple(row["remediation"]),
+                do_not=tuple(row["do_not"]),
+                cli_remediation=tuple(row["cli_remediation"]),
+            ),
+        )
+        for row in json.loads(fixture_path.read_text(encoding="utf-8"))
     ]
-    encoded = json.dumps(rows, separators=(",", ":")).encode("utf-8")
-    assert hashlib.sha256(encoded).hexdigest() == "b5ae86d932602f9e4fab1042d04265ea454ffb65510cc2efe4b42227c465d3b3", (
-        "The catalogue keys, their order or their unformatted remedies differ from the pre-split snapshot"
+
+    problems = catalogue_problems(expected, ERROR_CATALOGUE)
+
+    assert not problems, "\n".join(problems)
+
+
+@pytest.fixture
+def example_catalogue() -> dict[str, ErrorRemedy]:
+    remedy = ErrorRemedy(
+        meaning="An operation could not start.",
+        remediation=("Check the connection.", "Retry the operation."),
+        do_not=("Leave the device configured.",),
+        cli_remediation=("Retry the operation.", "Check the connection."),
     )
+    return dict.fromkeys(("sample_error", "sample_error:backend", "another_error"), remedy)
+
+
+@pytest.mark.parametrize(
+    ("key", "field", "changed"),
+    [
+        pytest.param("sample_error:backend", "meaning", "The operation started.", id="scoped-meaning"),
+        pytest.param("sample_error", "remediation", ("Retry the operation.", "Check the connection."), id="remediation-order"),
+        pytest.param("sample_error", "do_not", ("Reconfigure the device.",), id="do_not"),
+        pytest.param("sample_error", "cli_remediation", ("Check the connection.", "Retry the operation."), id="cli_remediation-order"),
+    ],
+)
+def test_catalogue_diagnostic_names_the_full_key_and_field(
+    example_catalogue: dict[str, ErrorRemedy], key: str, field: str, changed: str | tuple[str, ...]
+) -> None:
+    actual = example_catalogue | {key: replace(example_catalogue[key], **{field: changed})}
+
+    problems = catalogue_problems(list(example_catalogue.items()), actual)
+
+    assert [problem.splitlines()[0] for problem in problems] == [f"{key} {field} differs"]
+
+
+def test_catalogue_diagnostic_names_the_missing_key(example_catalogue: dict[str, ErrorRemedy]) -> None:
+    actual = example_catalogue.copy()
+    del actual["sample_error:backend"]
+
+    assert catalogue_problems(list(example_catalogue.items()), actual) == ["Missing catalogue key 'sample_error:backend'"]
+
+
+def test_catalogue_diagnostic_names_the_unexpected_key(example_catalogue: dict[str, ErrorRemedy]) -> None:
+    actual = example_catalogue | {"new_error": example_catalogue["sample_error"]}
+
+    assert catalogue_problems(list(example_catalogue.items()), actual) == ["Unexpected catalogue key 'new_error'"]
+
+
+def test_catalogue_diagnostic_names_the_first_reordered_position_and_expected_and_actual_keys(
+    example_catalogue: dict[str, ErrorRemedy],
+) -> None:
+    actual = {key: example_catalogue[key] for key in ("sample_error", "another_error", "sample_error:backend")}
+
+    assert catalogue_problems(list(example_catalogue.items()), actual) == [
+        "Catalogue key order at position 2 expected 'sample_error:backend', got 'another_error'"
+    ]
 
 
 def test_the_catalogue_uses_neutral_engineering_terms() -> None:
