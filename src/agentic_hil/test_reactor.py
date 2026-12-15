@@ -586,6 +586,22 @@ class UartReadBuffer:
             encoding = resolved_encoding or self.encoding
         return matched_span_bytes(raw, encoding, span), encoding
 
+    def utf16_tail_text(self) -> str | None:
+        """Render a UTF-16 failure tail before discarding the comparison buffer."""
+        try:
+            encoding = codecs.lookup(self.encoding).name
+        except LookupError:
+            return None
+        if encoding not in ("utf-16", "utf-16-le", "utf-16-be"):
+            return None
+
+        decoder = self._decoder()
+        start = max(0, len(self.raw) - UART_EXPECT_TAIL_BYTES)
+        # A character can start before the report boundary and finish within it.
+        # Drop the text emitted by the prefix and keep any unfinished character.
+        decoder.decode(self.raw[:start])
+        return decoder.decode(self.raw[start:], final=True)
+
 
 @dataclass(frozen=True)
 class UartReadOutcome:
@@ -608,10 +624,15 @@ class UartReadOutcome:
     # byte span could not be established (see `matched_span_bytes`).
     matched_raw: bytes | None = None
     matched_encoding: str | None = None
+    tail_text: str | None = None
 
     @property
     def tail_result(self) -> JsonObject:
-        return {"received_tail": data_result(self.tail, self.encoding), "received_tail_truncated": self.bytes_received > len(self.tail)}
+        text = self.tail_text if self.tail_text is not None else decode_bytes(self.tail, self.encoding)
+        return {
+            "received_tail": {"hex": self.tail.hex(), "text": text, "encoding": self.encoding},
+            "received_tail_truncated": self.bytes_received > len(self.tail),
+        }
 
     def matched_result(self, matched: str | None) -> JsonObject:
         """What a met claim matched, in the shape the unmet one answers in.
@@ -2507,6 +2528,9 @@ class UartRunner(SessionDevice):
         if retain_unread:
             self._uart_unread = None
         received_bytes = len(received.raw)
+        # The comparator can consume the whole BOM when its trim would leave
+        # the second byte inside the report's wire suffix.
+        wire_tail = bytes(received.raw[-UART_EXPECT_TAIL_BYTES:])
         reads = 0
         inspect_retained = bool(received.raw or received.pending_text)
         while True:
@@ -2523,6 +2547,7 @@ class UartRunner(SessionDevice):
                     if live != binding:
                         received = UartReadBuffer()
                         received_bytes = 0
+                        wire_tail = b""
                         binding = live
                         if live is not None:
                             # A clear or replacement raced this read. Its bytes
@@ -2531,6 +2556,8 @@ class UartRunner(SessionDevice):
                 received.encoding = str(data.get("encoding") or received.encoding)
                 received_bytes += len(chunk)
                 received.raw.extend(chunk)
+                if chunk:
+                    wire_tail = (wire_tail + chunk[-UART_EXPECT_TAIL_BYTES:])[-UART_EXPECT_TAIL_BYTES:]
             inspect_retained = False
             # A comparator can use the last pass to settle a value whose line
             # never arrived with a terminator.
@@ -2549,7 +2576,9 @@ class UartRunner(SessionDevice):
                     self._uart_unread = binding, received
                 return UartReadOutcome(True, reads, received_bytes, tail, received.encoding)
             if expired:
-                return UartReadOutcome(False, reads, received_bytes, bytes(received.raw[-UART_EXPECT_TAIL_BYTES:]), received.encoding)
+                tail_text = received.utf16_tail_text()
+                tail = wire_tail if tail_text is not None else bytes(received.raw[-UART_EXPECT_TAIL_BYTES:])
+                return UartReadOutcome(False, reads, received_bytes, tail, received.encoding, tail_text=tail_text)
             received.trim(window, retain_unread=retain_unread)
             if chunk == b"":
                 # A read that returned nothing while time was left had its own

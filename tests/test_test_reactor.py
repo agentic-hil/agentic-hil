@@ -3502,6 +3502,57 @@ steps:
     assert failed["received_tail_truncated"] is True
 
 
+def _opposite_endian_utf16(text: str) -> bytes:
+    if sys.byteorder == "little":
+        return codecs.BOM_UTF16_BE + text.encode("utf-16-be")
+    return codecs.BOM_UTF16_LE + text.encode("utf-16-le")
+
+
+@pytest.fixture
+def uart_timeout_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Scripted reads return immediately. Let idle polling advance the deadline
+    # so the first read is trimmed before the timeout, even on a slow host.
+    elapsed_s = 0.0
+
+    def advance_clock(seconds: float) -> None:
+        nonlocal elapsed_s
+        elapsed_s += seconds
+
+    monkeypatch.setattr(test_reactor, "time", SimpleNamespace(monotonic=lambda: elapsed_s, sleep=advance_clock))
+
+
+@pytest.mark.usefixtures("uart_timeout_clock")
+def test_uart_expect_timeout_preserves_utf16_tail_after_odd_trim_with_larger_window(tmp_path: Path) -> None:
+    config = uart_config(tmp_path)
+    expected = "Z" * 125
+    plan_path = write_test_config(
+        tmp_path,
+        f"""version: 2
+steps:
+  - {{port_id: dut_uart, action: uart_open}}
+  - {{port_id: dut_uart, action: uart_expect, text: "{expected}", timeout_s: 0.1}}
+""",
+    )
+    tail_text = "Ω" + "x" * 253 + "βγ"
+    # The 527-byte stream first trims to a 516-byte comparison window.
+    # The 512-byte report starts inside Ω and ends with the first byte of !.
+    stream = _opposite_endian_utf16("prefix" + tail_text + "!")[:-1]
+    service = RecordingService(uart_reads=[stream], uart_encoding="utf-16")
+
+    result = TestReactor(config, service).run(load_test_config(str(plan_path), str(tmp_path)))  # type: ignore[arg-type]
+
+    assert result["ok"] is False
+    failed = result["steps"][1]["result"]
+    assert failed["error_type"] == "uart_expect_timeout"
+    assert failed["bytes_received"] == len(stream)
+    assert failed["received_tail_truncated"] is True
+    tail = failed["received_tail"]
+    assert tail["encoding"] == "utf-16"
+    assert tail["hex"] == stream[-512:].hex()
+    if tail["text"] != tail_text + "\ufffd":
+        raise AssertionError("uart_expect timeout lost UTF-16 alignment or byte order in the retained wire tail")
+
+
 def test_uart_expect_reports_a_failed_read_as_the_read_refused_it(tmp_path: Path) -> None:
     # A read that was refused is not an expectation that went unmet: answering it
     # with uart_expect_timeout would send an operator to look at firmware that
@@ -4739,6 +4790,38 @@ steps:
     assert read["received_tail_truncated"] is False
     assert "matched_text" not in read
     assert "matched_text_truncated" not in read
+
+
+@pytest.mark.usefixtures("uart_timeout_clock")
+def test_uart_read_unmet_comparator_preserves_utf16_tail_when_trim_splits_bom(tmp_path: Path) -> None:
+    config = uart_config(tmp_path)
+    plan_path = write_test_config(
+        tmp_path,
+        """version: 3
+steps:
+  - {device: dut_uart, action: uart_open}
+  - {device: dut_uart, action: uart_read, comparator: {pattern: READY}, timeout_s: 0.1}
+""",
+    )
+    tail_text = "Ω" + "x" * 252 + "βγ"
+    # The 513-byte read puts the second BOM byte inside the report cap.
+    # Empty reads follow until the timeout, after the comparator has trimmed.
+    stream = _opposite_endian_utf16(tail_text + "!")[:-1]
+    service = RecordingService(uart_reads=[stream], uart_encoding="utf-16")
+
+    result = TestReactor(config, service).run(load_test_config(str(plan_path), str(tmp_path)))  # type: ignore[arg-type]
+
+    assert result["ok"] is False
+    failed = result["steps"][1]["result"]
+    assert failed["error_type"] == "comparator_unmet"
+    assert failed["bytes_received"] == len(stream)
+    assert failed["received_tail_truncated"] is True
+    tail = failed["received_tail"]
+    assert tail["encoding"] == "utf-16"
+    text_preserved = tail["text"] == tail_text + "\ufffd"
+    hex_preserved = tail["hex"] == stream[-512:].hex()
+    if not (text_preserved and hex_preserved):
+        raise AssertionError("uart_read comparator failure did not preserve the UTF-16 text and exact wire tail after a split BOM")
 
 
 def test_a_match_longer_than_the_cap_is_bounded_and_says_so(tmp_path: Path) -> None:
