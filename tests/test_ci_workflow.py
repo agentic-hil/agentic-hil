@@ -532,6 +532,54 @@ def test_sbom_lock_blocks_pull_requests_on_the_release_python() -> None:
     assert result_step.get("continue-on-error", False) is False
 
 
+def test_pull_requests_install_docs_requirements_and_gate_required_ci_on_strict_mkdocs() -> None:
+    workflow = workflow_document(WORKFLOW)
+    jobs = workflow["jobs"]
+    if "docs" not in jobs:
+        raise AssertionError(
+            "Required CI is missing the docs job that installs docs/requirements.txt "
+            "and runs python -m mkdocs build --strict"
+        )
+
+    pins = locked_pins(REPOSITORY_ROOT / "docs" / "requirements.txt")
+    for name in ("mkdocs", "mkdocs-material"):
+        assert name in pins, f"docs/requirements.txt must pin {name}"
+    sha256_hash = re.compile(r"\s*--hash=sha256:[0-9a-fA-F]{64}(?=\s|$)")
+    for name, tail in pins.items():
+        assert any(sha256_hash.match(line) for line in tail), f"{name} must have a SHA-256 hash"
+
+    events = triggers(workflow)
+    assert "pull_request" in events
+    assert {"paths", "paths-ignore"}.isdisjoint(events["pull_request"] or {})
+    docs = jobs["docs"]
+    assert "if" not in docs
+    assert docs.get("continue-on-error", False) is False
+
+    install = "python -m pip install --require-hashes -r docs/requirements.txt"
+    build = "python -m mkdocs build --strict"
+    build_steps = [step for step in docs["steps"] if step.get("run", "").strip() in (install, build)]
+    assert run_lines({"steps": build_steps}) == [install, build]
+    for step in build_steps:
+        assert "if" not in step
+        assert step.get("continue-on-error", False) is False
+
+    required = jobs["required-ci"]
+    assert "docs" in required["needs"]
+    assert required["if"] == "${{ always() }}"
+    assert required.get("continue-on-error", False) is False
+    non_success_branch = re.compile(
+        r'^if \[\[ "\$\{\{ needs\.docs\.result \}\}" != "success" \]\]; then\n'
+        r'(?:(?!fi$)[^\n]*\n)*?exit [1-9]\d*\nfi$',
+        re.MULTILINE,
+    )
+    assert any(
+        "if" not in step
+        and step.get("continue-on-error", False) is False
+        and non_success_branch.search("\n".join(run_lines({"steps": [step]})))
+        for step in required["steps"]
+    ), "Required CI must fail on a non-success docs result"
+
+
 def test_the_audit_reads_the_locked_production_dependency_set() -> None:
     """What is audited is what a bench's install resolves to, pinned.
 
