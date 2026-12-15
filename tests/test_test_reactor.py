@@ -2805,6 +2805,34 @@ steps:
     assert result["steps"][1]["result"]["reads"] == 3
 
 
+def test_uart_read_buffer_bounds_utf7_decoder_across_repeated_trims_and_preserves_unicode_suffix_on_consume() -> None:
+    window = 512
+    read_size = 1024
+    before_close = 16 * read_size
+    # This alignment can split an emoji's surrogate pair even at an
+    # eight-digit Base64 boundary. Close the shift only after the last trim.
+    shifted_text = "ΩΩ" + "😀Ω" * 2048
+    wire = shifted_text.encode("utf-7") + b"!"
+    buffer = test_reactor.UartReadBuffer(encoding="utf-7")
+    retained_sizes = []
+    for start in range(0, before_close, read_size):
+        buffer.raw.extend(wire[start : start + read_size])
+        buffer.decode()
+        buffer.trim(window, retain_unread=True)
+        decoder = buffer.decoder
+        retained_sizes.append(len(decoder.getstate()[0]) if decoder is not None else 0)
+
+    if max(retained_sizes) > window:
+        raise AssertionError("UTF-7 decoder retained more than one comparison window after repeated trims")
+
+    buffer.raw.extend(wire[before_close:])
+    decoded = buffer.decode()
+    assert decoded.endswith("😀Ω!")
+    assert (shifted_text + "!").endswith(decoded)
+    buffer.consume(1)
+    assert buffer.decode() == decoded[1:]
+
+
 def test_uart_open_hands_the_plans_clean_buffer_choice_to_the_session(tmp_path: Path) -> None:
     # What the plan says about starting clean must reach `com_session_start`,
     # because that is the only thing standing between "the banner I matched came

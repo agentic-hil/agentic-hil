@@ -6,6 +6,7 @@ import math
 import re
 import sys
 import time
+from base64 import b64decode, b64encode
 from collections import deque
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -93,6 +94,7 @@ UART_OPEN_PRESENCE_POLL_S = 0.25
 # unbounded result, but never zero, because a red step that cannot say what the
 # port did say is the failure an operator has to reproduce by hand.
 UART_EXPECT_TAIL_BYTES = 512
+_UTF7_INCREMENTAL_DECODER = codecs.getincrementaldecoder("utf-7")
 # How long a `uart_expect` pass that read nothing waits before the next one.
 # Reached only when `com_read` returned early (a session that is no longer
 # active ends its wait at once), so this paces a line that has stopped talking
@@ -415,6 +417,7 @@ class UartReadBuffer:
     decoder: codecs.IncrementalDecoder | None = None
     pending_text: str = ""
     utf16_comparator_encoding: str | None = None
+    _utf7_padding: bool = field(default=False, init=False)
 
     def _utf16_encoding_and_bom_size(self) -> tuple[str | None, int]:
         """Resolve the wire byte order before the comparison window loses its BOM."""
@@ -447,16 +450,50 @@ class UartReadBuffer:
             self.decoder = codecs.getincrementaldecoder(encoding)(errors="replace")
         return self.decoder
 
+    def _decode_incrementally(
+        self, decoder: codecs.IncrementalDecoder, data: bytes | bytearray, *, final: bool = False,
+    ) -> str:
+        output = decoder.decode(data, final=final)
+        if self._utf7_padding and output:
+            self._utf7_padding = False
+            return output.removeprefix("\x00")
+        return output
+
+    def _compact_utf7(self, decoder: codecs.IncrementalDecoder, window: int) -> None:
+        buffered, flag = decoder.getstate()
+        # Eight Base64 digits encode three whole UTF-16 code units. A cut at
+        # that boundary keeps the bit alignment. Keep a full group after the
+        # cut for inspection even if a caller uses less than the usual window.
+        digits_per_group = 8
+        excess = len(buffered) - max(window, 2 * digits_per_group)
+        if excess <= 0:
+            return
+        groups_to_drop = (excess + digits_per_group - 1) // digits_per_group
+        cut = 1 + groups_to_drop * digits_per_group  # Skip the leading '+'.
+        boundary = b64decode(buffered[cut - digits_per_group : cut + digits_per_group])
+        before = int.from_bytes(boundary[4:6], "big")
+        after = int.from_bytes(boundary[6:8], "big")
+        self._utf7_padding = 0xD800 <= before <= 0xDBFF and 0xDC00 <= after <= 0xDFFF
+        retained = buffered[cut:]
+        if self._utf7_padding:
+            # The cut discards the high surrogate. Replace its low surrogate
+            # with padding to keep the later bits in place without exposing
+            # half a character to comparison or consumption.
+            retained = b64encode(b"\x00\x00" + boundary[8:]) + retained[digits_per_group:]
+        decoder.setstate((buffered[:1] + retained, flag))
+
     def decode(self) -> str:
         if self.decoder is None:
             return decode_bytes(bytes(self.raw), self.encoding)
         # A comparison may see an incomplete character at the end of a read.
         # The next comparison still needs the original decoder state and bytes.
         state = self.decoder.getstate()
+        padding = self._utf7_padding
         try:
-            return self.pending_text + self.decoder.decode(self.raw, final=True)
+            return self.pending_text + self._decode_incrementally(self.decoder, self.raw, final=True)
         finally:
             self.decoder.setstate(state)
+            self._utf7_padding = padding
 
     def consume(self, end: int) -> None:
         """Consume through a character offset without re-encoding the text."""
@@ -466,7 +503,7 @@ class UartReadBuffer:
             return
         decoder = self._decoder()
         for offset in range(1, len(self.raw) + 1):
-            output = decoder.decode(self.raw[offset - 1 : offset])
+            output = self._decode_incrementally(decoder, self.raw[offset - 1 : offset])
             if len(output) >= remaining:
                 # Some codecs emit several characters at once. Keep any
                 # unmatched text from that emission beside the raw suffix.
@@ -474,7 +511,7 @@ class UartReadBuffer:
                 del self.raw[:offset]
                 return
             remaining -= len(output)
-        self.pending_text = decoder.decode(b"", final=True)[remaining:]
+        self.pending_text = self._decode_incrementally(decoder, b"", final=True)[remaining:]
         self.raw.clear()
 
     def trim(self, window: int, *, retain_unread: bool) -> None:
@@ -493,7 +530,9 @@ class UartReadBuffer:
         if retain_unread or self.decoder is not None:
             decoder = self._decoder()
             # Discard decoded prefix text and let the decoder keep any partial character.
-            decoder.decode(self.raw[:excess])
+            self._decode_incrementally(decoder, self.raw[:excess])
+            if isinstance(decoder, _UTF7_INCREMENTAL_DECODER):
+                self._compact_utf7(decoder, window)
             self.pending_text = ""
         del self.raw[:excess]
 
