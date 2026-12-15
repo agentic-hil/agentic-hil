@@ -33,6 +33,7 @@ THIS_FILE = Path(__file__).resolve()
 SERVER_DIRECTORY = THIS_FILE.parent
 LOCK = SERVER_DIRECTORY / "requirements.txt"
 SERVE = "--serve-bundled-server"
+_WINDOWS_INTERPRETER_PROBE_TIMEOUT_S = 5.0
 _WINDOWS_SYNCHRONIZE = 0x00100000
 _WINDOWS_WAIT_OBJECT_0 = 0x00000000
 _WINDOWS_ERROR_INVALID_PARAMETER = 87
@@ -77,8 +78,9 @@ def interpreter_is_usable(environment: Path) -> bool:
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
+            timeout=_WINDOWS_INTERPRETER_PROBE_TIMEOUT_S,
         )
-    except OSError:
+    except (OSError, subprocess.TimeoutExpired):
         return False
     return probe.returncode == 0
 
