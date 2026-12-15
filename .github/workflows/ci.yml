@@ -566,6 +566,27 @@ jobs:
       - name: Check the SBOM lock
         run: python tools/check_sbom_lock.py
 
+  docs:
+    name: Documentation build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install documentation dependencies
+        run: python -m pip install --require-hashes -r docs/requirements.txt
+
+      - name: Build documentation in strict mode
+        run: python -m mkdocs build --strict
+
   required-ci:
     name: Required CI
     runs-on: ubuntu-latest
@@ -575,6 +596,7 @@ jobs:
       - container_tests
       - image_pip_locks
       - sbom_lock
+      - docs
       - release_metadata
       - audit
       - typecheck
@@ -599,6 +621,10 @@ jobs:
           fi
           if [[ "${{ needs.sbom_lock.result }}" != "success" ]]; then
             echo "SBOM lock check finished with ${{ needs.sbom_lock.result }}"
+            exit 1
+          fi
+          if [[ "${{ needs.docs.result }}" != "success" ]]; then
+            echo "Documentation build finished with ${{ needs.docs.result }}"
             exit 1
           fi
           if [[ "${{ needs.release_metadata.result }}" != "success" ]]; then
