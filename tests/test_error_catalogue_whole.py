@@ -31,20 +31,26 @@ the inventory and fails the guard.
 from __future__ import annotations
 
 import ast
+import hashlib
 import importlib
 import importlib.util
 import inspect
 import json
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cache
 from pathlib import Path
 from types import MappingProxyType, ModuleType
 
 import pytest
 from conftest import write_config
-from test_error_catalogue_can import NOT_RETURNED_BY_A_TOOL
+from test_error_catalogue_can import (
+    NOT_RETURNED_BY_A_TOOL,
+    catalogue_entry_sources,
+    catalogue_source_expressions,
+    package_module_paths,
+)
 from test_error_catalogue_ec1_debug import (
     ERROR_TYPE_FIELDS,
     PINNED_EXPRESSIONS,
@@ -70,16 +76,14 @@ from test_error_catalogue_ec3_run_coordination import EXCLUDED as RUN_EXCLUDED
 from test_error_catalogue_ec3_run_coordination import PINNED_DYNAMIC as RUN_DYNAMIC_SITES
 from test_mcp_result_text import assert_table
 
-import agentic_hil
 from agentic_hil import humanize
 from agentic_hil.backends import common, esptool, gdbdebug, openocd, pyocd, stlink
 from agentic_hil.config import load_config
-from agentic_hil.knowledge import ERROR_URI_PREFIX, catalogue_entry, lookup_remedy
+from agentic_hil.knowledge import ERROR_CATALOGUE, ERROR_URI_PREFIX, catalogue_entry, lookup_remedy
 from agentic_hil.mcp import MCP_RESOURCE_NOT_FOUND, handle_mcp_message
 from agentic_hil.report import SUCCESS_CHECKS, classify_failure_report, write_report
 from agentic_hil.tools import AgenticHILToolService
 
-PACKAGE = Path(str(agentic_hil.__file__)).parent
 PACKAGE_SCAN_GROUP = "error_catalogue_package_scan"
 pytestmark = pytest.mark.xdist_group(PACKAGE_SCAN_GROUP)
 Pair = tuple[str, str | None]
@@ -93,8 +97,7 @@ DynamicSite = tuple[str, str, str]
 
 def module_names() -> tuple[str, ...]:
     """Every module of the package, by its import name."""
-    names = (".".join(("agentic_hil", *path.relative_to(PACKAGE).with_suffix("").parts)).removesuffix(".__init__") for path in PACKAGE.rglob("*.py"))
-    return tuple(sorted(names))
+    return tuple(sorted(package_module_paths()))
 
 
 def short_name(module: ModuleType) -> str:
@@ -658,6 +661,21 @@ def blocks(function: ast.FunctionDef) -> Iterator[list[ast.stmt]]:
 # The verified principal (#1060) adds no module, so the count stays 66.
 # Credential isolation (#1052) adds `agentic_hil.childenv`, the 67th.
 SCANNED_MODULE_COUNT = 67
+# Keep all 67 pre-split modules pinned and require the scan to read every
+# additional module it discovers, including catalogue modules with no producers.
+BASELINE_MODULES = frozenset({"agentic_hil", *(f"agentic_hil.{name}" for name in (
+    "__main__", "adopt", "artifacts", "backends", "backends.common", "backends.esptool",
+    "backends.gdbdebug", "backends.openocd", "backends.picotool", "backends.pyocd",
+    "backends.rs3005p", "backends.stlink", "backends.stlink_server", "bench", "benchjobs",
+    "benchview", "bootstrap", "bridge", "can", "canbroker", "childenv", "cli", "comports",
+    "comstdio", "config", "configreload", "configstate", "configwrite", "contracts",
+    "coordination", "debugger", "defmt", "device_access", "device_lock_protocol", "devices",
+    "elfsymbols", "gdbmi", "httpapi", "httpread", "httpserver", "humanize", "jobstore", "junit",
+    "knowledge", "mcp", "mcp_http", "power_supply", "process", "provisional", "pytest_plugin",
+    "reactorrun", "readuntil", "redact", "remote", "report", "runevidence", "runlifecycle",
+    "scheduler", "serverjobs", "serverusers", "stdio", "test_reactor", "tools", "types", "upgrade",
+    "windows_device_lock",
+))})
 # The power supply tools (#733) add seven, the 220th to the 226th: the six
 # `power_supply_*` refusals (`limit_exceeded`, `identity_unknown`,
 # `identity_mismatch`, `no_reply`, `readback_mismatch`, `protection_not_armed`)
@@ -810,8 +828,11 @@ PRODUCER_COUNT = 785
 
 def pin_problems(inventory: Inventory) -> list[str]:
     problems = []
-    if len(inventory.modules) != SCANNED_MODULE_COUNT:
-        problems.append(f"the scan read {len(inventory.modules)} modules, and the package has {SCANNED_MODULE_COUNT}")
+    expected_modules = BASELINE_MODULES.union(module_names())
+    missing = sorted(expected_modules.difference(inventory.modules))
+    extra = sorted(set(inventory.modules).difference(expected_modules))
+    if missing or extra or len(inventory.modules) != len(expected_modules):
+        problems.append(f"the scan read {len(inventory.modules)} modules, and {len(expected_modules)} are required (missing: {missing}, extra: {extra})")
     if len(inventory.types) != COLLECTED_TYPE_COUNT:
         problems.append(f"the scan collected {len(inventory.types)} types, and {COLLECTED_TYPE_COUNT} are pinned")
     if len(inventory.producers) != PRODUCER_COUNT:
@@ -1264,6 +1285,7 @@ def test_every_computed_type_is_pinned_with_what_it_carries() -> None:
 
 def test_the_scan_reads_every_module_and_the_pinned_number_of_types() -> None:
     inventory = scanned()
+    assert len(BASELINE_MODULES) == SCANNED_MODULE_COUNT
     assert inventory.modules == module_names()
     problems = pin_problems(inventory)
     if problems:
@@ -1276,9 +1298,16 @@ def test_a_module_left_out_of_the_scan_fails_the_pins() -> None:
     problems = pin_problems(inventory)
 
     assert len(problems) == 3, problems
-    assert f"read {SCANNED_MODULE_COUNT - 1} modules" in problems[0]
+    assert f"read {len(module_names()) - 1} modules" in problems[0]
+    assert "agentic_hil.cli" in problems[0]
     assert "types" in problems[1]
     assert "producers" in problems[2]
+
+    complete = scanned()
+    for added_module in sorted(set(module_names()) - BASELINE_MODULES):
+        omitted = replace(complete, modules=tuple(name for name in complete.modules if name != added_module))
+        problems = pin_problems(omitted)
+        assert len(problems) == 1 and added_module in problems[0], problems
 
 
 def test_a_producer_the_scan_stops_reading_fails_the_pins() -> None:
@@ -1904,39 +1933,34 @@ def test_a_meaning_that_says_each_refusal_carries_its_fields_another_way_passes(
     assert_table(rows, check_row)
 
 
+def test_catalogue_preserves_pre_split_keys_order_and_unformatted_remedies() -> None:
+    # Snapshot all 344 entries from c880e05c before host-specific substitutions.
+    rows = [
+        (key, entry.meaning, entry.remediation, entry.do_not, entry.cli_remediation)
+        for key, entry in ERROR_CATALOGUE.items()
+    ]
+    encoded = json.dumps(rows, separators=(",", ":")).encode("utf-8")
+    assert hashlib.sha256(encoded).hexdigest() == "b5ae86d932602f9e4fab1042d04265ea454ffb65510cc2efe4b42227c465d3b3", (
+        "The catalogue keys, their order or their unformatted remedies differ from the pre-split snapshot"
+    )
+
+
 def test_the_catalogue_uses_neutral_engineering_terms() -> None:
     """No error-catalogue entry says what a classifier reads as offensive security.
 
     Every text an entry carries reaches an agent in a refusal or a reference
     resource: its meaning, its ordered steps, its wrong fixes and its command-line
-    steps. The test reads src/agentic_hil/knowledge.py as source and takes the
-    ERROR_CATALOGUE literal from it. It collects every string in the entries and,
-    for each module-level name an entry uses, every string in that name's value,
-    so a shared constant cannot carry a term into an entry unseen. The strings are
-    held, unformatted, to the terms the skill is held to, so a placeholder cannot
-    hide a word.
+    steps. Read the literals in the source files and follow the module-level
+    constants the entries reference. Check the unformatted strings, including
+    text inside a placeholder's value expression.
     """
-    tree = ast.parse((Path(__file__).resolve().parents[1] / "src" / "agentic_hil" / "knowledge.py").read_text(encoding="utf-8"))
-    module_values: dict[str, ast.expr] = {}
-    for node in tree.body:
-        if isinstance(node, ast.Assign):
-            for target in node.targets:
-                if isinstance(target, ast.Name):
-                    module_values[target.id] = node.value
-        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
-            module_values[node.target.id] = node.value
-    catalogue = module_values.get("ERROR_CATALOGUE")
-    assert isinstance(catalogue, ast.Dict), "src/agentic_hil/knowledge.py has no ERROR_CATALOGUE literal"
-    texts: list[str] = []
-    pending: list[ast.AST] = list(catalogue.values)
-    followed: set[str] = set()
-    while pending:
-        for part in ast.walk(pending.pop()):
-            if isinstance(part, ast.Constant) and isinstance(part.value, str):
-                texts.append(part.value)
-            elif isinstance(part, ast.Name) and part.id in module_values and part.id not in followed:
-                followed.add(part.id)
-                pending.append(module_values[part.id])
+    assert len(catalogue_entry_sources()) == len(ERROR_CATALOGUE), "Read every catalogue remedy from source"
+    texts = (
+        part.value
+        for _, expression in catalogue_source_expressions()
+        for part in ast.walk(expression)
+        if isinstance(part, ast.Constant) and isinstance(part.value, str)
+    )
     forbidden = ("bypass", "attack", "exploit", "memory dump", "dump memory")
     if any(term in text.lower() for text in texts for term in forbidden):
         raise AssertionError("the error catalogue still uses offensive-security wording")

@@ -17,7 +17,6 @@ to them.
 
 from __future__ import annotations
 
-import ast
 import hashlib
 import json
 import os
@@ -30,9 +29,8 @@ import test_openocd_0_11_probe_selection as probe_selection
 
 from agentic_hil.backends import common, gdbdebug
 from agentic_hil.childenv import TOOLCHAIN_ENV, child_environment
-from agentic_hil.knowledge import catalogue_entry
+from agentic_hil.knowledge import ERROR_CATALOGUE, catalogue_entry
 
-KNOWLEDGE = refusals.ROOT.parent / "src" / "agentic_hil" / "knowledge.py"
 # STM32CubeProgrammer 2.23.0's two lines about a failed verify on its legacy path,
 # as the recording prints them, with each value and each run of spaces left open.
 # The first byte is the one read back and the second the one the file holds.
@@ -126,18 +124,6 @@ def cube_verify_line_shapes(address: str, read: str, expected: str) -> list[re.P
 def catalogue_slot(role: str) -> str:
     """A slot as the catalogue may write it: its own placeholder, such as `<read>`, or a value the CLI printed."""
     return f"(?:<{role}>|{RECORDED_VALUE})"
-
-
-def written_entry(key: str) -> dict:
-    """The fields of one catalogue entry as knowledge.py writes them, read from the source."""
-    tree = ast.parse(KNOWLEDGE.read_text(encoding="utf-8"))
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Dict):
-            continue
-        for name, value in zip(node.keys, node.values, strict=True):
-            if isinstance(name, ast.Constant) and name.value == key and isinstance(value, ast.Call):
-                return {keyword.arg: ast.literal_eval(keyword.value) for keyword in value.keywords}
-    raise AssertionError(f"knowledge.py writes no {key} entry")
 
 
 def pyocd_transcripts() -> list[str]:
@@ -311,8 +297,8 @@ def test_the_stlink_verify_entry_quotes_the_lines_cubeprogrammer_prints() -> Non
     legacy verify path the CLI announces for files under 32KB, and the entry has
     to tie them to that limit rather than claim them for a larger image.
     """
-    entry = written_entry("verify_failed:stlink")
-    text = "\n".join([entry["meaning"], *entry["remediation"], *entry.get("do_not", ())])
+    entry = ERROR_CATALOGUE["verify_failed:stlink"]
+    text = "\n".join((entry.meaning, *entry.remediation, *entry.do_not))
     shapes = cube_verify_line_shapes(catalogue_slot("address"), catalogue_slot("read"), catalogue_slot("expected"))
     quoted = re.findall(r"`(Error:[^`]*)`", text)
     if (
@@ -322,8 +308,7 @@ def test_the_stlink_verify_entry_quotes_the_lines_cubeprogrammer_prints() -> Non
         or not any(limit.search(text) for limit in LEGACY_PATH_LIMITS)
     ):
         raise AssertionError("verify_failed:stlink quotes a line STM32CubeProgrammer 2.23.0 does not print")
-    # What the source writes is what the catalogue serves.
-    assert catalogue_entry("verify_failed:stlink")["meaning"] == entry["meaning"]
+    assert catalogue_entry("verify_failed:stlink")["meaning"] == entry.meaning
 
 
 def test_the_lines_the_stlink_verify_entry_must_quote_are_the_recorded_ones() -> None:
