@@ -532,6 +532,28 @@ def test_sbom_lock_blocks_pull_requests_on_the_release_python() -> None:
     assert result_step.get("continue-on-error", False) is False
 
 
+def test_dependabot_schedules_weekly_pip_updates_for_docs() -> None:
+    config = REPOSITORY_ROOT / ".github" / "dependabot.yml"
+    updates = yaml.safe_load(config.read_text(encoding="utf-8"))["updates"]
+    if not any(
+        entry.get("package-ecosystem") == "pip"
+        and entry.get("directory") == "/docs"
+        and entry.get("schedule", {}).get("interval") == "weekly"
+        and entry.get("versioning-strategy") == "increase-if-necessary"
+        and entry.get("open-pull-requests-limit", 5) > 0
+        for entry in updates
+    ):
+        raise AssertionError("Dependabot must enable weekly pip updates for /docs with increase-if-necessary")
+
+
+def test_dependency_graph_runs_on_docs_lock_changes_on_master() -> None:
+    path = WORKFLOW.with_name("dependency-graph.yml")
+    workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+    push = triggers(workflow).get("push") or {}
+    if "master" not in push.get("branches", []) or "docs/requirements.txt" not in push.get("paths", []):
+        raise AssertionError("A push changing only docs/requirements.txt on master must trigger dependency graph submission")
+
+
 def test_pull_requests_install_docs_requirements_and_gate_required_ci_on_strict_mkdocs() -> None:
     workflow = workflow_document(WORKFLOW)
     jobs = workflow["jobs"]
@@ -541,12 +563,16 @@ def test_pull_requests_install_docs_requirements_and_gate_required_ci_on_strict_
             "and runs python -m mkdocs build --strict"
         )
 
-    pins = locked_pins(REPOSITORY_ROOT / "docs" / "requirements.txt")
+    lock = (REPOSITORY_ROOT / "docs" / "requirements.txt").read_text(encoding="utf-8")
+    blocks = re.split(r"(?=^[A-Za-z0-9._-]+(?:\[[^\]\n]+\])?==)", lock, flags=re.MULTILINE)[1:]
+    sha256_hash = re.compile(r"^[ \t]+--hash=sha256:[0-9a-fA-F]{64}(?=\s|$)", re.MULTILINE)
+    pins = set()
+    for block in blocks:
+        pin = block.splitlines()[0]
+        pins.add(pin.split("==", 1)[0].split("[", 1)[0].lower().replace("_", "-"))
+        assert sha256_hash.search(block), f"{pin} must have a SHA-256 hash"
     for name in ("mkdocs", "mkdocs-material"):
         assert name in pins, f"docs/requirements.txt must pin {name}"
-    sha256_hash = re.compile(r"\s*--hash=sha256:[0-9a-fA-F]{64}(?=\s|$)")
-    for name, tail in pins.items():
-        assert any(sha256_hash.match(line) for line in tail), f"{name} must have a SHA-256 hash"
 
     events = triggers(workflow)
     assert "pull_request" in events

@@ -1,4 +1,4 @@
-"""Submit the pinned versions of requirements/*.txt to the dependency graph.
+"""Submit the requirements and documentation locks to the dependency graph.
 
 Dependabot's graph job for the repository root records requirements/*.txt, but
 it runs only after a push that changes pyproject.toml. A push that changes only
@@ -8,8 +8,8 @@ alert that a lock update resolves stays open until pyproject.toml next changes
 priority over the graph job's entry for the same manifest path, so the
 dependency-graph workflow submits the locks after every push that changes them.
 
-The locks are uv's hash-pinned output: one `name==version` line per resolved
-package, optionally with extras and an environment marker, followed by its
+Each hash-pinned lock has a `name==version` line per resolved package,
+optionally with extras and an environment marker, followed by its
 hashes and the `# via` comment block. A package is direct when a `# via` entry
 names a requirements input (`-r ...`) or the project itself
 (`... (pyproject.toml)`).
@@ -29,7 +29,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-LOCK_GLOB = "requirements/*.txt"
+LOCK_GLOBS = ("requirements/*.txt", "docs/requirements.txt")
 CORRELATOR = "requirements-locks"
 DETECTOR = {
     "name": "agentic-hil requirements locks",
@@ -75,7 +75,7 @@ def parse_lock(text: str) -> dict[str, dict[str, str]]:
 
 def build_snapshot(root: Path, sha: str, ref: str, run_id: str, scanned: str) -> dict:
     manifests = {}
-    for path in sorted(root.glob(LOCK_GLOB)):
+    for path in sorted(path for pattern in LOCK_GLOBS for path in root.glob(pattern) if path.is_file()):
         relative = path.relative_to(root).as_posix()
         manifests[relative] = {
             "name": relative,
@@ -123,7 +123,7 @@ def main(argv: list[str] | None = None) -> int:
         scanned=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     )
     if not snapshot["manifests"]:
-        print(f"No lock matched {LOCK_GLOB}.", file=sys.stderr)
+        print(f"No lock matched {', '.join(LOCK_GLOBS)}.", file=sys.stderr)
         return 1
     if args.dry_run:
         json.dump(snapshot, sys.stdout, indent=2, sort_keys=True)

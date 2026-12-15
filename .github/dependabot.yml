@@ -67,6 +67,22 @@ updates:
         patterns:
           - "*"
 
+  # Update the MkDocs dependencies from docs/requirements.in and refresh
+  # the version pins and hashes in docs/requirements.txt together.
+  - package-ecosystem: pip
+    directory: "/docs"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:15"
+      timezone: Europe/Berlin
+    open-pull-requests-limit: 5
+    versioning-strategy: increase-if-necessary
+    groups:
+      docs-dependencies:
+        patterns:
+          - "*"
+
   # The eval container's base image is pinned by digest. Without this entry the
   # digest never moves, and a pin that never moves is a stale, vulnerable image
   # rather than a safe one.
