@@ -174,19 +174,25 @@ def test_programmer_discovery_keeps_the_executable_path_and_excludes_ambient_cre
     programmer = program_files / "STMicroelectronics" / "STM32Cube" / "STM32CubeProgrammer" / "bin" / "STM32_Programmer_CLI.exe"
     programmer.parent.mkdir(parents=True)
     programmer.touch()
-    monkeypatch.setenv("ProgramFiles", str(program_files))
     monkeypatch.setenv("ProgramFiles(x86)", str(tmp_path / "Program Files (x86)"))
     monkeypatch.setattr(common, "which", lambda name: None)
     monkeypatch.setattr(common, "cube_ide_bundled_programmer_paths", lambda root: [])
     monkeypatch.setattr(common, "cube_clt_programmer_paths", lambda root: [])
     monkeypatch.setattr(bootstrap, "find_stm32_programmer_cli", common.find_stm32_programmer_cli)
+    platform_settings = {
+        "PATH": str(tmp_path / "bin"),
+        "SYSTEMROOT": str(tmp_path / "Windows"),
+        "ProgramFiles": str(program_files),
+    }
     credentials = {"AGENTIC_HIL_BENCH_TOKEN": "fixture-discovery-bench-token", "OPENAI_API_KEY": "fixture-discovery-api-key"}
-    for name, value in credentials.items():
+    for name, value in (platform_settings | credentials).items():
         monkeypatch.setenv(name, value)
     launched = []
 
     def spawn(argv, *, cwd, env=None, **options):
         effective = os.environ if env is None else env
+        observed = {name.upper(): value for name, value in effective.items()}
+        assert {name: observed.get(name.upper()) for name in platform_settings} == platform_settings
         leaked = not set(credentials.values()).isdisjoint(effective.values())
         launched.append((argv, cwd, leaked))
         return SimpleNamespace(communicate=lambda **kwargs: (f"ST-LINK SN : {PROBE_SERIAL}\n", ""), returncode=0)
@@ -230,8 +236,13 @@ def test_discovery_target_reads_exclude_ambient_credentials_from_every_child(
             " 0* stm32f4x.cpu cortex_m little stm32f4x.cpu halted\n"
         ),
     }
+    platform_settings = {
+        "PATH": str(tmp_path / "bin"),
+        "SYSTEMROOT": str(tmp_path / "Windows"),
+        "ProgramFiles": str(tmp_path / "Program Files"),
+    }
     credentials = {"AGENTIC_HIL_BENCH_TOKEN": "fixture-target-bench-token", "OPENAI_API_KEY": "fixture-target-api-key"}
-    for name, value in credentials.items():
+    for name, value in (platform_settings | credentials).items():
         monkeypatch.setenv(name, value)
     launched = []
     credential_exposures = []
@@ -240,6 +251,8 @@ def test_discovery_target_reads_exclude_ambient_credentials_from_every_child(
         command = tuple(argv)
         launched.append((command, cwd))
         effective = os.environ if env is None else env
+        observed = {name.upper(): value for name, value in effective.items()}
+        assert {name: observed.get(name.upper()) for name in platform_settings} == platform_settings, command
         if not set(credentials.values()).isdisjoint(effective.values()):
             credential_exposures.append(command)
         stdout = responses[command]

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import importlib.util
 import inspect
 import json
 import os
@@ -5505,8 +5506,9 @@ def test_mcp_version_check_succeeds_with_a_launcher_that_rejects_inherited_bench
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     command = str(tmp_path / "agentic-hil")
+    platform_settings = {"PATH": str(tmp_path / "bin"), "SYSTEMROOT": str(tmp_path / "Windows")}
     credentials = {"AGENTIC_HIL_BENCH_TOKEN": "fixture-launcher-bench-token", "OPENAI_API_KEY": "fixture-launcher-api-key"}
-    for name, value in credentials.items():
+    for name, value in (platform_settings | credentials).items():
         monkeypatch.setenv(name, value)
     calls = []
 
@@ -5515,6 +5517,8 @@ def test_mcp_version_check_succeeds_with_a_launcher_that_rejects_inherited_bench
         effective = os.environ if env is None else env
         if not set(credentials.values()).isdisjoint(effective.values()):
             return subprocess.CompletedProcess(argv, 1, "", "")
+        observed = {name.upper(): value for name, value in effective.items()}
+        assert {name: observed.get(name) for name in platform_settings} == platform_settings
         return subprocess.CompletedProcess(argv, 0, f"{__version__}\n", "")
 
     monkeypatch.setattr("agentic_hil.cli.subprocess.run", launcher)
@@ -5523,6 +5527,74 @@ def test_mcp_version_check_succeeds_with_a_launcher_that_rejects_inherited_bench
 
     assert calls == [[command, "--version"]]
     assert {name: os.environ[name] for name in credentials} == credentials
+
+
+@pytest.mark.parametrize("os_name", ["posix", "nt"], ids=["posix", "windows"])
+def test_bundled_launcher_preserves_required_child_environment(
+    os_name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    launch_path = Path(__file__).resolve().parents[1] / "plugins" / "agentic-hil" / "server" / "launch.py"
+    spec = importlib.util.spec_from_file_location("bundled_launcher", launch_path)
+    assert spec is not None and spec.loader is not None
+    launch = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(launch)
+
+    monkeypatch.setenv("CLAUDE_PLUGIN_DATA", str(tmp_path / "plugin-data"))
+    platform_settings = {"PATH": str(tmp_path / "bin"), "SYSTEMROOT": str(tmp_path / "Windows")}
+    toolchain_settings = {"ProgramFiles": str(tmp_path / "Program Files")}
+    pip_settings = {
+        "HTTPS_PROXY": "https://plugin-proxy.example.invalid:8443",
+        "NO_PROXY": "plugin-internal.example.invalid",
+        "PIP_INDEX_URL": "https://plugin-index.example.invalid/simple",
+    }
+    credentials = {"AGENTIC_HIL_BENCH_TOKEN": "fixture-bundled-bench-token", "OPENAI_API_KEY": "fixture-bundled-api-key"}
+    for name, value in (platform_settings | toolchain_settings | pip_settings | credentials).items():
+        monkeypatch.setenv(name, value)
+    stage_settings = {"pip": pip_settings, "server": toolchain_settings}
+    stages: list[str] = []
+
+    def observe(stage: str, env: Mapping[str, str] | None) -> None:
+        stages.append(stage)
+        effective = os.environ if env is None else env
+        if not set(credentials.values()).isdisjoint(effective.values()):
+            pytest.fail(f"The bundled launcher forwarded an unrelated credential during {stage}.")
+        observed = {name.upper(): value for name, value in effective.items()}
+        required = platform_settings | stage_settings.get(stage, {})
+        assert {name: observed.get(name.upper()) for name in required} == required, stage
+
+    def run(command, *, env=None, **options):
+        if command[2:4] == ["-m", "venv"]:
+            observe("venv", env)
+            python = launch.interpreter(Path(command[4]))
+            python.parent.mkdir(parents=True)
+            python.touch()
+        elif command[2:4] == ["-m", "pip"]:
+            observe("pip", env)
+        elif launch.SERVE in command:
+            assert os_name == "nt"
+            observe("server", env)
+        else:
+            assert os_name == "nt"
+            assert command[1:] == ["-I", "-c", "pass"]
+            observe("probe", env)
+        return subprocess.CompletedProcess(command, 0)
+
+    def execve(executable, command, env):
+        assert os_name == "posix"
+        assert executable == command[0] and launch.SERVE in command
+        observe("server", env)
+
+    monkeypatch.setattr(launch, "os", SimpleNamespace(**(vars(os) | {"name": os_name, "execve": execve})))
+    monkeypatch.setattr(launch, "subprocess", SimpleNamespace(**(vars(subprocess) | {"run": run})))
+
+    launch.bootstrap([])
+    assert stages == ["venv", "pip", "server"]
+
+    if os_name == "nt":
+        # A subsequent Windows start probes the installed interpreter before using it.
+        stages.clear()
+        launch.bootstrap([])
+        assert stages == ["probe", "server"]
 
 
 def _claude_skill_path() -> Path:
