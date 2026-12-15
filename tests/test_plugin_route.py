@@ -1175,6 +1175,58 @@ def test_plugin_bootstrap_succeeds_with_venv_pip_and_server_stand_ins_that_rejec
     assert settings_seen["server"] == server_config
 
 
+def test_plugin_bootstrap_forwards_pip_settings_only_to_locked_dependency_installation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    launch = _load_launcher()
+    monkeypatch.setenv("CLAUDE_PLUGIN_DATA", str(tmp_path / "plugin-data"))
+    pip_settings = {
+        "PIP_INDEX_URL": "https://fixture:synthetic-plugin@index.example.invalid/simple",
+        "PIP_EXTRA_INDEX_URL": "https://fixture:synthetic-extra@extra.example.invalid/simple",
+        "PIP_CLIENT_CERT": "fixture-plugin-client.pem",
+        "PIP_KEYRING_PROVIDER": "subprocess",
+        "PIP_TIMEOUT": "41",
+        "PIP_DEFAULT_TIMEOUT": "42",
+        "PIP_RETRIES": "3",
+        "PIP_RESUME_RETRIES": "4",
+    }
+    unrelated = {
+        "AGENTIC_HIL_BENCH_TOKEN": "fixture-plugin-bench-token",
+        "OPENAI_API_KEY": "fixture-plugin-api-key",
+        "UV_INDEX_FIXTURE_1_PASSWORD": "fixture-uv-password",
+    }
+    for name, value in (pip_settings | unrelated).items():
+        monkeypatch.setenv(name, value)
+    environments: dict[str, dict[str, str]] = {}
+
+    def observe(command: list[str], effective: Mapping[str, str]) -> bool:
+        if launch.SERVE in command:
+            stage = "server"
+        else:
+            assert command[2:4] in (["-m", "venv"], ["-m", "pip"])
+            stage = command[3]
+        if stage == "pip":
+            assert "--require-hashes" in command
+            assert command[-2:] == ["-r", str(launch.LOCK)]
+        environments[stage] = dict(effective)
+        return True
+
+    status, commands = _start_with_stand_ins(launch, monkeypatch, accepts=observe)
+
+    assert status == 0
+    assert len(commands) == 3
+    assert tuple(environments) == ("venv", "pip", "server")
+    if (
+        not pip_settings.items() <= environments["pip"].items()
+        or any(pip_settings.keys() & environments[stage].keys() for stage in ("venv", "server"))
+        or any(unrelated.keys() & effective.keys() for effective in environments.values())
+    ):
+        raise AssertionError(
+            "Only locked pip installation may receive pip index authentication, PIP_TIMEOUT, PIP_DEFAULT_TIMEOUT, "
+            "PIP_RETRIES and PIP_RESUME_RETRIES during plugin bootstrap, and unrelated credentials must remain excluded throughout."
+        )
+
+
 @pytest.mark.parametrize("runtime_kind", ["valid", "absent", "empty", "relative", "nonexistent"])
 def test_plugin_bootstrap_can_broker_socket_root(
     runtime_kind: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,

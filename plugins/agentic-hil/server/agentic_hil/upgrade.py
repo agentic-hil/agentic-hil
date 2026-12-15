@@ -77,7 +77,7 @@ from typing import NamedTuple
 from urllib.request import Request, urlopen
 
 from agentic_hil import __version__
-from agentic_hil.childenv import UPGRADE_ENV, child_environment
+from agentic_hil.childenv import PIP_UPGRADE_ENV, PIPX_ENV, UPGRADE_ENV, UV_ENV, child_environment
 from agentic_hil.config import ConfigError
 from agentic_hil.configwrite import NOT_STARTED
 from agentic_hil.knowledge import INSTALL_THE_PROXY_CA, remediation_fields
@@ -1780,7 +1780,17 @@ def _run_upgrade_process(command: list[str], *, cwd: str | None = None, env: dic
     PyYAML's pure-Python loader and dumper alone, and where a wheel exists the
     switch changes nothing.
     """
-    child = child_environment(UPGRADE_ENV, source=env)
+    # Use the command being run. The pipx currency check invokes pip directly.
+    executable = Path(command[0]).stem.lower()
+    settings = UPGRADE_ENV
+    uses_uv = executable == "uv" and command[1:3] in (["tool", "upgrade"], ["pip", "install"])
+    if uses_uv:
+        settings |= UV_ENV
+    elif executable == "pipx" and command[1:2] == ["upgrade"]:
+        settings |= PIPX_ENV
+    elif command[1:4] == ["-m", "pip", "install"]:
+        settings |= PIP_UPGRADE_ENV
+    child = child_environment(settings, source=env, uv_index_credentials=uses_uv)
     if not child.get("PYYAML_FORCE_LIBYAML"):
         child["PYYAML_FORCE_LIBYAML"] = "0"
     return subprocess.run(command, cwd=cwd, env=child, capture_output=True, text=True, timeout=600, check=False)

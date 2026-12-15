@@ -530,6 +530,47 @@ Only the pinned case, the recorded-option case and the two failures are refusals
 
 **An upgrade behind a TLS-intercepting proxy retries itself once.** A manager that came back with `invalid peer certificate`, `certificate verify failed` or one of the other signatures the one-line installers recognise is run a second time against this machine's own certificate store (`UV_SYSTEM_CERTS=1` for `uv`, the discovered bundle as `PIP_CERT` for `pip` and `pipx`), in the child process's environment only and with verification on in both attempts. `certificates` on the result says what was tried whichever way it ends: a success names the store that made it work, and a refusal names the cause, carries both attempts' output under `install`, and points at exporting that variable so the next upgrade needs no second attempt. A variable the operator has already exported is never overridden, and there is then nothing new to try, so no second attempt is made and the result says that instead; the same applies on a host where no bundle file is found for `pip`, which is every Windows host.
 
+### Package-manager settings for private indexes and proxies
+
+Export the settings for the manager that runs the upgrade. Agentic HIL forwards
+the same settings to that manager's resolution queries and certificate retry.
+Timeouts and retry counts apply to the manager's network requests. The upgrade
+command has its own process deadline.
+
+For `pip` and `pipx`, use `PIP_INDEX_URL` and `PIP_EXTRA_INDEX_URL` for index
+addresses, `PIP_CLIENT_CERT` and `PIP_KEYRING_PROVIDER` for authentication, and
+`PIP_TIMEOUT`, `PIP_DEFAULT_TIMEOUT`, `PIP_RETRIES` and `PIP_RESUME_RETRIES` for
+network requests. The installer also forwards `PIP_CERT`, `PIP_PROXY`,
+`PIP_CONFIG_FILE`, `PIP_CACHE_DIR`, `PIP_NO_INDEX`, `PIP_FIND_LINKS`,
+`PIP_CONSTRAINT` and `PIP_BUILD_CONSTRAINT`. Upgrades also preserve `PIP_USER`,
+and `pipx upgrade` preserves `PIPX_HOME`, `PIPX_BIN_DIR` and `PIPX_DEFAULT_PYTHON`.
+
+For `uv tool` and `uv pip`, the installer forwards `UV_INDEX`, `UV_DEFAULT_INDEX`,
+`UV_INDEX_URL`, `UV_EXTRA_INDEX_URL`, `UV_KEYRING_PROVIDER`,
+`UV_INDEX_<NAME>_USERNAME` and `UV_INDEX_<NAME>_PASSWORD`, along with
+`UV_HTTP_TIMEOUT`, `UV_HTTP_CONNECT_TIMEOUT` and `UV_HTTP_RETRIES`. Use the
+uppercase normalized index name in place of `<NAME>`. For an index named
+`company-mirror`, use `UV_INDEX_COMPANY_MIRROR_USERNAME` and
+`UV_INDEX_COMPANY_MIRROR_PASSWORD`. The installer also forwards `UV_SYSTEM_CERTS`,
+`UV_NATIVE_TLS`, `UV_CONFIG_FILE`, `UV_CACHE_DIR`, `UV_TOOL_DIR`, `UV_TOOL_BIN_DIR`,
+`UV_PYTHON`, `UV_PYTHON_INSTALL_DIR`, `UV_NO_INDEX`, `UV_FIND_LINKS` and `UV_OFFLINE`.
+
+All package-manager routes preserve `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`,
+`NO_PROXY`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `REQUESTS_CA_BUNDLE` and
+`CURL_CA_BUNDLE`. Each option takes effect when the installed package manager
+supports it.
+
+The Claude Code plugin passes the pip installer settings to its locked
+dependency installation only. Its virtual environment creation and server
+startup use separate environments, without package-index authentication.
+Set the appropriate pip trust settings before the plugin's first start.
+
+Unrelated credentials such as bench tokens and API keys are excluded from these
+child environments. Version verification and agent refresh also run without
+package-index credentials.
+
+### Installation pins and running servers
+
 An exact pin comes from the requirement the installation was created with: `uv tool install "agentic-hil==X.Y.Z"` records `==X.Y.Z`, and every later `uv tool upgrade` honours it and reports `hint: agentic-hil is pinned to ... (installed with an exact version pin)` on stderr. The Claude Code plugin's skill installs that way on purpose (it ships guidance for one release and says so), so a bench set up from the plugin is the case this refusal names. `reinstall_command` is the fix, and it carries the extras `installed_extras` found on the installation; `uv`'s own hint suggests `agentic-hil@latest`, which re-resolves the bare distribution and uninstalls whatever `[pyocd]` or `[esptool]` brought in. Stop the agent host before running it: it reinstalls the environment, which means deleting it first, and none of `uv tool install`'s forms moves the launcher on PATH out of the way the way `agentic-hil upgrade` does. Agentic HIL never runs that reinstall for you: which version a machine runs is the operator's decision, and a pin can be deliberate.
 
 **An upgrade you type is never refused because your bench is working.** The agent host starts the Agentic HIL MCP server itself, so that server runs for as long as the host does, and a working setup used to be exactly the state `agentic-hil upgrade` refused in. It does not any more. It runs the manager, and the result names every process that was started out of this installation under `restart_required_by`, with pid and image: each of them keeps the files it has mapped and goes on answering with the previous release until the host that started it restarts, which is the whole of what is left to do.

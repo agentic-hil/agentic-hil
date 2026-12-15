@@ -50,7 +50,7 @@ from conftest import read_the_release_index
 from test_plugin_route import INSTALLATION_GUIDE
 from test_server_upgrade import upgradable_config
 
-from agentic_hil import __version__, upgrade
+from agentic_hil import __version__, cli, upgrade
 from agentic_hil.cli import upgrade_installation
 from agentic_hil.humanize import render_result
 from agentic_hil.tools import AgenticHILToolService
@@ -276,6 +276,224 @@ def test_manager_and_certificate_retry_keep_trust_settings_without_inheriting_un
         raise AssertionError("The package manager received an unrelated credential on the initial attempt or certificate retry.")
     assert "PIP_CERT" not in os.environ
     assert {name: os.environ[name] for name in credentials} == credentials
+
+
+PIPX_UPGRADE = ["pipx.exe", "upgrade", "agentic-hil"]
+PIP_INDEX_SETTINGS = {
+    "PIP_INDEX_URL": "https://fixture:synthetic-primary@index.example.invalid/simple",
+    "PIP_EXTRA_INDEX_URL": "https://fixture:synthetic-extra@extra.example.invalid/simple",
+    "PIP_CLIENT_CERT": "fixture-client.pem",
+    "PIP_KEYRING_PROVIDER": "subprocess",
+    "PIP_TIMEOUT": "41",
+    "PIP_DEFAULT_TIMEOUT": "42",
+    "PIP_RETRIES": "3",
+    "PIP_RESUME_RETRIES": "4",
+}
+UV_INDEX_SETTINGS = {
+    "UV_INDEX": "fixture_1=https://uv-index.example.invalid/simple",
+    "UV_KEYRING_PROVIDER": "subprocess",
+    "UV_INDEX_FIXTURE_1_USERNAME": "fixture-uv-user",
+    "UV_INDEX_FIXTURE_1_PASSWORD": "fixture-uv-password",
+    "UV_HTTP_TIMEOUT": "43",
+    "UV_HTTP_CONNECT_TIMEOUT": "5",
+    "UV_HTTP_RETRIES": "6",
+}
+UNRELATED_INSTALL_CREDENTIALS = {
+    "AGENTIC_HIL_BENCH_TOKEN": "fixture-bench-token",
+    "OPENAI_API_KEY": "fixture-api-key",
+    "UV_INDEX__PASSWORD": "fixture-empty-index-name",
+    "UV_INDEX_FIXTURE-1_PASSWORD": "fixture-unnormalized-index-name",
+    "UV_INDEX_FIXTURE_1_TOKEN": "fixture-unrecognized-suffix",
+    "UV_INDEX_FIXTURE_1_USERNAME_BACKUP": "fixture-suffix-with-extra-text",
+}
+
+
+@pytest.mark.parametrize(
+    ("manager", "command", "message"),
+    [
+        pytest.param(
+            "pip", PIP_UPGRADE,
+            "pip must preserve its index authentication, PIP_TIMEOUT, PIP_DEFAULT_TIMEOUT, PIP_RETRIES and "
+            "PIP_RESUME_RETRIES on both attempts while excluding unrelated credentials.",
+            id="pip",
+        ),
+        pytest.param(
+            "pipx", PIPX_UPGRADE,
+            "pipx must preserve its pip index authentication, PIP_TIMEOUT, PIP_DEFAULT_TIMEOUT, PIP_RETRIES and "
+            "PIP_RESUME_RETRIES on both attempts while excluding unrelated credentials.",
+            id="pipx",
+        ),
+        pytest.param(
+            "uv", UV_TOOL_UPGRADE,
+            "uv tool must preserve named index usernames and passwords, UV_HTTP_TIMEOUT, UV_HTTP_CONNECT_TIMEOUT and "
+            "UV_HTTP_RETRIES on both attempts while excluding malformed names and unrelated credentials.",
+            id="uv-tool",
+        ),
+        pytest.param(
+            "uv", UV_PIP_UPGRADE,
+            "uv pip must preserve named index usernames and passwords, UV_HTTP_TIMEOUT, UV_HTTP_CONNECT_TIMEOUT and "
+            "UV_HTTP_RETRIES on both attempts while excluding malformed names and unrelated credentials.",
+            id="uv-pip",
+        ),
+    ],
+)
+def test_manager_environment_on_initial_attempt_and_certificate_retry(
+    manager: str, command: list[str], message: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    system_bundle = str(tmp_path / "system-ca.pem")
+    monkeypatch.setattr(upgrade, "_system_cert_bundle", lambda: system_bundle)
+    for name, value in (PIP_INDEX_SETTINGS | UV_INDEX_SETTINGS | UNRELATED_INSTALL_CREDENTIALS).items():
+        monkeypatch.setenv(name, value)
+    before = dict(os.environ)
+    if manager == "uv":
+        wanted = UV_INDEX_SETTINGS
+        excluded = PIP_INDEX_SETTINGS
+        trust_name, trust_value = "UV_SYSTEM_CERTS", "1"
+        initial_failure = UV_TRUST_FAILURE
+    else:
+        wanted = PIP_INDEX_SETTINGS
+        excluded = UV_INDEX_SETTINGS
+        trust_name, trust_value = "PIP_CERT", system_bundle
+        initial_failure = PIP_TRUST_FAILURE
+    excluded = excluded | UNRELATED_INSTALL_CREDENTIALS
+    environments: list[dict[str, str]] = []
+    answers = iter([initial_failure, MANAGER_INSTALLED])
+
+    def run(argv, *, env, **options):
+        assert argv == command
+        environments.append(dict(env))
+        return next(answers)
+
+    monkeypatch.setattr(upgrade.subprocess, "run", run)
+    completed, _, _ = upgrade._manager_run(manager, command)
+
+    assert completed.returncode == 0
+    initial, retried = environments
+    assert trust_name not in initial
+    assert retried == initial | {trust_name: trust_value}
+    assert dict(os.environ) == before
+    for env in environments:
+        if any(env.get(name) != value for name, value in wanted.items()) or excluded.keys() & env.keys():
+            raise AssertionError(message)
+
+
+def test_resolution_queries_forward_manager_settings_and_match_troubleshooting_section_14(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    supplied = PIP_INDEX_SETTINGS | UV_INDEX_SETTINGS | UNRELATED_INSTALL_CREDENTIALS
+    for name, value in supplied.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(upgrade, "_installed_extras", tuple)
+    environments: list[dict[str, str]] = []
+
+    def run(argv, *, env, **options):
+        assert "--dry-run" in argv
+        environments.append(dict(env))
+        if argv[1:3] == ["pip", "install"]:
+            return UV_PIP_WOULD_MAKE_NO_CHANGES
+        return subprocess.CompletedProcess(argv, 0, '{"install":[]}', "")
+
+    monkeypatch.setattr(upgrade.subprocess, "run", run)
+    assert upgrade._would_install_nothing("pip", PIP_UPGRADE)[0] is True
+    assert upgrade._would_install_nothing("uv", UV_PIP_UPGRADE)[0] is True
+    assert upgrade._installed_release_is_current("pipx", PIPX_UPGRADE)[0] is True
+    assert upgrade._installed_release_is_current("uv", UV_TOOL_UPGRADE)[0] is True
+    expected_settings = (PIP_INDEX_SETTINGS, UV_INDEX_SETTINGS, PIP_INDEX_SETTINGS, UV_INDEX_SETTINGS)
+    assert len(environments) == len(expected_settings)
+    settings_forwarded = all(
+        {name: env[name] for name in supplied.keys() & env.keys()} == wanted
+        for env, wanted in zip(environments, expected_settings, strict=True)
+    )
+
+    document = (REPOSITORY_ROOT / "TROUBLESHOOTING.md").read_text(encoding="utf-8")
+    heading_and_section = re.search(r"^## 14\. [^\n]*\n(.*?)(?=^## |\Z)", document, flags=re.MULTILINE | re.DOTALL)
+    section = heading_and_section[1] if heading_and_section else ""
+    pip_names = set(PIP_INDEX_SETTINGS)
+    uv_names = (UV_INDEX_SETTINGS.keys() - {"UV_INDEX_FIXTURE_1_USERNAME", "UV_INDEX_FIXTURE_1_PASSWORD"}) | {
+        "UV_INDEX_<NAME>_USERNAME", "UV_INDEX_<NAME>_PASSWORD",
+    }
+
+    blocks = section.split("\n\n")
+
+    def documents_settings(names: set[str], *managers: str) -> bool:
+        return any(
+            all(re.search(manager, block, flags=re.IGNORECASE) for manager in managers)
+            and names <= set(re.findall(r"`([A-Z_<>]+)`", block))
+            for block in blocks
+        )
+
+    def describes_boundary(*patterns: str) -> bool:
+        return any(
+            all(re.search(pattern, block, flags=re.IGNORECASE) for pattern in patterns)
+            for block in blocks
+        )
+
+    documented = (
+        documents_settings(pip_names, r"\bpip\b", r"\bpipx\b")
+        and documents_settings(uv_names, r"\buv\b")
+        and describes_boundary(
+            r"\bplugin\b",
+            r"\bpip\b",
+            r"\bdependenc(?:y|ies)\b",
+            r"\b(?:venv|virtual environment)\b",
+            r"\bserver\s+(?:startup|launch)\b",
+            r"\b(?:only|excluded?|without|neither|do not|does not)\b",
+        )
+        and describes_boundary(
+            r"\bunrelated\s+credentials\b",
+            r"\b(?:excluded?|filtered|not forwarded|not inherited|kept out)\b",
+        )
+        and describes_boundary(
+            r"\bretr(?:y|ies|ied)\b",
+            r"`UV_SYSTEM_CERTS(?:=1)?`",
+            r"`PIP_CERT`",
+            r"\bverification\b",
+        )
+    )
+    if not (settings_forwarded and documented):
+        raise AssertionError(
+            "Resolution queries must receive the supported manager settings and TROUBLESHOOTING.md section 14 must "
+            "describe the forwarding contract, credential exclusions, certificate retries and plugin installation boundaries."
+        )
+
+
+def test_version_verification_and_agent_refresh_exclude_package_index_credentials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    credentials = {
+        "PIP_INDEX_URL": PIP_INDEX_SETTINGS["PIP_INDEX_URL"],
+        "PIP_EXTRA_INDEX_URL": PIP_INDEX_SETTINGS["PIP_EXTRA_INDEX_URL"],
+        "PIP_CLIENT_CERT": PIP_INDEX_SETTINGS["PIP_CLIENT_CERT"],
+        "UV_INDEX": "fixture_1=https://fixture:synthetic-uv@index.example.invalid/simple",
+        "UV_INDEX_URL": "https://fixture:synthetic-legacy-uv@index.example.invalid/simple",
+        "UV_EXTRA_INDEX_URL": "https://fixture:synthetic-extra-uv@index.example.invalid/simple",
+        "UV_DEFAULT_INDEX": "https://fixture:synthetic-default-uv@index.example.invalid/simple",
+        "UV_INDEX_FIXTURE_1_USERNAME": UV_INDEX_SETTINGS["UV_INDEX_FIXTURE_1_USERNAME"],
+        "UV_INDEX_FIXTURE_1_PASSWORD": UV_INDEX_SETTINGS["UV_INDEX_FIXTURE_1_PASSWORD"],
+    }
+    for name, value in credentials.items():
+        monkeypatch.setenv(name, value)
+    observed: dict[str, dict[str, str]] = {}
+
+    def run(argv, *, env, **options):
+        assert argv[:3] == [sys.executable, "-m", "agentic_hil"]
+        operation = argv[3]
+        observed[operation] = dict(env)
+        if operation == "--version":
+            return subprocess.CompletedProcess(argv, 0, f"{__version__}\n", "")
+        assert operation == "agent-install"
+        return subprocess.CompletedProcess(
+            argv, 0, '{"steps":{"skill_install":{"ok":true},"mcp_config":{"ok":true}}}', "",
+        )
+
+    monkeypatch.setattr(upgrade.subprocess, "run", run)
+    agent = cli.resolve_skill_agent("opencode")
+    assert agent is not None
+    assert upgrade._loaded_version()[1] == __version__
+    assert cli._refresh_one_agent(agent, str(tmp_path))["ok"] is True
+    assert tuple(observed) == ("--version", "agent-install")
+    if any(not set(credentials.values()).isdisjoint(env.values()) for env in observed.values()):
+        raise AssertionError("Version verification and agent refresh must exclude package-index credentials.")
 
 
 # ---------------------------------------------------------------------------
