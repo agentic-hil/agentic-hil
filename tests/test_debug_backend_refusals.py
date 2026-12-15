@@ -63,6 +63,7 @@ from conftest import (
     FAKE_PYOCD,
     FAKE_STLINK,
     FAKE_STLINK_SHORT_READ,
+    MACHINE_DEVICE_LOCK_ROOT_VARIABLE,
     elf_with_symbols,
     write_config,
 )
@@ -73,7 +74,7 @@ from conftest import (
 # says why it is a placeholder and names the recording that is owed.
 from fixtures.fake_gdb import MEMORY_READ_REFUSAL as GDB_MEMORY_READ_REFUSAL
 from parameter_rows import check_parameter_rows, parameter_rows
-from support import scaled_time_bound
+from support import scaled_time_bound, set_fake_child_controls
 
 from agentic_hil.backends import gdbdebug
 from agentic_hil.backends.common import NOT_CONTACTED
@@ -81,6 +82,7 @@ from agentic_hil.backends.gdbdebug import GdbDebugSession
 from agentic_hil.backends.openocd import OpenOCDBackend
 from agentic_hil.backends.pyocd import PyOCDBackend
 from agentic_hil.backends.stlink import STLinkBackend
+from agentic_hil.childenv import TOOLCHAIN_ENV, child_environment
 from agentic_hil.config import load_config
 from agentic_hil.gdbmi import GdbMiClient, stop_result_from_line
 from agentic_hil.knowledge import ERROR_CATALOGUE, ErrorRemedy, catalogue_entry, remediation_fields
@@ -236,7 +238,7 @@ def cube_bench_image_recording(name: str) -> dict:
 
 def play_recording(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
     """Have the transcript fake replay one recorded run, byte for byte."""
-    monkeypatch.setenv("AGENTIC_HIL_FAKE_TRANSCRIPT_RECORDING", name)
+    set_fake_child_controls(monkeypatch, FAKE_TRANSCRIPT, {"AGENTIC_HIL_FAKE_TRANSCRIPT_RECORDING": name})
 
 
 def play_cube_recording(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
@@ -263,10 +265,11 @@ def play_cube_bench_image_recording(monkeypatch: pytest.MonkeyPatch, name: str) 
 
 def play_transcript(monkeypatch: pytest.MonkeyPatch, *, stdout: str = "", stderr: str = "", returncode: int = 1) -> None:
     """Have the transcript fake play a transcript the test wrote."""
-    monkeypatch.delenv("AGENTIC_HIL_FAKE_TRANSCRIPT_RECORDING", raising=False)
-    monkeypatch.setenv("AGENTIC_HIL_FAKE_TRANSCRIPT_STDOUT", stdout)
-    monkeypatch.setenv("AGENTIC_HIL_FAKE_TRANSCRIPT_STDERR", stderr)
-    monkeypatch.setenv("AGENTIC_HIL_FAKE_TRANSCRIPT_EXIT", str(returncode))
+    set_fake_child_controls(monkeypatch, FAKE_TRANSCRIPT, {
+        "AGENTIC_HIL_FAKE_TRANSCRIPT_STDOUT": stdout,
+        "AGENTIC_HIL_FAKE_TRANSCRIPT_STDERR": stderr,
+        "AGENTIC_HIL_FAKE_TRANSCRIPT_EXIT": str(returncode),
+    })
 
 
 def config_for(workspace: Path, backend_name: str, executable: Path, **kwargs):
@@ -769,7 +772,7 @@ def test_the_no_contact_claim_is_declined_only_for_the_tools_whose_command_drive
         assert backend._proves_no_contact(read_only, "probe_not_found", "[=========                     ] 18%\nST-LINK error (DEV_NO_STLINK)\n") is True, read_only
 
 
-def test_doctor_reports_the_classified_version_failure_and_exits_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_doctor_reports_the_classified_version_failure_and_exits_one(tmp_path: Path) -> None:
     """The operator's view of the same check: a document that carries the classification, and exit 1.
 
     `doctor` runs the configured debugger's version check first, so a tool that
@@ -777,12 +780,45 @@ def test_doctor_reports_the_classified_version_failure_and_exits_one(tmp_path: P
     runs, and what the operator reads must say the check failed and how, not
     that OpenOCD is available with an empty version.
     """
-    play_recording(monkeypatch, "openocd_unknown_option")
+    name = "openocd_unknown_option"
+    capture = tmp_path / "version-transcript.json"
+    wrapper = tmp_path / "recorded_openocd.py"
+    toolchain = child_environment(TOOLCHAIN_ENV)
+    fake_environment = toolchain | {"AGENTIC_HIL_FAKE_TRANSCRIPT_RECORDING": name}
+    wrapper.write_text(
+        f"""import json
+import subprocess
+import sys
+from pathlib import Path
+
+arguments = sys.argv[1:]
+replayed = subprocess.run(
+    [sys.executable, {str(FAKE_TRANSCRIPT)!r}, *arguments],
+    env={fake_environment!r},
+    capture_output=True,
+    check=False,
+)
+if arguments == ["--version"]:
+    Path({str(capture)!r}).write_text(json.dumps({{
+        "stdout": replayed.stdout.decode("utf-8"),
+        "stderr": replayed.stderr.decode("utf-8"),
+        "returncode": replayed.returncode,
+    }}), encoding="utf-8")
+sys.stdout.buffer.write(replayed.stdout)
+sys.stderr.buffer.write(replayed.stderr)
+raise SystemExit(replayed.returncode)
+""",
+        encoding="utf-8",
+    )
     # The file lives outside the workspace, as the authoritative configuration
     # must; the service tests above load it in-process and never check that.
     workspace = tmp_path / "workspace"
-    config = config_for(workspace, "openocd", FAKE_TRANSCRIPT, config_path=tmp_path / "config" / "config.yaml")
-    environment = {**os.environ, "AGENTIC_HIL_CONFIG": str(config.config_path)}
+    config = config_for(workspace, "openocd", wrapper, config_path=tmp_path / "config" / "config.yaml")
+    environment = toolchain | {
+        "AGENTIC_HIL_CONFIG": str(config.config_path),
+        "PYTHONPATH": os.environ["PYTHONPATH"],
+        MACHINE_DEVICE_LOCK_ROOT_VARIABLE: os.environ[MACHINE_DEVICE_LOCK_ROOT_VARIABLE],
+    }
 
     answered = subprocess.run([sys.executable, "-m", "agentic_hil", "doctor", "--json"], capture_output=True, text=True, cwd=str(workspace), env=environment, timeout=scaled_time_bound(120), check=False)
 
@@ -794,6 +830,11 @@ def test_doctor_reports_the_classified_version_failure_and_exits_one(tmp_path: P
     assert check["error_type"] == "debugger_error", check
     assert check["backend_error_type"] == "unknown_debugger_error", check
     assert "version" not in check, check
+    assert capture.is_file(), "doctor did not run the configured fake with --version"
+    expected = recording(name)
+    assert json.loads(capture.read_text(encoding="utf-8")) == {
+        field: expected[field] for field in ("stdout", "stderr", "returncode")
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -811,7 +852,7 @@ def test_a_missing_target_cfg_is_target_config_not_found(tmp_path: Path, monkeyp
     target script that is not there checks the wrong key, so the summary has
     to name the field.
     """
-    monkeypatch.setenv("AGENTIC_HIL_FAKE_OPENOCD_SCRIPTS", "interface/stlink.cfg")
+    set_fake_child_controls(monkeypatch, FAKE_OPENOCD_MISSING_CFG, {"AGENTIC_HIL_FAKE_OPENOCD_SCRIPTS": "interface/stlink.cfg"})
     config = config_for(tmp_path, "openocd", FAKE_OPENOCD_MISSING_CFG, target_cfg="target/does-not-exist.cfg")
 
     result = call(config, "probe_target")
@@ -826,7 +867,7 @@ def test_a_missing_target_cfg_is_target_config_not_found(tmp_path: Path, monkeyp
 
 def test_a_missing_interface_cfg_is_still_interface_config_not_found(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The neighbour: the one case the fake always produced keeps its bucket, and is never blamed on `target_cfg`."""
-    monkeypatch.setenv("AGENTIC_HIL_FAKE_OPENOCD_SCRIPTS", "target/stm32f4x.cfg")
+    set_fake_child_controls(monkeypatch, FAKE_OPENOCD_MISSING_CFG, {"AGENTIC_HIL_FAKE_OPENOCD_SCRIPTS": "target/stm32f4x.cfg"})
     config = config_for(tmp_path, "openocd", FAKE_OPENOCD_MISSING_CFG, interface_cfg="interface/does-not-exist.cfg")
 
     result = call(config, "probe_target")
@@ -1156,9 +1197,9 @@ def test_stlink_usb_comm_error_is_its_own_bucket_with_the_measured_way_out(tmp_p
     assert log["stdout"].rstrip().endswith("ST-LINK error (DEV_USB_COMM_ERR)"), log
     config = config_for(tmp_path, "stlink", FAKE_TRANSCRIPT)
     assert STLinkBackend(config)._classify_output(f"{log['stdout']}{log['stderr']}", "probe_target") == "adapter_usb_error"
-    play_transcript(monkeypatch, stdout=log["stdout"], stderr=log["stderr"], returncode=log["returncode"])
-
-    result = call(config, "probe_target")
+    with monkeypatch.context() as replay:
+        play_transcript(replay, stdout=log["stdout"], stderr=log["stderr"], returncode=log["returncode"])
+        result = call(config, "probe_target")
 
     play_transcript(monkeypatch, stdout=log["stdout"].replace("DEV_USB_COMM_ERR", "DEV_NO_SUCH_CODE"), stderr=log["stderr"], returncode=log["returncode"])
     unknown = call(config_for(tmp_path / "unknown", "stlink", FAKE_TRANSCRIPT), "probe_target")

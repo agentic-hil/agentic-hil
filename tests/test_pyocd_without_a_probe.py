@@ -28,9 +28,10 @@ from pathlib import Path
 
 import pytest
 from conftest import FAKE_GDB, elf_with_symbols, write_config
-from support import scaled_time_bound
+from support import scaled_time_bound, set_fake_child_controls
 
 from agentic_hil.backends.pyocd import PyOCDBackend
+from agentic_hil.childenv import TOOLCHAIN_ENV, child_environment
 from agentic_hil.config import load_config
 from agentic_hil.tools import AgenticHILToolService
 
@@ -105,14 +106,16 @@ def assert_refused_before_contact(result: dict, config) -> None:
     assert not blocking_record_states(config), blocking_record_states(config)
 
 
-def run_fixture(*arguments: str, timeout: float = 30.0, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([sys.executable, str(FAKE_PYOCD_NO_PROBE), *arguments], capture_output=True, text=True, timeout=scaled_time_bound(timeout), env=env, check=False)
+def run_fixture(*arguments: str, release: str | None = None, timeout: float = 30.0) -> subprocess.CompletedProcess[str]:
+    environment = child_environment(TOOLCHAIN_ENV)
+    if release is not None:
+        environment["AGENTIC_HIL_FAKE_PYOCD_RELEASE"] = release
+    return subprocess.run([sys.executable, str(FAKE_PYOCD_NO_PROBE), *arguments], capture_output=True, text=True, timeout=scaled_time_bound(timeout), env=environment, check=False)
 
 
 @pytest.fixture(params=sorted(RECORDED_COMMANDER_NO_PROBE_EXIT))
-def pyocd_release(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> str:
+def pyocd_release(request: pytest.FixtureRequest) -> str:
     """Each recorded release in turn, since an installed pyOCD may be either."""
-    monkeypatch.setenv("AGENTIC_HIL_FAKE_PYOCD_RELEASE", request.param)
     return request.param
 
 
@@ -122,19 +125,19 @@ def pyocd_release(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatc
 
 def test_the_fixture_answers_the_way_the_recorded_pyocd_did(tmp_path: Path, pyocd_release: str) -> None:
     commander_exit = RECORDED_COMMANDER_NO_PROBE_EXIT[pyocd_release]
-    commander = run_fixture("commander", "-W", "--command", "status")
+    commander = run_fixture("commander", "-W", "--command", "status", release=pyocd_release)
     assert (commander.stdout, commander.stderr, commander.returncode) == (RECORDED_NO_PROBE, "", commander_exit)
 
-    by_uid = run_fixture("commander", "-W", "--uid", "NOSUCHPROBE0001", "--command", "status")
+    by_uid = run_fixture("commander", "-W", "--uid", "NOSUCHPROBE0001", "--command", "status", release=pyocd_release)
     assert (by_uid.stdout, by_uid.stderr, by_uid.returncode) == (RECORDED_NO_PROBE_FOR_UID, "", commander_exit)
 
-    reset = run_fixture("reset", "-W")
+    reset = run_fixture("reset", "-W", release=pyocd_release)
     assert (reset.stdout, reset.stderr, reset.returncode) == (RECORDED_NO_PROBE, RECORDED_RESET_STDERR, 1)
 
-    flash = run_fixture("flash", "-W", "--no-reset", "--base-address", "0x08000000", str(tmp_path / "x.bin"))
+    flash = run_fixture("flash", "-W", "--no-reset", "--base-address", "0x08000000", str(tmp_path / "x.bin"), release=pyocd_release)
     assert (flash.stdout, flash.stderr, flash.returncode) == (RECORDED_NO_PROBE, RECORDED_FLASH_STDERR, 1)
 
-    listing = run_fixture("json", "--probes", "--no-config")
+    listing = run_fixture("json", "--probes", "--no-config", release=pyocd_release)
     assert listing.returncode == 0
     assert json.loads(listing.stdout) == {"pyocd_version": pyocd_release, "version": {"major": 1, "minor": 1}, "status": 0, "boards": []}
 
@@ -195,7 +198,9 @@ def test_the_older_no_probe_phrases_still_classify_the_same_way(tmp_path: Path) 
 
 
 @pytest.mark.parametrize(("tool", "arguments"), THE_THREE_TOOLS)
-def test_a_tool_with_no_probe_attached_refuses_promptly_instead_of_timing_out(tmp_path: Path, tool: str, arguments: dict, pyocd_release: str) -> None:
+def test_a_tool_with_no_probe_attached_refuses_promptly_instead_of_timing_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str, arguments: dict, pyocd_release: str,
+) -> None:
     """No `probe_id`, which is the field's default and what a one-probe bench is documented to use.
 
     Three things at once, because the issue measured all three going wrong
@@ -204,6 +209,7 @@ def test_a_tool_with_no_probe_attached_refuses_promptly_instead_of_timing_out(tm
     inside `timeout_s` with one pyOCD run behind it rather than a reaped child
     and two recovery resets that each waited the same time again.
     """
+    set_fake_child_controls(monkeypatch, FAKE_PYOCD_NO_PROBE, {"AGENTIC_HIL_FAKE_PYOCD_RELEASE": pyocd_release})
     config = config_for(tmp_path)
     service = AgenticHILToolService(config)
     try:
@@ -242,7 +248,10 @@ def test_a_probe_that_vanished_after_its_uid_was_resolved_is_refused_the_same_wa
     the probe, the connect cannot find it, and the second call takes the cached
     route: both have to answer with pyOCD's `--uid` sentence, at once.
     """
-    monkeypatch.setenv("AGENTIC_HIL_FAKE_PYOCD_PROBES", json.dumps(["PYOCD123"]))
+    set_fake_child_controls(monkeypatch, FAKE_PYOCD_NO_PROBE, {
+        "AGENTIC_HIL_FAKE_PYOCD_RELEASE": pyocd_release,
+        "AGENTIC_HIL_FAKE_PYOCD_PROBES": json.dumps(["PYOCD123"]),
+    })
     config = config_for(tmp_path, probe_id="PYOCD123")
     service = AgenticHILToolService(config)
     try:
@@ -282,7 +291,9 @@ def test_a_probe_that_vanished_after_its_uid_was_resolved_is_refused_the_same_wa
         ("debug_dump_symbol_ihex", {"symbol": "boot_counter", "output_path": "build/boot_counter.hex"}),
     ],
 )
-def test_a_sessionless_read_with_no_probe_attached_is_refused_the_same_way(tmp_path: Path, tool: str, arguments: dict, pyocd_release: str) -> None:
+def test_a_sessionless_read_with_no_probe_attached_is_refused_the_same_way(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str, arguments: dict, pyocd_release: str,
+) -> None:
     """The two reads the issue does not name, which share the same connection half.
 
     `debug_symbol_value` and `debug_dump_symbol_ihex` spawn one `savemem`
@@ -291,6 +302,7 @@ def test_a_sessionless_read_with_no_probe_attached_is_refused_the_same_way(tmp_p
     to. The symbol is resolved offline first, from the ELF this service is told
     it flashed, so the spawn is the first thing that can fail.
     """
+    set_fake_child_controls(monkeypatch, FAKE_PYOCD_NO_PROBE, {"AGENTIC_HIL_FAKE_PYOCD_RELEASE": pyocd_release})
     config = load_config(str(write_config(tmp_path, debugger_type="pyocd", debugger_executable=FAKE_PYOCD_NO_PROBE, target_type="stm32f446re", gdb_executable=FAKE_GDB)))
     elf_path = tmp_path / "build" / "app.elf"
     elf_path.parent.mkdir(parents=True, exist_ok=True)
@@ -331,7 +343,7 @@ def test_a_pyocd_that_hangs_despite_the_flag_is_still_a_timeout_with_cleanup(tmp
     recovery resets after it, because nothing in that run said where it
     stopped. Pinned before the change and unchanged by it.
     """
-    monkeypatch.setenv("AGENTIC_HIL_FAKE_PYOCD_HANGS_DESPITE_NO_WAIT", "1")
+    set_fake_child_controls(monkeypatch, FAKE_PYOCD_NO_PROBE, {"AGENTIC_HIL_FAKE_PYOCD_HANGS_DESPITE_NO_WAIT": "1"})
     config = config_for(tmp_path, timeout_s=2)
     service = AgenticHILToolService(config)
     try:
@@ -353,13 +365,14 @@ def test_a_pyocd_that_hangs_despite_the_flag_is_still_a_timeout_with_cleanup(tmp
     assert len(written_logs(config)) == 3, [path.name for path in written_logs(config)]
 
 
-def test_probe_enumeration_is_spawned_exactly_as_before(tmp_path: Path) -> None:
+def test_probe_enumeration_is_spawned_exactly_as_before(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The neighbour: `pyocd json --probes --no-config` connects to nothing and gets no flag.
 
     The fixture refuses any other argument list on `json`, the way the suite's
     other pyOCD fakes do, so a `-W` that leaked into the enumeration would turn
     this listing into `probe_discovery_failed`.
     """
+    set_fake_child_controls(monkeypatch, FAKE_PYOCD_NO_PROBE, {})
     config = config_for(tmp_path)
     service = AgenticHILToolService(config)
     try:

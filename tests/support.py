@@ -101,6 +101,26 @@ def scaled_time_bound(base: float) -> float:
     return float(base) * factor
 
 
+def set_fake_child_controls(monkeypatch: pytest.MonkeyPatch, executable: Path, controls: dict[str, str]) -> None:
+    """Supply replay settings to one fake without changing the test's environment."""
+    from agentic_hil.backends import common, gdbdebug
+    from agentic_hil.childenv import TOOLCHAIN_ENV, child_environment
+
+    prefix = common.invocation(str(executable))
+
+    def with_controls(spawn):
+        def launch(command, **options):
+            if command[:len(prefix)] == prefix:
+                env = options.get("env")
+                options["env"] = (child_environment(TOOLCHAIN_ENV) if env is None else env) | controls
+            return spawn(command, **options)
+
+        return launch
+
+    monkeypatch.setattr(common, "spawn_managed_process", with_controls(common.spawn_managed_process))
+    monkeypatch.setattr(gdbdebug, "spawn_managed_process", with_controls(gdbdebug.spawn_managed_process))
+
+
 def publish_atomically(path: str, text: str) -> None:
     """Give ``path`` its whole value in one step, so no reader ever sees it empty.
 

@@ -20,11 +20,16 @@ from __future__ import annotations
 import ast
 import hashlib
 import json
+import os
 import re
+from pathlib import Path
 
 import pytest
 import test_debug_backend_refusals as refusals
+import test_openocd_0_11_probe_selection as probe_selection
 
+from agentic_hil.backends import common, gdbdebug
+from agentic_hil.childenv import TOOLCHAIN_ENV, child_environment
 from agentic_hil.knowledge import catalogue_entry
 
 KNOWLEDGE = refusals.ROOT.parent / "src" / "agentic_hil" / "knowledge.py"
@@ -43,6 +48,74 @@ LEGACY_PATH_LIMITS = (
     re.compile(re.escape("File size < 32KB legacy verify will be used")),
     re.compile(r"legacy verify path\b[^.]*?\b(?:files|images) (?:under|below|smaller than) 32 ?KB\b", re.IGNORECASE),
 )
+
+
+def test_replay_scopes_openocd_controls_to_the_recorded_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    credential = "synthetic-openocd-bench-token"
+    monkeypatch.setenv("AGENTIC_HIL_BENCH_TOKEN", credential)
+    monkeypatch.setenv("AGENTIC_HIL_FAKE_OPENOCD_CALL", "ambient-recording")
+    default_env = child_environment(TOOLCHAIN_ENV)
+    explicit_env = default_env | {"OPENOCD_SCRIPTS": str(tmp_path)}
+    restricted = explicit_env.copy()
+    before = dict(os.environ)
+    launched = []
+
+    def observe(command, *, env=None, **options):
+        launched.append((command, dict(os.environ if env is None else env)))
+
+    monkeypatch.setattr(common, "spawn_managed_process", observe)
+    log = probe_selection.replay(monkeypatch, tmp_path, adapter_driver="adapter_driver_hla")
+    recorded = [*common.invocation(str(probe_selection.FAKE_RECORDED)), "--version"]
+    unrelated = [*common.invocation(str(refusals.FAKE_TRANSCRIPT)), "--version"]
+    common.spawn_managed_process(recorded, env=restricted)
+    common.spawn_managed_process(recorded)
+    common.spawn_managed_process(unrelated, env=restricted)
+
+    controls = {
+        "AGENTIC_HIL_FAKE_OPENOCD_VERSION": "version",
+        "AGENTIC_HIL_FAKE_OPENOCD_ADAPTER_DRIVER": "adapter_driver_hla",
+        "AGENTIC_HIL_FAKE_OPENOCD_ARGV_LOG": str(log),
+    }
+    expected = [
+        (recorded, explicit_env | controls),
+        (recorded, default_env | controls),
+        (unrelated, explicit_env),
+    ]
+    leaked = any(credential in env.values() or "AGENTIC_HIL_FAKE_OPENOCD_CALL" in env for _, env in launched)
+    if leaked or launched != expected or restricted != explicit_env or dict(os.environ) != before:
+        raise AssertionError(
+            "OpenOCD replay must preserve the restricted environment and deliver controls only to the recorded executable without exposing credentials or changing the parent."
+        )
+
+
+def test_play_recording_scopes_the_named_transcript_to_the_debug_server(monkeypatch: pytest.MonkeyPatch) -> None:
+    credential = "synthetic-debug-server-api-key"
+    monkeypatch.setenv("OPENAI_API_KEY", credential)
+    monkeypatch.setenv("AGENTIC_HIL_FAKE_TRANSCRIPT_STDERR", "ambient transcript")
+    before = dict(os.environ)
+    restricted = child_environment(TOOLCHAIN_ENV)
+    launched = []
+
+    def observe(command, *, env=None, **options):
+        launched.append((command, dict(os.environ if env is None else env)))
+
+    monkeypatch.setattr(gdbdebug, "spawn_managed_process", observe)
+    name = "openocd_server_stlink_no_probe"
+    refusals.play_recording(monkeypatch, name)
+    transcript = common.invocation(str(refusals.FAKE_TRANSCRIPT))
+    unrelated = common.invocation(str(probe_selection.FAKE_RECORDED))
+    gdbdebug.spawn_managed_process(transcript)
+    gdbdebug.spawn_managed_process(unrelated, env=restricted)
+
+    expected = [
+        (transcript, restricted | {"AGENTIC_HIL_FAKE_TRANSCRIPT_RECORDING": name}),
+        (unrelated, restricted),
+    ]
+    leaked = any(credential in env.values() or "AGENTIC_HIL_FAKE_TRANSCRIPT_STDERR" in env for _, env in launched)
+    if leaked or launched != expected or dict(os.environ) != before:
+        raise AssertionError(
+            "Debug server replay must deliver the recording only to the transcript executable without exposing credentials or changing the parent."
+        )
 
 
 def cube_verify_line_shapes(address: str, read: str, expected: str) -> list[re.Pattern[str]]:
