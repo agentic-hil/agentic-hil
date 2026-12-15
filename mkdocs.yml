@@ -13,6 +13,7 @@ nav:
       - Flash and reset: use-cases/flash-and-reset.md
       - UART and CAN feedback: use-cases/uart-and-can.md
       - Plans without a board: use-cases/check-plan.md
+      - Measured upstream changes: use-cases/upstream-changes.md
   - Configuration: configuration.md
   - Bench power supplies: power-supplies.md
   - MCP hosts: mcp-hosts.md
