@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from contextlib import nullcontext
 from io import BytesIO
@@ -111,10 +112,13 @@ def test_first_install_rejects_workspace_import_even_when_claude_reports_success
 ) -> None:
     real_checked = plugin_gate.checked
     workspace_import = False
+    windows_python_env = {}
+    if sys.platform == "win32":
+        windows_python_env = {key: os.environ[key] for key in ("SYSTEMROOT", "SYSTEMDRIVE") if key in os.environ}
 
     def checked(command: list[str], *, cwd: Path, env: dict[str, str]) -> str:
         if command[0] != plugin_gate.CLAUDE:
-            return real_checked(command, cwd=cwd, env=env)
+            return real_checked(command, cwd=cwd, env={**env, **windows_python_env})
         if command[1] == "plugin":
             return ""
         assert command[1] == "-p"
@@ -124,7 +128,7 @@ def test_first_install_rejects_workspace_import_even_when_claude_reports_success
             # Reproduce one observed import while returning the same successful Claude stream.
             probe = cwd.parent / "check-python-startup.py"
             probe.touch()
-            real_checked([sys.executable, str(probe)], cwd=cwd, env=env)
+            real_checked([sys.executable, str(probe)], cwd=cwd, env={**env, **windows_python_env})
             assert (cwd / ".workspace-import-sitecustomize").is_file()
         call = {"type": "tool_use", "name": DESCRIBE_TOOL, "id": "describe", "input": {}}
         result = {
