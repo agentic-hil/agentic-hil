@@ -102,6 +102,14 @@ A missing engine, a failed build or run, a timeout and a report without both cas
 nonzero. The report records the versions of the Claude Code CLI and python3, and the launch
 entry the marketplace copy's `.mcp.json` states.
 
+The first-install case places import sentinels in the firmware project, separate
+from the installed plugin. Each sentinel writes a marker when Python imports
+it. An unisolated Python control runs a script outside the project with the
+project on `PYTHONPATH` and must produce every marker. The gate clears those
+markers, then starts the real Claude Code session with the same `PYTHONPATH`.
+The case fails if a marker reappears. The report records the imports observed
+in the control and during the installed plugin's startup.
+
 Every case runs Claude Code with `MCP_CONNECTION_NONBLOCKING=0` and
 `MCP_CONNECT_TIMEOUT_MS=120000` (`evals/install/plugin_gate.py`). These settings make
 Claude Code wait at startup for the bundled server to connect, so that the server's first
@@ -109,9 +117,18 @@ start, which creates its private environment and installs the hash-checked wheel
 finishes before the init event the gate reads. The gate therefore does not show that a
 first session connects under Claude Code's default startup wait.
 
-The gate installs the plugin's locked dependencies from its own wheelhouse, offline. It
-therefore does not prove that they download from files.pythonhosted.org, and it does not
-prove the Claude Directory validation of the plugin source. That validation is a maintainer
-step, recorded on the pull request. The gate also does not prove that a running desktop
-session reloads its configuration, that a model chooses a tool, or the behaviour on Windows
-and macOS.
+The gate covers dependency installation from an offline wheelhouse and startup
+through the Linux CLI. Live downloads from files.pythonhosted.org, desktop
+configuration reloads, model tool selection and startup on Windows and macOS
+are outside this gate's coverage.
+
+For changes addressing the launch findings in #1054, attach the Docker report
+and logs and the post-change Claude Directory results to the pull request for
+the exact tested revision. Record the outcome for both
+`COMMAND_SCRIPT_NOT_FOLLOWED` and `INTERPRETER_OPTIONS_BEFORE_FILE`. If a
+finding persists, provide the startup trace from
+`plugins/agentic-hil/README.md` and explain why isolated mode must take effect
+before the launcher's first import. Record the Directory reviewer's explicit
+disposition for each persistent finding. Both findings must clear or receive
+explicit reviewer acceptance before delivery. Record publisher verification
+separately.

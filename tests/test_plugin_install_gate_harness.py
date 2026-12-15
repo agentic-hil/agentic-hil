@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
+import sys
+from contextlib import nullcontext
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -102,6 +105,91 @@ def test_report_rejects_missing_case_failed_case_and_missing_prerequisite() -> N
         plugin_gate.validate_report({**report, "cases": [cases[0], {**cases[1], "status": "failed"}]})
     with pytest.raises(AssertionError, match="a prerequisite version is missing"):
         plugin_gate.validate_report({**report, "prerequisites": {"claude": "Claude Code"}})
+
+
+def test_first_install_rejects_workspace_import_even_when_claude_reports_success(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    real_checked = plugin_gate.checked
+    workspace_import = False
+    windows_python_env = {}
+    if sys.platform == "win32":
+        windows_python_env = {key: os.environ[key] for key in ("SYSTEMROOT", "SYSTEMDRIVE") if key in os.environ}
+
+    def checked(command: list[str], *, cwd: Path, env: dict[str, str]) -> str:
+        if command[0] != plugin_gate.CLAUDE:
+            return real_checked(command, cwd=cwd, env={**env, **windows_python_env})
+        if command[1] == "plugin":
+            return ""
+        assert command[1] == "-p"
+        assert env["PYTHONPATH"] == str(cwd)
+        assert not list(cwd.glob(".workspace-import-*"))
+        if workspace_import:
+            # Reproduce one observed import while returning the same successful Claude stream.
+            probe = cwd.parent / "check-python-startup.py"
+            probe.touch()
+            real_checked([sys.executable, str(probe)], cwd=cwd, env={**env, **windows_python_env})
+            assert (cwd / ".workspace-import-sitecustomize").is_file()
+        call = {"type": "tool_use", "name": DESCRIBE_TOOL, "id": "describe", "input": {}}
+        result = {
+            "type": "tool_result",
+            "tool_use_id": call["id"],
+            "content": json.dumps({"workspace_root": str(cwd.resolve()), "error_type": "config_file_not_found"}),
+        }
+        events = [
+            {
+                "type": "system",
+                "subtype": "init",
+                "mcp_servers": [{"name": plugin_gate.PLUGIN_SERVER, "status": "connected"}],
+                "tools": [plugin_gate.PLUGIN_TOOL_PREFIX + name for name in plugin_gate.expected_tools()],
+            },
+            {"type": "assistant", "message": {"content": [call]}},
+            {"type": "user", "message": {"content": [result]}},
+        ]
+        return "\n".join(map(json.dumps, events))
+
+    monkeypatch.setattr(plugin_gate.Case, "assert_clean_start", lambda _case, _env: None)
+    monkeypatch.setattr(plugin_gate, "Endpoint", lambda _tool: nullcontext("http://127.0.0.1:1"))
+    monkeypatch.setattr(plugin_gate, "checked", checked)
+    monkeypatch.setattr(plugin_gate, "CASE_ROOT", tmp_path / "isolated")
+    report = plugin_gate.first_install()
+    assert report["workspace_import_isolation"] == {
+        "unisolated_imports_observed": ["sitecustomize", "hashlib", "agentic_hil", "yaml"],
+        "plugin_imports_observed": [],
+    }
+
+    workspace_import = True
+    monkeypatch.setattr(plugin_gate, "CASE_ROOT", tmp_path / "workspace-import")
+    with pytest.raises(AssertionError, match=r"plugin startup imported workspace modules: \['sitecustomize'\]"):
+        plugin_gate.first_install()
+
+
+def test_plugin_gate_documents_workspace_import_control_and_directory_limits() -> None:
+    path = Path(__file__).resolve().parents[1] / "evals" / "install" / "REGISTRATION_GATES.md"
+    _, _, section = path.read_text(encoding="utf-8").partition("## Plugin install gate\n")
+    words = " ".join(section.split("\n## ", 1)[0].replace("`", "").lower().split())
+    required = (
+        ("unisolated", "without -i", "without isolated mode"),
+        ("control",),
+        ("firmware project",),
+        ("sentinel",),
+        ("pythonpath",),
+        ("first install", "first-install"),
+        ("report",),
+        ("command_script_not_followed",),
+        ("interpreter_options_before_file",),
+        ("tested revision", "tested commit", "exact revision"),
+        ("directory",),
+        ("reviewer",),
+        ("disposition", "explicit acceptance", "reviewer outcome"),
+        ("publisher verification",),
+    )
+    if not all(any(phrase in words for phrase in alternatives) for alternatives in required):
+        raise AssertionError(
+            "The plugin gate documentation must describe the unisolated import control, workspace sentinels on PYTHONPATH, "
+            "first-install isolation evidence and the separate Directory results and reviewer dispositions required for both "
+            "launch findings at the tested revision."
+        )
 
 
 def test_release_contract_rejects_unpinned_plugin_launch(tmp_path: Path) -> None:

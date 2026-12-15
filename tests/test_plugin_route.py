@@ -814,6 +814,35 @@ def test_the_plugin_readme_states_what_the_first_start_needs_and_downloads() -> 
     _check_plugin_readme_first_start(PLUGIN_README.read_text(encoding="utf-8"))
 
 
+def test_plugin_readme_traces_isolated_startup_for_directory_review() -> None:
+    """The shipped README explains the startup path a Directory reviewer can inspect."""
+    document = PLUGIN_README.read_text(encoding="utf-8")
+    section = " ".join(_section(document, FIRST_START_HEADING).replace("`", "").lower().split())
+    required = (
+        (".mcp.json",),
+        ("server/launch.py",),
+        ("before imports", "before the first import", "before any import", "before importing"),
+        ("isolated mode", "isolated python"),
+        ("sys.path", "import path"),
+        ("server/agentic_hil/cli.py",),
+        ("server/requirements.txt",),
+        ("sha-256",),
+        ("virtual environment",),
+        ("reuse",),
+        ("re-enters", "re-entry", "starts the server", "launches the server"),
+        ("working directory",),
+        ("firmware project", "firmware workspace"),
+        ("posix",),
+        ("execve", "replaces the launcher", "replaces its own process"),
+        ("sigterm",),
+    )
+    if not all(any(phrase in section for phrase in alternatives) for alternatives in required):
+        raise AssertionError(
+            "The plugin README must trace isolated Python startup before imports, the bundled server path, locked first "
+            "installation and reuse, isolated server re-entry, firmware workspace binding and POSIX process replacement."
+        )
+
+
 @pytest.mark.parametrize(
     ("prerequisite", "replacement"),
     [
