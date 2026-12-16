@@ -586,13 +586,13 @@ class UartReadBuffer:
             encoding = resolved_encoding or self.encoding
         return matched_span_bytes(raw, encoding, span), encoding
 
-    def utf16_tail_text(self) -> str | None:
-        """Render a UTF-16 failure tail before discarding the comparison buffer."""
+    def utf16_or_utf32_tail_text(self) -> str | None:
+        """Render a UTF-16 or UTF-32 failure tail using the stream's byte order."""
         try:
             encoding = codecs.lookup(self.encoding).name
         except LookupError:
             return None
-        if encoding not in ("utf-16", "utf-16-le", "utf-16-be"):
+        if encoding not in ("utf-16", "utf-16-le", "utf-16-be", "utf-32", "utf-32-le", "utf-32-be"):
             return None
 
         decoder = self._decoder()
@@ -2528,8 +2528,8 @@ class UartRunner(SessionDevice):
         if retain_unread:
             self._uart_unread = None
         received_bytes = len(received.raw)
-        # The comparator can consume the whole BOM when its trim would leave
-        # the second byte inside the report's wire suffix.
+        # The comparator can consume the whole BOM even when some of its bytes
+        # belong in the report's wire suffix.
         wire_tail = bytes(received.raw[-UART_EXPECT_TAIL_BYTES:])
         reads = 0
         inspect_retained = bool(received.raw or received.pending_text)
@@ -2576,7 +2576,7 @@ class UartRunner(SessionDevice):
                     self._uart_unread = binding, received
                 return UartReadOutcome(True, reads, received_bytes, tail, received.encoding)
             if expired:
-                tail_text = received.utf16_tail_text()
+                tail_text = received.utf16_or_utf32_tail_text()
                 tail = wire_tail if tail_text is not None else bytes(received.raw[-UART_EXPECT_TAIL_BYTES:])
                 return UartReadOutcome(False, reads, received_bytes, tail, received.encoding, tail_text=tail_text)
             received.trim(window, retain_unread=retain_unread)
