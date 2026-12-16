@@ -693,6 +693,119 @@ def _normalised_paragraphs(section: str) -> list[str]:
     return [" ".join(block.split()).lower() for block in section.split("\n\n")]
 
 
+FIRST_START_DEFAULT_TIMEOUT = r"\b30(?:\s*|-)(?:seconds?|s)\b"
+FIRST_START_TIMEOUT_RISK = r"\bslower\b.*\b(?:can|may|could)\b.*\b(?:time out|exceed|outlast)\b"
+
+
+def test_plugin_readme_records_clean_first_start_measurements() -> None:
+    section = _section(PLUGIN_README.read_text(encoding="utf-8"), FIRST_START_HEADING).replace("`", "").lower()
+    paragraphs = _normalised_paragraphs(section)
+    record = " ".join(paragraphs)
+    conditions = (
+        "2026-12-13", "jarvisserver", "linux", "x86_64", "python 3.12",
+        "claude code 2.1.337", "6a810d80", "marketplace", "home broadband",
+        "fresh temporary home", "pypi.org",
+    )
+    row_pattern = re.compile(
+        r"\s*\|?\s*(?:start\s+)?([123])\s*\|\s*(\d+\.\d+)\s*(?:s|seconds?)\s*\|"
+        r"\s*(\d+)\s*ms\s*\|\s*connected\s*\|?\s*"
+    )
+    observations = {
+        row.groups()
+        for line in section.splitlines()
+        if (row := row_pattern.fullmatch(line))
+    }
+    clean_defaults = all(re.search(pattern, record) for pattern in (
+        r"\bmcp_timeout\s+(?:was\s+)?(?:left\s+)?unset\b|\bunset\s+mcp_timeout\b",
+        r"\b(?:no|without)\s+(?:a\s+)?(?:existing\s+)?pip cache\b",
+        r"\b(?:no|without)\s+(?:pip cache\s+(?:or|and)\s+)?(?:an?\s+)?(?:existing\s+)?(?:server\s+)?environments?\b",
+    ))
+    explains_observation = any(
+        "claude mcp list" in paragraph
+        and "/mcp" in paragraph
+        and "same" in paragraph
+        and "timeout" in paragraph
+        and re.search(r"\b(?:login|log(?:ged)?[ -]in|authenticat\w*)\b", paragraph)
+        for paragraph in paragraphs
+    )
+    explains_logged_timing = any(
+        "jsonl" in paragraph and "connection" in paragraph and "install" in paragraph
+        for paragraph in paragraphs
+    )
+    records_install_outcome = any(
+        all(term in paragraph for term in ("11 wheels", "files.pythonhosted.org", "28 mb", "server-412aa119650a4a29-py312"))
+        and re.search(r"\b(?:left|existed|remained)\b", paragraph)
+        for paragraph in paragraphs
+    )
+    compares_to_default = any(
+        "default" in paragraph
+        and re.search(FIRST_START_DEFAULT_TIMEOUT, paragraph)
+        and re.search(r"\b(?:within|under|below)\b", paragraph)
+        for paragraph in paragraphs
+    )
+    if not (
+        all(term in record for term in conditions)
+        and clean_defaults
+        and explains_observation
+        and explains_logged_timing
+        and records_install_outcome
+        and observations == {("1", "6.8", "6321"), ("2", "6.9", "6443"), ("3", "6.8", "6411")}
+        and compares_to_default
+        and any(re.search(FIRST_START_TIMEOUT_RISK, paragraph) for paragraph in paragraphs)
+    ):
+        raise AssertionError(
+            "The plugin README must pair each clean PyPI first start with its CLI elapsed time, logged connection time "
+            "and Connected status, and record the conditions, downloads, resulting environment and limits of the "
+            "30-second comparison."
+        )
+
+
+def test_plugin_readme_explains_forced_timeout_and_recovery() -> None:
+    section = _section(PLUGIN_README.read_text(encoding="utf-8"), FIRST_START_HEADING).replace("`", "")
+    paragraphs = _normalised_paragraphs(section)
+    forced_failure = any(
+        re.search(r"\bmcp_timeout\s*=\s*1500\b", paragraph)
+        and "failed to connect" in paragraph
+        and ".partial-<pid>" in paragraph
+        and re.search(r"\b(?:left|leaving)\b", paragraph)
+        for paragraph in paragraphs
+    )
+    retry = _one_paragraph_routes_the_cause(
+        section, "connection timed out", ("restart", "claude code", "/mcp", PLUGIN_SERVER_NAME, "connected"), ()
+    )
+    explains_partial_cleanup = any(
+        "partial" in paragraph
+        and ("next start" in paragraph or "restart" in paragraph)
+        and re.search(r"\b(?:remov\w*|clean\w*)\b", paragraph)
+        and re.search(r"\b(?:rebuild\w*|recreat\w*|(?:build|install)\w*\b[^.!?]*\bagain)\b", paragraph)
+        for paragraph in paragraphs
+    )
+    if not (forced_failure and retry and explains_partial_cleanup):
+        raise AssertionError(
+            "The plugin README must distinguish the forced 1500 ms connection failure and abandoned partial environment "
+            "from a pending start, explain cleanup and rebuilding, and direct the user to restart Claude Code and check "
+            "/mcp for the connected plugin."
+        )
+
+
+def test_plugin_skill_summarizes_first_start_timings_and_timeout_risk() -> None:
+    section = _section(PLUGIN_SKILL.read_text(encoding="utf-8"), PLUGIN_SERVER_HEADING)
+    paragraphs = _normalised_paragraphs(section)
+    compares_measured_starts = any(
+        re.search(r"\b(?:three|3)\b[^.!?]*\bclean\b[^.!?]*\bstarts\b", paragraph)
+        and re.search(r"\bconnected\b[^.!?]*\b6\.4\s*(?:seconds?|s)\b", paragraph)
+        and "default" in paragraph
+        and re.search(FIRST_START_DEFAULT_TIMEOUT, paragraph)
+        and re.search(r"\b(?:within|under|below)\b", paragraph)
+        for paragraph in paragraphs
+    )
+    if not (compares_measured_starts and any(re.search(FIRST_START_TIMEOUT_RISK, paragraph) for paragraph in paragraphs)):
+        raise AssertionError(
+            "The plugin skill must say that three measured clean starts connected in about 6.4 seconds within the "
+            "30-second default and that slower machines or connections can still time out."
+        )
+
+
 def _one_paragraph_routes_the_cause(
     section: str, signature: str, required: tuple[str, ...], forbidden: tuple[str, ...]
 ) -> bool:

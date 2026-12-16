@@ -458,6 +458,9 @@ above runs `claude mcp get agentic-hil`, which does not list a plugin server, so
 `plugin:agentic-hil:agentic-hil` among the session's MCP servers before you decide that
 the server is missing.
 
+Three measured clean starts against PyPI connected in about 6.4 seconds, within Claude Code's
+30-second default MCP connection timeout. Slower machines or connections can still time out.
+
 In the first session the server can be listed as pending. That means the launcher is still
 creating its environment and installing the dependencies, so the server is installing, not
 broken and not missing. For this case, do not apply the checks of "Reach the tools through
