@@ -8,7 +8,26 @@ you can check every result and repeat the runs on your own board.
 
 In each case, coding agents wrote the patch, the test firmware and the
 analysis, and Agentic HIL flashed the board, reset it and recorded its serial
-output. The pull request text says so and links the report.
+output. The pull request text says so and links the report or carries the
+test plan and the run logs itself.
+
+## Zephyr: the STM32 SPI driver releases the power lock after an asynchronous transfer
+
+- Merged: [zephyrproject-rtos/zephyr#129327](https://github.com/zephyrproject-rtos/zephyr/pull/129327)
+  on 2026-12-16, closing
+  [zephyrproject-rtos/zephyr#129226](https://github.com/zephyrproject-rtos/zephyr/issues/129226).
+- Change: the STM32 SPI driver releases the power management policy lock when
+  an asynchronous transfer ends. Before, the lock stayed held and kept the
+  chip out of STOP mode until a later synchronous transfer on the same bus.
+- Board: NUCLEO-F446RE, SPI1 as an interrupt-driven controller, no added
+  wiring.
+- Measured: eight asynchronous transfers per run, three runs per image. On
+  `main` the lock was still held after all eight and the chip did not enter
+  STOP in the following 250 ms sleep. With the change the lock was free after
+  each transfer and the chip entered STOP. The same runs were repeated with
+  device runtime power management.
+- Report: in the pull request text, with the firmware source, the test plans
+  and the console output.
 
 ## Embassy: independent main and complementary PWM outputs
 

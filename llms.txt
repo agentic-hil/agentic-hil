@@ -19,7 +19,7 @@ Every hardware action is validated against one authoritative configuration file 
 - [docs/use-cases/flash-and-reset.md](https://github.com/agentic-hil/agentic-hil/blob/master/docs/use-cases/flash-and-reset.md): letting a coding agent flash and reset a board behind a debug probe without handing it a debugger shell, with what the operator grants, two recorded runs and their limits.
 - [docs/use-cases/uart-and-can.md](https://github.com/agentic-hil/agentic-hil/blob/master/docs/use-cases/uart-and-can.md): sending a board commands over its serial line or CAN bus and judging its answer against a stated claim, with a failing run and its fix, and how a CAN bus is held to listen-only.
 - [docs/use-cases/check-plan.md](https://github.com/agentic-hil/agentic-hil/blob/master/docs/use-cases/check-plan.md): checking hardware test plans in CI without a board, what a green run of that check proves, and what only the board shows.
-- [docs/use-cases/upstream-changes.md](https://github.com/agentic-hil/agentic-hil/blob/master/docs/use-cases/upstream-changes.md): changes to open-source firmware projects (Embassy) that were measured on a NUCLEO-F446RE with Agentic HIL and merged by the projects' maintainers, each with the merged pull request and the report holding firmware, test plans and run logs.
+- [docs/use-cases/upstream-changes.md](https://github.com/agentic-hil/agentic-hil/blob/master/docs/use-cases/upstream-changes.md): changes to open-source firmware projects (Embassy, Zephyr) that were measured on a NUCLEO-F446RE with Agentic HIL and merged by the projects' maintainers, each with the merged pull request and the report or pull request text holding firmware, test plans and run logs.
 
 ## Reference
 
