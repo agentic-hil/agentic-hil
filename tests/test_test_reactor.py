@@ -3509,6 +3509,18 @@ def _opposite_endian_utf16(text: str) -> bytes:
 
 
 @pytest.fixture
+def non_native_utf32_stream() -> tuple[bytes, str]:
+    tail_text = "Ω" + "x" * 125 + "βγ"
+    # The BOM and the first character leave the 512-byte tail together.
+    payload = "!" + tail_text
+    if sys.byteorder == "little":
+        stream = codecs.BOM_UTF32_BE + payload.encode("utf-32-be")
+    else:
+        stream = codecs.BOM_UTF32_LE + payload.encode("utf-32-le")
+    return stream, tail_text
+
+
+@pytest.fixture
 def uart_timeout_clock(monkeypatch: pytest.MonkeyPatch) -> None:
     # Scripted reads return immediately. Let idle polling advance the deadline
     # so the first read is trimmed before the timeout, even on a slow host.
@@ -3551,6 +3563,35 @@ steps:
     assert tail["hex"] == stream[-512:].hex()
     if tail["text"] != tail_text + "\ufffd":
         raise AssertionError("uart_expect timeout lost UTF-16 alignment or byte order in the retained wire tail")
+
+
+@pytest.mark.usefixtures("uart_timeout_clock")
+def test_uart_expect_timeout_preserves_non_native_utf32_tail_after_bom_trim(
+    tmp_path: Path, non_native_utf32_stream: tuple[bytes, str],
+) -> None:
+    config = uart_config(tmp_path)
+    plan_path = write_test_config(
+        tmp_path,
+        """version: 2
+steps:
+  - {port_id: dut_uart, action: uart_open}
+  - {port_id: dut_uart, action: uart_expect, text: READY, timeout_s: 0.1}
+""",
+    )
+    stream, tail_text = non_native_utf32_stream
+    service = RecordingService(uart_reads=[stream], uart_encoding="utf-32")
+
+    result = TestReactor(config, service).run(load_test_config(str(plan_path), str(tmp_path)))  # type: ignore[arg-type]
+
+    assert result["ok"] is False
+    failed = result["steps"][1]["result"]
+    assert failed["error_type"] == "uart_expect_timeout"
+    tail = failed["received_tail"]
+    assert tail["hex"] == stream[-512:].hex()
+    if tail["text"] != tail_text:
+        raise AssertionError(
+            "uart_expect_timeout received_tail.text did not preserve the final 128 non-native UTF-32 characters after the BOM left the 512-byte tail"
+        )
 
 
 def test_uart_expect_reports_a_failed_read_as_the_read_refused_it(tmp_path: Path) -> None:
@@ -4822,6 +4863,35 @@ steps:
     hex_preserved = tail["hex"] == stream[-512:].hex()
     if not (text_preserved and hex_preserved):
         raise AssertionError("uart_read comparator failure did not preserve the UTF-16 text and exact wire tail after a split BOM")
+
+
+@pytest.mark.usefixtures("uart_timeout_clock")
+def test_uart_read_unmet_comparator_preserves_non_native_utf32_tail_after_bom_trim(
+    tmp_path: Path, non_native_utf32_stream: tuple[bytes, str],
+) -> None:
+    config = uart_config(tmp_path)
+    plan_path = write_test_config(
+        tmp_path,
+        """version: 3
+steps:
+  - {device: dut_uart, action: uart_open}
+  - {device: dut_uart, action: uart_read, comparator: {pattern: READY}, timeout_s: 0.1}
+""",
+    )
+    stream, tail_text = non_native_utf32_stream
+    service = RecordingService(uart_reads=[stream], uart_encoding="utf-32")
+
+    result = TestReactor(config, service).run(load_test_config(str(plan_path), str(tmp_path)))  # type: ignore[arg-type]
+
+    assert result["ok"] is False
+    failed = result["steps"][1]["result"]
+    assert failed["error_type"] == "comparator_unmet"
+    tail = failed["received_tail"]
+    assert tail["hex"] == stream[-512:].hex()
+    if tail["text"] != tail_text:
+        raise AssertionError(
+            "comparator_unmet received_tail.text did not preserve the final 128 non-native UTF-32 characters after the BOM left the 512-byte tail"
+        )
 
 
 def test_a_match_longer_than_the_cap_is_bounded_and_says_so(tmp_path: Path) -> None:
