@@ -48,7 +48,40 @@ child process and returns its exit status.
 
 By default Claude Code starts the session without waiting for the server. So in the first session the server can be listed as pending while the first start creates the environment and installs the dependencies, and its hardware tools are not available yet. To check that it has connected, run `/mcp` in Claude Code. Once `plugin:agentic-hil:agentic-hil` shows as connected, its tools are available.
 
+If the plugin shows as failed, run `claude mcp list` in a trusted project folder to see the reason.
+If it reports `connection timed out` on the first start, restart Claude Code and check `/mcp` for
+`plugin:agentic-hil:agentic-hil` to show as connected. On the next start the launcher tries to remove
+partial directories left by ended launcher processes and rebuilds the environment if the
+installation was interrupted.
+
 If you also have Agentic HIL registered for your user account, the plugin's server stands down and that registration serves the tools. The plugin's server looks for that registration where Claude Code keeps it: in `.claude.json` in the directory `CLAUDE_CONFIG_DIR` names, or in `~/.claude.json` in your home directory when that variable is not set. If the registered `agentic-hil` command no longer exists, for example after you removed that installation, the plugin's server answers instead.
+
+### Measured first starts
+
+On 2026-12-13, three clean first starts ran on jarvisserver (Linux x86_64, Python 3.12,
+Claude Code 2.1.337) over home broadband. The plugin came from this repository's marketplace at
+revision `6a810d80`. Each run used a fresh temporary `HOME` with no pip cache or existing server
+environment, the real PyPI index at pypi.org, and Claude Code's default settings with `MCP_TIMEOUT`
+unset. See the [measurement record in issue #1044](https://github.com/agentic-hil/agentic-hil/issues/1044).
+
+Interactive `/mcp` requires a login, so the isolated runs used `claude mcp list`, which connects
+under the same timeout. The table shows the final status from each run. Claude Code's MCP JSONL
+logs supplied the connection times, which include environment creation and dependency installation.
+
+| Start | `claude mcp list` elapsed | Logged connection time | Status |
+| --- | --- | --- | --- |
+| 1 | 6.8 s | 6321 ms | Connected |
+| 2 | 6.9 s | 6443 ms | Connected |
+| 3 | 6.8 s | 6411 ms | Connected |
+
+Each start downloaded 11 wheels from files.pythonhosted.org and left a 28 MB environment named
+`server-412aa119650a4a29-py312` for the tested revision. All three connected in about 6.4 seconds,
+within Claude Code's 30-second default MCP connection timeout. Slower machines or connections can
+still time out.
+
+A separate run forced a shorter deadline with `MCP_TIMEOUT=1500`. Claude Code reported
+`Failed to connect` with `connection timed out after 1500ms`, and the interrupted install left a
+`.partial-<pid>` directory.
 
 ## Requirements
 
