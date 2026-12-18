@@ -29,6 +29,25 @@ test plan and the run logs itself.
 - Report: in the pull request text, with the firmware source, the test plans
   and the console output.
 
+## Zephyr: NUCLEO-F446RE gains ADC, internal sensors, watchdog and DAC support
+
+- Merged: [zephyrproject-rtos/zephyr#129328](https://github.com/zephyrproject-rtos/zephyr/pull/129328)
+  on 2026-12-18.
+- Change: the `nucleo_f446re` board enables ADC1, the die-temperature, VREF
+  and VBAT sensors and the independent watchdog, and adds the aliases that
+  Zephyr's tests look up. DAC1 stays disabled by default because its pin PA4
+  is shared with SPI1; a test overlay enables it.
+- Board: NUCLEO-F446RE, flashed and read through the on-board ST-LINK, no
+  added wiring.
+- Measured: six tests before and after the change. On `main` four of them
+  did not build and two built with the peripheral disabled. With the change
+  the ADC, DAC and RTC API tests passed, the three internal sensors returned
+  readings, and the watchdog was fed 30 times over three seconds and then
+  reset the chip with the watchdog reset cause set. ADC accuracy and DAC
+  output voltage were not measured.
+- Report: in the pull request text, with the test plans, the console output
+  and the source of the two test applications.
+
 ## Embassy: independent main and complementary PWM outputs
 
 - Merged: [embassy-rs/embassy#7239](https://github.com/embassy-rs/embassy/pull/7239)
