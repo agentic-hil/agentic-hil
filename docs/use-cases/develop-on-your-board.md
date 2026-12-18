@@ -330,6 +330,12 @@ toolchain and a supported debug probe/backend installed on the same computer,
 plus a serial connection for UART feedback. Agentic HIL does not install the
 compiler or replace your build system.
 
+The build system stays yours. The recorded loop above uses CMake. Changes to
+Zephyr and to Embassy (Rust) were measured on a board the same way and then
+merged by their maintainers:
+[Measured upstream changes](upstream-changes.md) links each pull request and
+its report.
+
 Install once, with your agent CLI available on `PATH`:
 
 Linux or macOS:

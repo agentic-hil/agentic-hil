@@ -145,6 +145,7 @@ Your agent can drive the same steps through [MCP tools](docs/mcp-tools.md). Run 
 | Drive hardware through MCP | [docs/mcp-tools.md](docs/mcp-tools.md) |
 | Connect a specific MCP host | [docs/mcp-hosts.md](docs/mcp-hosts.md) |
 | Write hardware tests with YAML or pytest | [docs/testing.md](docs/testing.md) |
+| See firmware changes that Zephyr and Embassy merged after a measured board run | [docs/use-cases/upstream-changes.md](docs/use-cases/upstream-changes.md) |
 | Share one bench with the machines on your network | [docs/shared-bench.md](docs/shared-bench.md) |
 | Understand how safety boundaries and recovery work | [docs/safety-model.md](docs/safety-model.md) and [docs/security-design.md](docs/security-design.md) |
 | Find platform and response-time commitments | [docs/support.md](docs/support.md) |
