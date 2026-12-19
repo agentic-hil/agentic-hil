@@ -429,6 +429,7 @@ plan that states the expected answer. These pages cover each part:
 - [Flash and reset](flash-and-reset.md): image verification, probe access and recorded flash/reset results.
 - [UART and CAN feedback](uart-and-can.md): the failing UART test and firmware fix, plus CAN support and its evidence limits. No published record on that page shows CAN driving a board.
 - [Plans without a board](check-plan.md): validate the plan before hardware access. A passing plan check does not test the firmware or wiring.
+- [Zephyr on the real board](zephyr.md): two plans from a merged Zephyr change, one that runs a Zephyr test suite and one that proves a watchdog reset.
 
 Agents use MCP tools, and repeatable checks use declarative plans or the
 [pytest integration](../testing.md). No object SDK is required. For sensor
