@@ -20,6 +20,7 @@ came from and where it stops:
 - [Flash and reset](use-cases/flash-and-reset.md): a coding agent flashes and resets the board through narrow tools instead of a debugger shell.
 - [UART and CAN feedback](use-cases/uart-and-can.md): a claim about the board's answer, judged on the run, and what holds a CAN bus to listen-only.
 - [Plans without a board](use-cases/check-plan.md): hardware test plans checked in CI before a board is involved, and what only the board shows.
+- [Zephyr on the real board](use-cases/zephyr.md): a Zephyr test suite and a watchdog reset, run on a NUCLEO-F446RE for a change that Zephyr merged.
 - [Measured upstream changes](use-cases/upstream-changes.md): changes that Zephyr and Embassy merged after they were measured on a real board, each with its pull request and report.
 
 The repository's [README](https://github.com/agentic-hil/agentic-hil#readme) is the
