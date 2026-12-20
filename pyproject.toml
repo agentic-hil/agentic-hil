@@ -34,6 +34,7 @@ keywords = [
   "pytest",
   "hardware-testing",
   "firmware-testing",
+  "zephyr",
   "esp32",
   "esptool",
   "cmsis-dap",
