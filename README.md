@@ -87,11 +87,11 @@ Each hardware action returns a structured result with its outcome, diagnostics, 
 
 ## Bring your bench into the loop
 
-Agentic HIL connects to your probe through its backend: ST-Link through OpenOCD or the STM32CubeProgrammer CLI, and CMSIS-DAP probes through pyOCD. It also flashes and resets ESP32 targets through esptool and their USB-UART bridge, without opening a debug session. Hardware support follows the probe and backend.
+Agentic HIL connects to your probe through its backend: ST-Link through OpenOCD or the STM32CubeProgrammer CLI, and CMSIS-DAP probes through pyOCD. It also flashes and resets ESP32 targets through esptool and their USB-UART bridge, and RP2040 and RP2350 boards through picotool and their own USB port, without opening a debug session. Hardware support follows the probe and backend.
 
 Send commands and read responses over serial ports and CAN buses using PCAN, SocketCAN, or a custom bridge. Several runs can share a CAN bus through the broker.
 
-Agentic HIL runs on Linux, macOS, and Windows with Python 3.10 or newer, with CI coverage across all three platforms. The [Nucleo-F446RE example](examples/nucleo-f446re_demo/) takes you through a complete run on the board used to demonstrate the loop. See [installation](docs/installation.md) for backend and platform details.
+Agentic HIL runs on Linux, macOS, and Windows with Python 3.10 or newer, with CI coverage across all three platforms. The [Nucleo-F446RE example](examples/nucleo-f446re_demo/) takes you through a complete run on the board used to demonstrate the loop. Two more worked examples cover a [Raspberry Pi Pico H](examples/pico-rp2040_demo/) (RP2040) behind a Raspberry Pi Debug Probe and an [Arduino Nano ESP32](examples/nano-esp32s3_demo/) (ESP32-S3) on its native USB port. See [installation](docs/installation.md) for backend and platform details.
 
 ## Put the firmware to the test
 
@@ -175,7 +175,7 @@ Policy bypasses are treated as vulnerabilities; see [SECURITY.md](SECURITY.md).
 
 ## Support
 
-Linux, macOS, and Windows have equal support. Hardware support follows the probe and backend: ST-Link through OpenOCD or STM32CubeProgrammer, CMSIS-DAP through pyOCD, and ESP32 USB-UART bridges through esptool.
+Linux, macOS, and Windows have equal support. Hardware support follows the probe and backend: ST-Link through OpenOCD or STM32CubeProgrammer, CMSIS-DAP through pyOCD, ESP32 USB-UART bridges through esptool, and RP2040 and RP2350 boards through picotool.
 
 Issues receive a response within 24 hours on workdays, and security reports within seven days. See [the support policy](docs/support.md) for the full scope and commitments.
 
