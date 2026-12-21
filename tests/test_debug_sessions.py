@@ -74,8 +74,45 @@ START_TIMEOUT_S = 10.0
 # cap must not do is mistake a healthy reply for one, and at 0.1 s it did: on a
 # loaded machine the pipe round-trip to the fake exceeded that, an earlier
 # command timed out instead of the hanging one, and the run reported the wrong
-# phase. These two tests then failed in a full suite run and passed alone.
+# phase. At 2.0 s it happened again on a loaded CI runner (the attach connect
+# test reported `server_spawned`). So the start tests below no longer lower the
+# backend-wide cap: `cap_the_hanging_command` gives the short cap only to the
+# one command the fake leaves unanswered, and every healthy command keeps the
+# backend's own cap.
 TIMEOUT_TEST_CAP_S = 2.0
+
+
+def cap_the_hanging_command(monkeypatch: pytest.MonkeyPatch, hangs) -> list[str]:
+    """Cap only the GDB/MI command the fake never answers.
+
+    `hangs(command, sent)` names that command; `sent` holds the commands
+    sent before it. Returns the commands that got the short cap, so a test
+    can check the cap met exactly the command it meant.
+    """
+    from agentic_hil.gdbmi import GdbMiClient
+
+    sent: list[str] = []
+    capped: list[str] = []
+    original = GdbMiClient.command
+
+    def wrapper(self, mi_command: str, timeout_s: float):
+        if hangs(mi_command, sent):
+            capped.append(mi_command)
+            timeout_s = min(timeout_s, TIMEOUT_TEST_CAP_S)
+        sent.append(mi_command)
+        return original(self, mi_command, timeout_s)
+
+    monkeypatch.setattr(GdbMiClient, "command", wrapper)
+    return capped
+
+
+# The command each timeout behavior of the fake leaves unanswered: the connect,
+# the download, and the reset that follows the download.
+HANGING_COMMANDS = {
+    "target_select_timeout": lambda command, sent: command.startswith("-target-select"),
+    "download_timeout": lambda command, sent: command.startswith("-target-download"),
+    "post_load_reset_timeout": lambda command, sent: command.startswith("-interpreter-exec") and any(earlier.startswith("-target-download") for earlier in sent),
+}
 # The bench's GDB/MI stop recording, the one the fake's HardFault stops replay.
 GDB_MI_STOP_RECORDINGS = Path(__file__).parent / "fixtures" / "gdb_mi_stop_recordings.json"
 
@@ -389,10 +426,11 @@ def test_debug_load_failure_retains_quarantined_lease(
     # is the policy under which the incident must survive to the operator. The
     # reset_halt path is covered separately below.
     service = debug_service(tmp_path, fake_gdb_behavior=behavior, auto_recover="readonly")
-    if timed_out:
-        monkeypatch.setattr("agentic_hil.backends.gdbdebug.GDB_COMMAND_TIMEOUT_CAP_S", TIMEOUT_TEST_CAP_S)
+    capped = cap_the_hanging_command(monkeypatch, HANGING_COMMANDS[behavior]) if timed_out else []
     try:
         result = start_debug_session(service)
+
+        assert len(capped) == (1 if timed_out else 0), capped
 
         assert result["ok"] is False, result
         assert result.get("side_effect_committed") is True, result
@@ -454,10 +492,12 @@ def test_reset_halt_policy_settles_a_failed_load_without_running_the_partial_ima
 
 def test_attach_target_connect_timeout_retains_quarantined_lease(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     service = debug_service(tmp_path, fake_gdb_behavior="target_select_timeout")
-    monkeypatch.setattr("agentic_hil.backends.gdbdebug.GDB_COMMAND_TIMEOUT_CAP_S", TIMEOUT_TEST_CAP_S)
     recorded = record_mi_commands(monkeypatch)
+    capped = cap_the_hanging_command(monkeypatch, HANGING_COMMANDS["target_select_timeout"])
     try:
         result = start_debug_session(service, mode="attach")
+
+        assert len(capped) == 1, capped
 
         assert result["ok"] is False
         assert result["load_phase"] == "target_connect_started"
