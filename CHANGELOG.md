@@ -6,6 +6,10 @@ The format is based on Keep a Changelog, and this project follows Semantic Versi
 
 ## [Unreleased]
 
+### Fixed
+
+- Start debug sessions over pyOCD 0.47.0. That release reworded the line its GDB server prints once it listens, from `GDB server listening on port <port>` to `Listening on port <port>`. A session start waited for the old words until the debugger's `timeout_s` ran out and then failed with `gdb_server_not_ready`, in every mode and on every try. It now takes either line, still for its own port only, and names both in its summary when neither arrives. Flashing, resetting and probing over pyOCD were not affected. A test compares the line with the installed pyOCD's, so the next rewording fails in CI. (#1215)
+
 ## [0.30.0] - 2026-12-13
 
 ### Added

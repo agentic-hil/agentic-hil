@@ -3190,7 +3190,7 @@
     "remediation": [
       "Read `side_effect_status`, `target_contacted` and `target_state` first, where the result carries them. A flash, a reset or a session command that timed out can have stopped partway, and the log at `log_path` holds what pyOCD printed before it was stopped.",
       "When `target_state` is `unknown` inside a debug session, call debug_halt: a confirmed halt settles the unconfirmed state, and the session goes on from the halted core.",
-      "`gdb_server_not_ready` means `pyocd gdbserver` did not print `GDB server listening on port ...` for the session's port in time; the server output in the log at `log_path` says why.",
+      "`gdb_server_not_ready` means `pyocd gdbserver` did not print `GDB server listening on port ...` (pyOCD 0.40.0 to 0.46.1) or `Listening on port ...` (0.47.0) for the session's port in time. A pyOCD that words that line another way, as the ones older than 0.40.0 do, times out here every time; the server output in the log at `log_path` says which.",
       "The deadline comes from `debuggers.<name>.timeout_s`, and a slow bench that needs more is the operator's edit of the authoritative file: project_config_set does not write that key. The probe listing already waits at least 30 seconds whatever the key says."
     ],
     "do_not": [

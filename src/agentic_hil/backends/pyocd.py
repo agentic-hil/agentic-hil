@@ -273,11 +273,18 @@ SESSIONLESS_DEBUG_READS = frozenset({"debug_dump_symbol_ihex", "debug_symbol_val
 # Typed debug sessions run through `pyocd gdbserver` (#624), and these are its
 # answers to the session steps each server gives in its own words. All of them
 # are read off pyOCD 0.45.1 driving the reference board through GDB
-# (tests/fixtures/pyocd_0_45_1_gdbserver_recordings.json):
+# (tests/fixtures/pyocd_0_45_1_gdbserver_recordings.json), except the second
+# wording of the ready line:
 #
 # * Ready: `0000848 I GDB server listening on port 51409 (core 0) [gdbserver]`.
 #   The line goes on after the port, so the port is matched where its digits
-#   end.
+#   end. These are the words of 0.40.0 to 0.46.1. 0.47.0 prints
+#   `0000975 I Server 0: Listening on port 51409 [gdbserver]` in their place, at
+#   the same point of its start, so a session takes either. That line is what
+#   0.47.0's own code prints (`pyocd/gdbserver/gdbserver.py`, lines 833-834) and
+#   not read off a board. tests/test_pyocd_gdbserver_ready_line.py asks the
+#   installed pyOCD for its line, so the next rewording fails there and not at
+#   the end of every start's timeout.
 # * Reset: `monitor reset halt` answers `^done` whether or not the core halted,
 #   and prints `Successfully halted device on reset` when it did. The server
 #   itself resets nothing at start: the reset is the GDB command, so a start
@@ -299,6 +306,7 @@ SESSIONLESS_DEBUG_READS = frozenset({"debug_dump_symbol_ihex", "debug_symbol_val
 PYOCD_GDB_SERVER_STEPS = GdbServerSteps(
     ready_line="GDB server listening on port {port}",
     ready_line_ends_the_line=False,
+    other_ready_lines=("Listening on port {port}",),
     reset_halt_confirmation="Successfully halted device on reset",
     detach_guard_command=None,
     server_resets_at_start=False,

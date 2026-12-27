@@ -184,7 +184,10 @@ class GdbServerSteps:
     whether the server ends the line there (OpenOCD) or carries on after the
     port (pyOCD names the core and its logger), in which case the port has to
     end where the number ends, so a start never takes a longer port's line for
-    its own.
+    its own. `other_ready_lines` are the words other releases of the same server
+    print there instead, in the same format. A start takes whichever arrives, so
+    it neither has to ask the server for its release first nor waits out its
+    whole budget on a release that worded the line anew.
 
     `reset_halt_command` is the GDB/MI command that resets the core into halt,
     and `reset_halt_confirmation` the words the server prints when it did. A
@@ -214,23 +217,26 @@ class GdbServerSteps:
 
     ready_line: str | None
     ready_line_ends_the_line: bool = True
+    other_ready_lines: tuple[str, ...] = ()
     reset_halt_command: str = MONITOR_RESET_HALT_COMMAND
     reset_halt_confirmation: str | None = None
     detach_guard_command: str | None = None
     server_resets_at_start: bool = True
     graceful_server_shutdown: bool = True
 
-    def ready_line_for(self, port: int) -> str | None:
-        return None if self.ready_line is None else self.ready_line.format(port=port)
+    def ready_lines_for(self, port: int) -> tuple[str, ...]:
+        """Every wording of the ready line for `port`, or none where the port is
+        found ready by connecting to it."""
+        if self.ready_line is None:
+            return ()
+        return tuple(wording.format(port=port) for wording in (self.ready_line, *self.other_ready_lines))
 
     def is_ready_line(self, line: str, port: int) -> bool:
-        expected = self.ready_line_for(port)
-        if expected is None:
-            return False
         text = line.rstrip("\r\n")
+        expected = self.ready_lines_for(port)
         if self.ready_line_ends_the_line:
             return text.endswith(expected)
-        return re.search(re.escape(expected) + r"(?!\d)", text) is not None
+        return any(re.search(re.escape(wording) + r"(?!\d)", text) is not None for wording in expected)
 
 
 @dataclass
@@ -294,9 +300,10 @@ class GdbDebugSession:
         self.server_stderr = ""
         self.server_readers: list[threading.Thread] = []
         # The line the debug server prints once this session's GDB port listens,
-        # when its backend names one, and the event the output readers set as it
-        # arrives. See `wait_for_ready_line`.
-        self.server_ready_line: str | None = None
+        # in every wording its backend names and none where it names none, and
+        # the event the output readers set as it arrives. See
+        # `wait_for_ready_line`.
+        self.server_ready_lines: tuple[str, ...] = ()
         self.server_ready = threading.Event()
         self.load_phase = "not_started"
         self.firmware_load_status = "not_started"
@@ -504,7 +511,7 @@ class GdbDebugSessions:
         session = GdbDebugSession(f"debug-{timestamp_for_filename()}", artifact, mode, gdb_port, server, server_args, log_path)
         session.companion = companion
         session.load_phase = "server_spawned"
-        session.server_ready_line = self._server_steps.ready_line_for(gdb_port)
+        session.server_ready_lines = self._server_steps.ready_lines_for(gdb_port)
         self.session = session
         try:
             self._start_output_readers(session)
@@ -529,7 +536,7 @@ class GdbDebugSessions:
                     self.session = session
             return result
 
-        if session.server_ready_line is not None:
+        if session.server_ready_lines:
             ready = wait_for_ready_line(session.server_ready, timeout, server)
         else:
             ready = wait_for_tcp_port(gdb_port, timeout, server)
@@ -1983,11 +1990,13 @@ class GdbDebugSessions:
         output = f"{session.server_stdout}{session.server_stderr}"
         if timed_out:
             error_type, backend_error_type = "timeout", "gdb_server_not_ready"
-            if session.server_ready_line is not None:
+            if session.server_ready_lines:
                 # Word for word, so a server that never prints it (an OpenOCD
-                # too old to, or one configured to log elsewhere or less) is
-                # told from a slow one by the result itself.
-                summary = f'Debug server did not print "{session.server_ready_line}" before the timeout.'
+                # too old to, one configured to log elsewhere or less, or a
+                # pyOCD that worded it anew) is told from a slow one by the
+                # result itself.
+                awaited = _joined_clauses([f'"{wording}"' for wording in session.server_ready_lines], "or")
+                summary = f"Debug server did not print {awaited} before the timeout."
             else:
                 summary = "Debug server did not open its GDB port before the timeout."
         else:
@@ -2024,7 +2033,7 @@ class GdbDebugSessions:
             for line in stream:
                 # Recognised as it arrives rather than searched for in the tail
                 # later, where the output after it could already have pushed it out.
-                if session.server_ready_line is not None and self._server_steps.is_ready_line(line, session.gdb_port):
+                if self._server_steps.is_ready_line(line, session.gdb_port):
                     session.server_ready.set()
                 setattr(session, attribute, (getattr(session, attribute) + line)[-OUTPUT_TAIL_CHARS:])
 
