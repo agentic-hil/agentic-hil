@@ -56,7 +56,7 @@ _SCRIPT_SETTINGS = {
     ),
     "fake_picotool.py": _PICOTOOL_SETTINGS,
     "picotool.py": _PICOTOOL_SETTINGS,  # Copies used by test_picotool_backend.py
-    "fake_pyocd.py": ("FAKE_PYOCD_GDBSERVER_EVENTS", "FAKE_PYOCD_GDBSERVER"),
+    "fake_pyocd.py": ("FAKE_PYOCD_GDBSERVER_EVENTS", "FAKE_PYOCD_GDBSERVER", "FAKE_PYOCD_GDBSERVER_RELEASE"),
     "fake_pyocd_halt_recorded.py": ("AGENTIC_HIL_FAKE_PYOCD_CORE_STATE",),
     "fake_pyocd_no_probe.py": tuple(
         "AGENTIC_HIL_FAKE_PYOCD_" + name for name in ("PROBES", "RELEASE", "HANGS_DESPITE_NO_WAIT")

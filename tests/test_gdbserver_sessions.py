@@ -23,6 +23,9 @@ from fixtures.fake_pyocd import (
     GDBSERVER_EVENTS_VARIABLE,
     GDBSERVER_READY_WORDS,
     GDBSERVER_RECORDING,
+    GDBSERVER_RELEASE_VARIABLE,
+    GDBSERVER_REWORDED_LINES,
+    GDBSERVER_REWORDED_PORT,
     GDBSERVER_SCENARIO_VARIABLE,
     GDBSERVER_STARTUP_SCENARIO,
 )
@@ -208,6 +211,7 @@ def pyocd_session_service(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, behav
     events = tmp_path / "pyocd-gdbserver-events.jsonl"
     monkeypatch.setenv(GDBSERVER_EVENTS_VARIABLE, str(events))
     monkeypatch.delenv(GDBSERVER_SCENARIO_VARIABLE, raising=False)
+    monkeypatch.delenv(GDBSERVER_RELEASE_VARIABLE, raising=False)
     config_kwargs.setdefault("probe_id", PYOCD_UID)
     service = debug_service(tmp_path, fake_gdb_behavior=behavior, debugger_type="pyocd", target_type=PYOCD_TARGET, **config_kwargs)
     return service, events
@@ -553,6 +557,65 @@ def test_pyocd_ready_line_is_the_recorded_line_for_the_reserved_port_only() -> N
     assert PYOCD_GDB_SERVER_STEPS.is_ready_line(line, port) is True
     assert PYOCD_GDB_SERVER_STEPS.is_ready_line(line, int(str(port)[:-1])) is False
     assert PYOCD_GDB_SERVER_STEPS.is_ready_line(connected, connected_port) is False
+
+
+def test_pyocd_ready_line_is_taken_in_the_words_of_0_47_0_too() -> None:
+    """0.47.0 prints `Server 0: Listening on port 51409 [gdbserver]` where the recorded release printed the line above.
+
+    It is bounded at the port the same way, and the line 0.47.0 prints for the
+    client that connects, which names the port as well, is still not it."""
+    from agentic_hil.backends.pyocd import PYOCD_GDB_SERVER_STEPS
+
+    lines = GDBSERVER_REWORDED_LINES["0.47.0"]
+
+    assert PYOCD_GDB_SERVER_STEPS.is_ready_line(lines["ready"], GDBSERVER_REWORDED_PORT) is True
+    assert PYOCD_GDB_SERVER_STEPS.is_ready_line(lines["ready"], int(str(GDBSERVER_REWORDED_PORT)[:-1])) is False
+    assert PYOCD_GDB_SERVER_STEPS.is_ready_line(lines["connected"], GDBSERVER_REWORDED_PORT) is False
+
+
+def test_pyocd_sessions_run_on_a_server_that_speaks_as_0_47_0_does(tmp_path: Path) -> None:
+    """Every mode runs its whole cycle on 0.47.0's words, not only on the recorded ones.
+
+    A start that knew the recorded words alone waited out its whole budget on
+    0.47.0 and failed with `gdb_server_not_ready`, with the server listening all
+    along (#1215). The events are those of any good session: the one client is
+    GDB's, so the start read the line and did not look at the port instead."""
+
+    def check_row(tmp_path, monkeypatch, mode: str) -> None:
+        service, events_path = pyocd_session_service(tmp_path, monkeypatch)
+        monkeypatch.setenv(GDBSERVER_RELEASE_VARIABLE, "0.47.0")
+        try:
+            started = run_breakpoint_cycle(service, mode)
+        finally:
+            service.close()
+
+        printed = session_log(service, started)["server_stderr_tail"]
+        assert f"I Server 0: Listening on port {started['gdb_port']} [gdbserver]" in printed, printed
+        assert GDBSERVER_READY_WORDS not in printed, printed
+        assert [event["event"] for event in server_events(events_path)] == ["started", "listening", "client_connected"]
+
+    rows = parameter_rows(["attach", "reset_halt", "load"])
+    check_parameter_rows(tmp_path, rows, check_row)
+
+
+def test_a_pyocd_start_that_times_out_names_the_line_in_every_wording_it_waited_for(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Word for word, so a pyOCD that words the line a third way is told from a slow one by the result.
+
+    The wait is answered as if its budget had run out, which is all a server that
+    never prints a line the start knows can make of it."""
+    monkeypatch.setattr(gdbdebug, "wait_for_ready_line", lambda ready, timeout_s, server: False)
+    service, _ = pyocd_session_service(tmp_path, monkeypatch)
+    try:
+        started = start_debug_session(service, mode="attach")
+    finally:
+        service.close()
+
+    command = session_log(service, started)["server_command"]
+    port = command[command.index("--port") + 1]
+    assert started["ok"] is False, started
+    assert started["error_type"] == "timeout", started
+    assert started["backend_error_type"] == "gdb_server_not_ready", started
+    assert started["summary"] == f'Debug server did not print "GDB server listening on port {port}" or "Listening on port {port}" before the timeout.', started
 
 
 # --- ST-LINK_gdbserver: sessions on the stlink backend ------------------------

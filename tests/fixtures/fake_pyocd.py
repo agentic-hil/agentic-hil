@@ -69,8 +69,8 @@ def save_memory(command: str) -> int:
 # `pyocd gdbserver`, replayed from what pyOCD 0.45.1 printed on the reference
 # board (the recording beside this file: its version, date and the GDB that
 # drove it are in the file). Nothing here is remembered output: every line this
-# server prints is a line of that recording, with the port the start reserved
-# where the recording has its own.
+# server prints is a line of that recording, or of the later release a test asks
+# for below, with the port the start reserved where the line has its own.
 GDBSERVER_RECORDING = Path(__file__).with_name("pyocd_0_45_1_gdbserver_recordings.json")
 # A file this fake appends one JSON line to for every event: the start with its
 # arguments, the port listening, and every client it accepted and lost.
@@ -84,6 +84,22 @@ GDBSERVER_FAILURE_SCENARIOS = ("unknown_probe_uid", "unknown_target_type", "prob
 # the line in it that says the GDB port listens.
 GDBSERVER_STARTUP_SCENARIO = "startup_console_off"
 GDBSERVER_READY_WORDS = "GDB server listening on port "
+# A release that words the server's own three lines (listening, connected,
+# disconnected) differently from the recording. Unset, the recording's are
+# printed, and 0.46.1 still printed those. No recording of 0.47.0 on a board
+# exists: its lines are what its own `GDBServer` printed on 2026-12-27 to a client
+# that connected and left, with no probe behind it, so every other line stays the
+# recording's. tests/test_pyocd_gdbserver_ready_line.py holds the ready lines
+# here to the installed pyOCD's.
+GDBSERVER_RELEASE_VARIABLE = "FAKE_PYOCD_GDBSERVER_RELEASE"
+GDBSERVER_REWORDED_PORT = 51409
+GDBSERVER_REWORDED_LINES = {
+    "0.47.0": {
+        "ready": "0000975 I Server 0: Listening on port 51409 [gdbserver]",
+        "connected": "0001087 I Client 1: Connected on port 51409 (remote=localhost:49260) [gdbserver]",
+        "disconnected": "0001528 I Client 1: Disconnected [gdbserver]",
+    },
+}
 # Only the session's own port may listen. Without this option the recorded
 # server also listened on 4444, the semihosting console's fixed default
 # (scenario `startup_default_options`), and `--persist` keeps a server alive
@@ -114,6 +130,17 @@ def gdbserver_say(line: str, stream: str = "stderr") -> None:
 
 def recorded_line(lines: list[dict], words: str) -> str:
     return next(entry["line"] for entry in lines if words in entry["line"])
+
+
+def reworded_lines(port: int) -> dict[str, str]:
+    """The server's own lines in the words a test asked for, or none to keep the recording's."""
+    release = os.environ.get(GDBSERVER_RELEASE_VARIABLE)
+    if release is None:
+        return {}
+    if release not in GDBSERVER_REWORDED_LINES:
+        raise SystemExit(f"{GDBSERVER_RELEASE_VARIABLE}={release!r} is not one of the reworded releases {sorted(GDBSERVER_REWORDED_LINES)}")
+    lines = GDBSERVER_REWORDED_LINES[release]
+    return {name: line.replace(str(GDBSERVER_REWORDED_PORT), str(port)) for name, line in lines.items()}
 
 
 def serve_gdb_client(listener: socket.socket, port: int, connected_line: str, disconnected_line: str) -> None:
@@ -162,6 +189,9 @@ def gdbserver(args: list[str]) -> int:
     disconnected_line = recorded_line(served_lines, "disconnected from port").replace(recorded_port, str(port))
     startup = scenarios[GDBSERVER_STARTUP_SCENARIO]
     startup_port = str(startup["gdb_port"])
+    reworded = reworded_lines(port)
+    connected_line = reworded.get("connected", connected_line)
+    disconnected_line = reworded.get("disconnected", disconnected_line)
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     for entry in startup["output"]:
@@ -171,7 +201,7 @@ def gdbserver(args: list[str]) -> int:
             listener.bind(("127.0.0.1", port))
             listener.listen(1)
             gdbserver_event("listening", port=port)
-            line = line.replace(f"{GDBSERVER_READY_WORDS}{startup_port}", f"{GDBSERVER_READY_WORDS}{port}")
+            line = reworded.get("ready", line.replace(f"{GDBSERVER_READY_WORDS}{startup_port}", f"{GDBSERVER_READY_WORDS}{port}"))
         gdbserver_say(line, entry["stream"])
     threading.Thread(target=serve_gdb_client, args=(listener, port, connected_line, disconnected_line), daemon=True).start()
     threading.Event().wait()
