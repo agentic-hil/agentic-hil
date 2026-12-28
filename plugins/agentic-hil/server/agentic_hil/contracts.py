@@ -806,7 +806,10 @@ def validate_tool_arguments(
     error = errors[0]
     parts = [str(part) for part in error.absolute_path]
     if error.validator == "required":
-        missing = next((field for field in error.validator_value if field not in error.instance), None)
+        # `iter_errors` sets both on every error it yields; the stubs also allow for an unset one.
+        required: Any = error.validator_value
+        instance: Any = error.instance
+        missing = next((field for field in required if field not in instance), None)
         if missing is not None:
             parts.append(str(missing))
     elif error.validator == "additionalProperties":
