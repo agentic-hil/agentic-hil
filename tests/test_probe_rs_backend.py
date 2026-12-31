@@ -90,7 +90,7 @@ def probe_rs(tmp_path, monkeypatch):
     return ProbeRsFixture(tmp_path, monkeypatch)
 
 
-def direct_fake(probe_rs, *argv, **settings):
+def direct_fake(probe_rs, *argv, input_text=None, **settings):
     env = {
         key: value for key, value in os.environ.items()
         if key.upper() in {"SYSTEMROOT", "WINDIR", "HOME", "USERPROFILE"}
@@ -98,8 +98,19 @@ def direct_fake(probe_rs, *argv, **settings):
     env.update({fake.PREFIX + key: str(value) for key, value in {"LOG": probe_rs.log, **settings}.items()})
     return subprocess.run(
         [sys.executable, str(FAKE), *argv], cwd=probe_rs.root, env=env,
-        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=scaled_time_bound(5), check=False,
+        stdin=subprocess.DEVNULL if input_text is None else None, input=input_text,
+        capture_output=True, text=True, timeout=scaled_time_bound(5), check=False,
     )
+
+
+def test_fake_stdin_closed_accepts_devnull_and_rejects_a_pipe_carrying_input(probe_rs):
+    closed = direct_fake(probe_rs, "--version")
+    assert closed.returncode == 0, closed.stderr
+    piped = direct_fake(probe_rs, "--version", input_text="unexpected input")
+    assert piped.returncode == 0, piped.stderr
+    closed_record, piped_record = probe_rs.records()
+    assert closed_record["stdin_closed"] is True
+    assert piped_record["stdin_closed"] is False
 
 
 def test_fake_matches_verbatim_cli_and_refuses_unpinned_or_forbidden_commands(probe_rs):

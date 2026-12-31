@@ -7,7 +7,6 @@ import argparse
 import json
 import os
 import re
-import stat
 import subprocess
 import sys
 import time
@@ -51,15 +50,37 @@ def refuse(message):
     return 2
 
 
+def windows_stdin_is_closed():
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetFileType.argtypes = [wintypes.HANDLE]
+    kernel32.GetFileType.restype = wintypes.DWORD
+    kernel32.GetConsoleMode.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    kernel32.GetConsoleMode.restype = wintypes.BOOL
+    file_type_char = 0x0002
+    mode = wintypes.DWORD()
+    try:
+        handle = wintypes.HANDLE(msvcrt.get_osfhandle(0))
+        # Check the handle before reading so a console or pipe cannot block.
+        return (
+            kernel32.GetFileType(handle) == file_type_char
+            and not kernel32.GetConsoleMode(handle, ctypes.byref(mode))
+            and os.read(0, 1) == b""
+        )
+    except OSError:
+        return False
+
+
 def record(argv, child_pid=None):
     log = setting("LOG")
     if not log:
         return
-    stdin = os.fstat(0)
-    null = os.stat(os.devnull)
     stdin_closed = (
-        stat.S_ISCHR(stdin.st_mode) and not os.isatty(0)
-        if os.name == "nt" else os.path.samestat(stdin, null)
+        windows_stdin_is_closed() if os.name == "nt"
+        else os.path.samestat(os.fstat(0), os.stat(os.devnull))
     )
     locations = {Path.cwd(), Path(__file__).resolve().parent, Path.home()}
     if profile := os.environ.get("USERPROFILE"):
