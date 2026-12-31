@@ -78,8 +78,15 @@ from test_mcp_result_text import assert_table
 
 from agentic_hil import humanize
 from agentic_hil.backends import common, esptool, gdbdebug, openocd, pyocd, stlink
-from agentic_hil.config import load_config
-from agentic_hil.knowledge import ERROR_CATALOGUE, ERROR_URI_PREFIX, ErrorRemedy, catalogue_entry, lookup_remedy
+from agentic_hil.config import DEBUGGER_TYPES, load_config
+from agentic_hil.knowledge import (
+    ERROR_CATALOGUE,
+    ERROR_URI_PREFIX,
+    EXCLUSIVE_PERMISSION_SCOPE,
+    ErrorRemedy,
+    catalogue_entry,
+    lookup_remedy,
+)
 from agentic_hil.mcp import MCP_RESOURCE_NOT_FOUND, handle_mcp_message
 from agentic_hil.report import SUCCESS_CHECKS, classify_failure_report, write_report
 from agentic_hil.tools import AgenticHILToolService
@@ -90,6 +97,24 @@ Pair = tuple[str, str | None]
 # (module, function, expression), the key the run and artifact guards pin
 # their computed sites under; the module is named relative to the package.
 DynamicSite = tuple[str, str, str]
+PROBE_RS_SCOPE = "probe-rs"
+PROBE_RS_SOURCE = "backends.probe_rs"
+PROBE_RS_MODULE = f"agentic_hil.{PROBE_RS_SOURCE}"
+PROBE_RS_ERRORS = frozenset({
+    "adapter_not_found",
+    "debugger_not_found",
+    "device_busy",
+    "flash_failed",
+    "invalid_argument",
+    "not_supported",
+    "permission_denied",
+    "probe_discovery_failed",
+    "reset_failed",
+    "target_not_detected",
+    "target_type_invalid",
+    "timeout",
+    "verify_failed",
+})
 
 # ---------------------------------------------------------------------------
 # Reading the package.
@@ -281,6 +306,8 @@ def site_scopes(source: Source, node: ast.expr, values: frozenset[str | None]) -
     scope = Scope(source, function)
 
     def unmerged() -> tuple[str | None, ...]:
+        if source.module.__name__ == PROBE_RS_MODULE:
+            return (PROBE_RS_SCOPE,)
         if source.module.__name__ in BACKEND_SCOPED_MODULES:
             return attach_scopes(source, node, function.name if function is not None else "<module>")
         return (None,)
@@ -829,14 +856,33 @@ PRODUCER_COUNT = 785
 def pin_problems(inventory: Inventory) -> list[str]:
     problems = []
     expected_modules = BASELINE_MODULES.union(module_names())
+    probe_rs_registered = PROBE_RS_SCOPE in DEBUGGER_TYPES
+    if probe_rs_registered:
+        expected_modules |= {PROBE_RS_MODULE}
     missing = sorted(expected_modules.difference(inventory.modules))
     extra = sorted(set(inventory.modules).difference(expected_modules))
     if missing or extra or len(inventory.modules) != len(expected_modules):
         problems.append(f"the scan read {len(inventory.modules)} modules, and {len(expected_modules)} are required (missing: {missing}, extra: {extra})")
-    if len(inventory.types) != COLLECTED_TYPE_COUNT:
-        problems.append(f"the scan collected {len(inventory.types)} types, and {COLLECTED_TYPE_COUNT} are pinned")
-    if len(inventory.producers) != PRODUCER_COUNT:
-        problems.append(f"the scan found {len(inventory.producers)} producers (a type and a function that writes it), and {PRODUCER_COUNT} are pinned")
+    # Pin the new module's error and scope pairs directly. A producer in it
+    # cannot make up for a lost producer or type elsewhere in the package.
+    probe_rs_pairs = {
+        pair for pair, sites in inventory.pairs.items()
+        if any(module == PROBE_RS_SOURCE for module, _function, _line in sites)
+    }
+    expected_probe_rs_pairs = {(error, PROBE_RS_SCOPE) for error in PROBE_RS_ERRORS} if probe_rs_registered else set()
+    # The existing flash-interlock helper can also supply its shared scope.
+    shared_probe_rs_pairs = {("permission_denied", EXCLUSIVE_PERMISSION_SCOPE)} if probe_rs_registered else set()
+    missing_pairs = sorted(expected_probe_rs_pairs - probe_rs_pairs, key=str)
+    unexpected_pairs = sorted(probe_rs_pairs - expected_probe_rs_pairs - shared_probe_rs_pairs, key=str)
+    if missing_pairs or unexpected_pairs:
+        problems.append(f"probe-rs producer scopes differ (missing: {missing_pairs}, unexpected: {unexpected_pairs})")
+
+    producers = {site for site in inventory.producers if site[1] != PROBE_RS_SOURCE}
+    types = {error for error, _module, _function in producers}
+    if len(types) != COLLECTED_TYPE_COUNT:
+        problems.append(f"the scan collected {len(types)} types, and {COLLECTED_TYPE_COUNT} are pinned")
+    if len(producers) != PRODUCER_COUNT:
+        problems.append(f"the scan found {len(producers)} producers (a type and a function that writes it), and {PRODUCER_COUNT} are pinned")
     return problems
 
 
@@ -1962,6 +2008,12 @@ def catalogue_problems(
 def test_catalogue_matches_recorded_keys_order_and_unformatted_remedies() -> None:
     # The initial fixture matches the pre-split catalogue verified by the retired digest.
     fixture_path = Path(__file__).with_name("fixtures") / "error_catalogue.json"
+    rows = json.loads(fixture_path.read_text(encoding="utf-8"))
+    new_keys = [row["key"] for row in rows if row["key"].endswith(f":{PROBE_RS_SCOPE}")]
+    assert sorted(new_keys) == sorted(f"{error}:{PROBE_RS_SCOPE}" for error in PROBE_RS_ERRORS)
+    # During test authoring, compare the pre-backend catalogue exactly. Once
+    # the backend is registered, all of its recorded rows are required too.
+    probe_rs_registered = PROBE_RS_SCOPE in DEBUGGER_TYPES
     expected = [
         (
             row["key"],
@@ -1972,7 +2024,8 @@ def test_catalogue_matches_recorded_keys_order_and_unformatted_remedies() -> Non
                 cli_remediation=tuple(row["cli_remediation"]),
             ),
         )
-        for row in json.loads(fixture_path.read_text(encoding="utf-8"))
+        for row in rows
+        if probe_rs_registered or row["key"] not in new_keys
     ]
 
     problems = catalogue_problems(expected, ERROR_CATALOGUE)

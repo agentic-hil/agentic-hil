@@ -18,7 +18,7 @@ from pathlib import Path
 import defmt_fixtures
 import pytest
 import yaml
-from child_site.sitecustomize import BackendFixtureSubprocess
+from child_site.sitecustomize import BackendFixtureSubprocess, is_native_probe_rs
 
 from agentic_hil import bench as product_bench
 from agentic_hil import process as product_process
@@ -736,18 +736,18 @@ def _no_host_debugger_toolchain(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
-def _no_host_picotool(monkeypatch: pytest.MonkeyPatch) -> None:
+def _no_host_usb_debuggers(monkeypatch: pytest.MonkeyPatch) -> None:
     """Prevent native discovery in either the config or backend lookup path."""
     import shutil
 
     original_which = shutil.which
 
-    def without_picotool(command, *args, **kwargs):
-        if Path(os.fsdecode(command)).name.lower() in {"picotool", "picotool.exe"}:
+    def without_native_usb_debuggers(command, *args, **kwargs):
+        if is_native_probe_rs(command) or Path(os.fsdecode(command)).name.lower() in {"picotool", "picotool.exe"}:
             return None
         return original_which(command, *args, **kwargs)
 
-    monkeypatch.setattr(shutil, "which", without_picotool)
+    monkeypatch.setattr(shutil, "which", without_native_usb_debuggers)
 
 
 @pytest.fixture(autouse=True)

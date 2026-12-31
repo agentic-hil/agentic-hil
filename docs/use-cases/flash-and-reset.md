@@ -31,11 +31,14 @@ The supported unit is a debug probe with its backend, not a board:
 - An ESP32 board's own USB-UART bridge through esptool (`type: esptool`),
   which flashes, resets and probes the chip through its ROM bootloader and
   opens no debug session.
+- An RP2040 or RP2350 board's own USB port through picotool (`type: picotool`).
+- ST-LINK/V2-1 on NUCLEO-F446RE through probe-rs 0.32.x (`type: probe-rs`),
+  with verified ELF, HEX and BIN flashing, target probing and run reset.
 
-Any board behind such a probe runs the same software. Both runs below used an
-STM32F446 behind its onboard ST-LINK, the reference board of the
-[STM32 starter](https://github.com/agentic-hil/stm32-starter), once through
-OpenOCD and once through the STM32CubeProgrammer CLI. Neither used pyOCD.
+The probe, backend and configuration determine which targets the bench can
+reach. Both runs below used the onboard ST-LINK of a NUCLEO-F446RE, the
+reference board for the [STM32 starter](https://github.com/agentic-hil/stm32-starter).
+One run used OpenOCD and the other used the STM32CubeProgrammer CLI.
 [Platforms and debugger backends](../installation.md#platforms-and-debugger-backends)
 has what each backend needs.
 
@@ -237,17 +240,18 @@ of debugger output to interpret.
 
 ## Limits
 
-- Reset modes `run` and `halt` work on every backend. `init`, which also runs
-  the target's reset-init event script, is OpenOCD-only: the stlink, pyocd,
-  esptool and picotool backends refuse it with `not_supported` rather than
-  halting instead.
+- All six backends support `run` reset. OpenOCD, STM32CubeProgrammer, pyOCD,
+  esptool and picotool also support `halt`. OpenOCD alone supports `init`,
+  which runs the target's reset-init event script. On probe-rs, `halt` and
+  `init` return `not_supported`.
 - A typed debug session (breakpoints, running to a breakpoint, symbol reads in a
   halted session) needs a probe of type `openocd`. The two memory reads,
   `read_symbol` and `dump_memory`, also run without a session on stlink and
   pyocd.
 - There is no tool for a raw debugger command or a mass erase.
-- The two records cover one board family and two of the five backends; pyOCD,
-  esptool and picotool have no record here. Both were made on 0.21 releases. The project's own bench
+- The two records cover one board family and two of the six backends. Both
+  were made on 0.21 releases. See the [support matrix](../support.md) for
+  evidence of other backend and probe pairings. The project's own bench
   repeats a flash, a reset and a serial read of its demo every night on the
   current tree, and [CI examples](../ci-examples.md#the-bench-this-project-runs-itself)
   says what a green night claims and what it does not.

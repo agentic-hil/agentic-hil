@@ -1,0 +1,52 @@
+Why: Agentic HIL drives a debug probe through OpenOCD, the STM32CubeProgrammer CLI or pyOCD. Many embedded Rust projects already use probe-rs: one executable, no scripts or packs, with built-in support for a wide range of ARM and RISC-V chips on ST-LINK, CMSIS-DAP and J-Link probes. With a `type: probe-rs` backend such a project can use the tool it already has.
+
+Goal: a `debuggers` entry of `type: probe-rs` flashes, verifies, resets and probes a target through the configured debug probe, with the same policy, locking, reporting and refusal rules as the other backends. Every operation this backend does not offer fails explicitly.
+
+## Facts from probe-rs 0.32.0 (current release)
+
+Read from the source at tag `v0.32.0` (`probe-rs-tools/src/bin/probe-rs`, `probe-rs/src`) and from the released Linux executable's `--help`. The fake reproduces these lines. Nothing here was observed on a board yet.
+
+- `probe-rs --version` prints `probe-rs 0.32.0 (git commit: 48f5e4d)`.
+- **Probe selection:** `--probe VID:PID:Serial` (hexadecimal ids, for example `0483:374b:066A…`). Without it and with several probes the command prints `Available Probes:`, one line per probe and `Selection: `, and reads stdin. `--non-interactive` exists on every probe command. A selector without a match ends with `Probe not found`. A probe that cannot be opened ends with `Failed to open probe: <chain>`, a busy one can end with `Probe is already in use`.
+- **`probe-rs list`** needs no target and takes no selector. It prints `The following debug probes were found:` and per probe `[<n>]: <name> -- <vid>:<pid>[-<interface>]:<serial> (<driver>)`, with ` (inaccessible)` at the end when the user may not open it, or `No debug probes were found.`
+- **Chip selection:** `--chip <name>`, looked up in the built-in registry. An unknown name fails with `The chip '<name>' was not found in the database.` Without `--chip`, probe-rs tries to detect the chip. `probe-rs chip info <name>` prints the name, `Cores (<n>):` and the NVM and RAM ranges without touching hardware.
+- **`probe-rs download [options] <path>`** writes flash. `--binary-format elf|hex|bin|…`; a BIN needs `--base-address <address>`. `--verify` reads back after writing, a mismatch is `Flash content verification failed.` below `The flashing procedure failed for '<path>'.` `--reset` resets the core after the write. Without it nothing in the command restarts the target, which attaching has halted. Success ends with `     Finished in <seconds>s` on **stderr**, coloured on a terminal. `--disable-progressbars` removes the bars. `--chip-erase` and `--allow-erase-all` widen what may be erased.
+- **`probe-rs verify`** prints `Verification successful` or `Verification failed: contents do not match`, and **exits 0 in both cases**.
+- **`probe-rs reset`** resets the core and prints nothing on success. It has no halt option.
+- **`probe-rs info`** prints `Detected chip: <name>` when it can tell. Errors while probing are printed as `Error while probing target: <text>` or `Could not attach to target. Try running with --verbose …` and need not change the exit status.
+- Failure texts include `No connected probes were found.`, `Connecting to the chip was unsuccessful.`, `The protocol speed could not be set to '<n>' kHz.`, `Failed to open the debug probe.`
+- **Configuration from outside the command line:** `PROBE_RS_CHIP`, `PROBE_RS_PROBE`, `PROBE_RS_PROTOCOL`, `PROBE_RS_SPEED`, `PROBE_RS_CONNECT_UNDER_RESET`, `PROBE_RS_CYCLE_POWER`, `PROBE_RS_DRY_RUN`, `PROBE_RS_ALLOW_ERASE_ALL`, `PROBE_RS_CHIP_DESCRIPTION_PATH`, `PROBE_RS_PREFER_FLASH_ALGO` and `PROBE_RS_CONFIG_PRESET` are read from the environment. `.probe-rs.toml`, `.probe-rs.json` and `.probe-rs.yaml` files are merged from the working directory, the executable's directory and the home directory, and can define presets. A preset can add any option.
+
+## Scope
+
+1. **Configuration.** `type: probe-rs` in the loader, the types, `config.schema.json` and every place that lists debugger types.
+   - `probe_id` (the probe's serial number, as on the other probe backends) and `target_type` (the probe-rs chip name) are required.
+   - `executable` is optional, otherwise `probe-rs` is looked up on `PATH`. It is a native executable, not a pip extra.
+   - `flash_address` is read only for `.bin` artifacts. `connect_mode`, `timeout_s` and `permissions` work as on the other probe backends.
+   - Values that start with `-` or `@` are refused at load. The entry is locked under its probe identity, so it shares one lock with an `openocd`, `stlink` or `pyocd` entry for the same probe.
+2. **Pinning.** Every command that opens a probe carries the full selector, the chip and `--non-interactive`, and never reads stdin. The vendor and product id come from the probe listing for exactly this serial. Two probes with the same serial are refused as ambiguous. The backend never uses whichever probe answers first.
+3. **No outside influence.** Every `PROBE_RS_*` variable is removed from the child's environment, and the child runs where no foreign `.probe-rs.*` file applies: neither the workspace's nor the home directory's.
+4. **`flash_firmware`** accepts ELF, HEX and BIN, writes with `--verify`, and honours `reset_after_flash`. A BIN without `flash_address` is refused before contact. Success needs the confirmed end of the command, not only exit status 0. With `reset_after_flash: false` the result says what state the core is left in, as far as probe-rs's behaviour supports it. Never `--chip-erase`, `--allow-erase-all`, `--cycle-power`, `--dry-run`, `--preset` or `--prefer-flash-algorithm`.
+5. **`reset_target`** supports `run`. `halt` and `init` are refused as not supported, because the command line has no reset that leaves the core halted.
+6. **`probe_target`** reports whether the configured probe is present and the target answers, without writing or resetting. A command that ends with status 0 but prints an error is a failure. If probe-rs's own attach halts a running core, the result says so.
+7. **`debugger_probes_list`** reports the probes `probe-rs list` prints, with the inaccessible mark, and opens no target.
+8. **Typed debugging** (`debug_*`, symbol reads) is refused with `not_supported` before anything runs, and a test plan with a debug step is refused before its first step. `probe-rs gdb` is outside this issue.
+9. **Executable and version.** A missing executable and a version other than 0.32.x are refused as `debugger_not_found`, with `probe_rs_not_found` and `probe_rs_version_unsupported` as `backend_error_type`, both without contact.
+10. **Process handling, permissions, reports** as on the other backends: deadline and process-tree reaping, classification from probe-rs's own words with colour codes removed, the contact statement on every failure, probe serials and host paths kept out of reports and evidence, and the interlock with `allow_mass_erase` and `allow_raw_debugger_commands`.
+11. **Remediation catalogue** entries `<error_type>:probe-rs` for every public error type the backend returns, including the Linux udev rules, the Windows WinUSB driver, a wrong chip name and a probe held by another program.
+12. **Documentation:** a section in `docs/configuration.md`, a line in `docs/installation.md`, a row in `docs/support.md`, the MCP tool, troubleshooting and skill pages wherever they list the backends, and `CHANGELOG.md` under Unreleased. The support row names what the hardware run below has shown: STM32F446RE on an ST-LINK/V2-1. Other chips and probes are named as not proven.
+
+## Done when
+
+- `tests/fixtures/fake_probe_rs.py` stands in for probe-rs 0.32.0, never opens a device, logs its arguments and environment, and refuses any forbidden option and any probe command without the full selector. `tests/test_probe_rs_backend.py` covers each scope item against it, including `verify`-style failures that exit 0, a hang, two probes with one serial, and `PROBE_RS_*` variables and `.probe-rs.toml` files that must not take effect.
+- No other test can reach a real probe-rs.
+- ruff, mypy, the reference checks and the test suite pass, and the bundled plugin server is in sync.
+- **Hardware:** the configured bench check passes on a NUCLEO-F446RE through this branch's own server: probing; a verified flash of ELF, HEX and BIN with the new image seen on the serial port; a flash without reset; `reset_target` in `run`; a refused debug session; a refused wrong chip name and an absent probe; and the board still flashes afterwards. If the board contradicts a fact above, the board is right: correct the backend, the fake and the documentation.
+
+## Out of scope
+
+Debug sessions through `probe-rs gdb`, RTT, `probe-rs run`, custom chip descriptions, JTAG chains, `project_config_adopt_hardware` generating a probe-rs entry, and proof on RISC-V or other boards.
+
+Deliver this issue completely in one pull request. Gaps a review finds within this issue's scope are fixed in this pull request, not filed as follow-up issues. File a follow-up only for work clearly outside this issue.
+
+Refs hp-8472/hardci-hq#18

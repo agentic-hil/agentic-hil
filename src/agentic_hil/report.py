@@ -401,6 +401,27 @@ def config_in_force(config: AgenticHILConfig) -> JsonObject:
     return evidence
 
 
+def probe_rs_report_resources(resources: list[str]) -> list[str]:
+    # Keep a stable equality check for dead-owner recovery without publishing
+    # the physical lock names in the report. The live lease uses the same keys
+    # as the other backends.
+    return ["lock:" + hashlib.sha256(key.encode("utf-8")).hexdigest() for key in resources]
+
+
+def redact_probe_rs_report(config: AgenticHILConfig, report: JsonObject) -> JsonObject:
+    rows = report.get("probes", [])
+    entries = [entry for entry in config.debuggers.values() if entry.type == "probe-rs"]
+    secrets = {value for entry in entries for value in (entry.probe_id, entry.executable) if value}
+    secrets.update(row["probe_id"] for row in rows if isinstance(row, dict) and isinstance(row.get("probe_id"), str))
+    resources = report.get("resources")
+    # Recommits may use the already redacted result.
+    if isinstance(resources, list) and all(isinstance(key, str) for key in resources) and not all(
+        re.fullmatch(r"lock:[a-f0-9]{64}", key) for key in resources
+    ):
+        report = {**report, "resources": probe_rs_report_resources(resources)}
+    return redact_values(report, secrets)
+
+
 def write_report(config: AgenticHILConfig, report: JsonObject) -> JsonObject:
     # A supply serial never reaches a report on disk, whichever field of the run
     # carried it: every copy written below is made from this masked one.
@@ -412,6 +433,11 @@ def write_report(config: AgenticHILConfig, report: JsonObject) -> JsonObject:
     # That would replace the one fact the record is for with a fact about the
     # re-commit.
     enriched.setdefault(CONFIG_IN_FORCE_KEY, config_in_force(config))
+    live_probes = None
+    if enriched.get("backend") == "probe-rs":
+        if enriched.get("tool") == "debugger_probes_list":
+            live_probes = enriched.get("probes")
+        enriched = redact_probe_rs_report(config, enriched)
     # The per-run copy, staged non-green on disk and tracked here so it can be
     # promoted once every other required write has committed. Because the green
     # document is written last of all, no failure after it, and no failure of a
@@ -558,7 +584,7 @@ def write_report(config: AgenticHILConfig, report: JsonObject) -> JsonObject:
         # Reconcile it to what is returned. The placeholder is non-green already,
         # so even a failed reconciliation cannot leave a false success.
         _revoke_stale_canonical(committed_canonical, {key: value for key, value in enriched.items() if key != CANONICAL_REPORT_KEY})
-    return enriched
+    return {**enriched, "probes": live_probes} if live_probes is not None else enriched
 
 
 def _canonical_on_disk(canonical: Path) -> str | None:
@@ -953,11 +979,11 @@ def classify_failure_report(config: AgenticHILConfig, likely_causes: Callable[[s
         result["failed_step"] = report["failed_step"]
     if "step_error_type" in report:
         result["step_error_type"] = report["step_error_type"]
-    if report.get("backend") == "picotool":
+    if (backend := report.get("backend")) in {"picotool", "probe-rs"}:
         if "backend_output" in report:
             result["backend_output"] = report["backend_output"]
         advice: JsonObject = {key: report[key] for key in ("remediation", "do_not") if key in report}
-        result.update(advice or remediation_fields(error_type, "picotool", permission=report.get("permission")))
+        result.update(advice or remediation_fields(error_type, backend, permission=report.get("permission")))
     return attach_canonical_audit_evidence(config, result)
 
 

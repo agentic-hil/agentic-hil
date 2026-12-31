@@ -46,7 +46,7 @@ device only for its own duration, and between flash and read the board is free
 for anything else on the machine. Inside a run only the declared devices may be
 touched.
 
-Do not substitute `openocd`, `pyocd`, `esptool`, `picotool`, `st-flash`, `st-util`, `JLinkExe`,
+Do not substitute `openocd`, `pyocd`, `esptool`, `picotool`, `probe-rs`, `st-flash`, `st-util`, `JLinkExe`,
 `gdb`, `screen`, `minicom`, `picocom`, `cansend`, or `candump` for these tools, and do
 not open `/dev/tty*`, `COM*`, or a SocketCAN interface yourself. Reach for a raw
 command only when no Agentic HIL tool covers the request, and say plainly that
@@ -55,6 +55,11 @@ you are stepping outside the gate.
 When you write or change firmware this bench will flash, name the MCU and the board in the request (for example STM32F446RE on our own NUCLEO-F446RE), state the purpose of the firmware (what it tests) and that the board is your own, and use the HAL's API first (for example esp-hal's Rwdt) rather than raw register sequences for reset and watchdog hardware, because some agent providers' content checks can refuse firmware written that way.
 
 ## Answer hardware questions by calling a tool
+
+On `type: probe-rs`, check the configured probe with `probe_target` and use
+`flash_firmware` for verified ELF, HEX or BIN writes. Use `reset_target`
+with mode `run`. A probe attach can halt the core. Typed debug and symbol
+reads are unavailable.
 
 On a configured `type: picotool` board, use the same flash, reset and probe
 tools. Listing checks configured USB serials without rebooting. Use

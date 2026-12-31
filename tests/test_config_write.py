@@ -1205,10 +1205,7 @@ def test_a_bench_with_no_debugger_takes_one_through_the_config_tools(tmp_path: P
 
 
 def expected_debugger_type_enum() -> list[str]:
-    registered = ["openocd", "stlink", "pyocd", "esptool"]
-    if "picotool" in DEBUGGER_FIELD_MATRIX:
-        registered.append("picotool")
-    return registered
+    return ["openocd", "stlink", "pyocd", "esptool"] + [name for name in ("picotool", "probe-rs") if name in DEBUGGER_FIELD_MATRIX]
 
 
 def test_the_debug_stack_is_opened_by_the_description_grant_and_reaches_the_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1468,6 +1465,10 @@ def test_the_switch_demands_only_the_fields_this_surface_could_have_supplied() -
     if "picotool" in DEBUGGER_FIELD_MATRIX:
         assert (required["picotool"] & settable) - {"type"} == {"probe_id"}
         expected_unset_refused["picotool"] = {"probe_id"}
+    if "probe-rs" in DEBUGGER_FIELD_MATRIX:
+        assert (required["probe-rs"] & settable) - {"type"} == {"probe_id"}
+        assert required["probe-rs"] - settable == {"target_type"}
+        expected_unset_refused["probe-rs"] = {"probe_id", "target_type"}
     assert unset_refused == expected_unset_refused
 
 

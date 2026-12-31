@@ -61,7 +61,7 @@ DEBUGGER_BACKEND_URI_PREFIX = f"{DEBUGGER_BACKENDS_URI}/"
 JSON_MIME = "application/json"
 MARKDOWN_MIME = "text/markdown"
 
-BACKENDS = ("openocd", "stlink", "pyocd", "esptool", "picotool")
+BACKENDS = ("openocd", "stlink", "pyocd", "esptool", "picotool", "probe-rs")
 
 # The reactor and MCP plan reference share the default path and schema.
 DEFAULT_TEST_CONFIG_PATH = ".agentic-hil/testconfig.yaml"
@@ -934,6 +934,20 @@ _PROBE_BACKEND_COM_PORT: JsonObject = {
     "note": "Only an esptool entry names a com_ports entry; this backend is identified by its probe, so the key is refused at load. project_config_set does not remove it either, so an entry leaves esptool only in the file, by the operator's hand.",
 }
 DEBUGGER_FIELD_MATRIX: JsonObject = {
+    "probe-rs": {
+        "tool": "probe-rs 0.32.x",
+        "type": {"status": "required", "value": "probe-rs", "note": "Verified flash, run reset, target probe and USB probe inventory. Typed debugging and symbol reads are unavailable."},
+        "executable": {"status": "discovered", "note": "Uses native probe-rs from PATH unless configured explicitly. The executable must report version 0.32.x."},
+        "gdb_server_executable": {"status": "ignored"},
+        "com_port": _PROBE_BACKEND_COM_PORT,
+        "probe_id": {"status": "required", "unset": "refused", "note": "Exact USB probe serial. A live listing supplies the VID and PID. Duplicate or inaccessible matches are refused."},
+        "target_type": {"status": "required", "unset": "refused", "note": "Built-in probe-rs chip name, checked with chip info before contact. Set in the authoritative configuration."},
+        "interface": {"status": "ignored"},
+        "interface_cfg": {"status": "ignored"},
+        "target_cfg": {"status": "ignored"},
+        "connect_mode": {"status": "optional", "default": "hotplug", "enum": ["hotplug", "under_reset"], "note": "under_reset applies to flashing only and requires a wired reset line."},
+        "flash_address": {"status": "conditional", "note": "Required for BIN only. ELF and Intel HEX carry their addresses."},
+    },
     "picotool": {
         "tool": "picotool 2.x",
         "type": {"status": "required", "value": "picotool", "note": "Flashes, reboots and probes RP2040 and RP2350 boards through their USB ports. Typed debug is unavailable."},
@@ -1022,7 +1036,7 @@ MULTI_PROBE_RULE = {
 }
 
 FLASH_ADDRESS_RULE = {
-    "rule": "flash_address is required only for a .bin artifact, on every backend (openocd, stlink, pyocd, esptool and picotool).",
+    "rule": "flash_address is required only for a .bin artifact, on every backend.",
     "why": ".bin carries no load address. .elf and .hex do, and the field is not read for them.",
     "failure_when_missing": "error_type `invalid_argument` from flash_firmware, before anything reaches the target.",
     "example": "0x08000000 for STM32 internal flash; 0x10000 for an ESP-IDF application on an ESP32.",
@@ -2317,6 +2331,7 @@ Which field names the target depends on the backend. Setting the wrong one is si
 | `stlink` | none; STM32CubeProgrammer identifies the part itself | not applicable |
 | `pyocd` | `target_type` | pyOCD's built-in list plus every installed CMSIS device-family pack |
 | `esptool` | `target_type`, optional; unset, esptool reads the chip family off the ROM bootloader | esptool's own `--chip` list: `esp32`, `esp32s3`, `esp32c3`, ... |
+| `probe-rs` | `target_type`, required. The server checks the built-in registry with `chip info` before contact. | The probe-rs registry name, for example `STM32F446RETx`. |
 | `picotool` | `target_type`, optional. A configured family must match before flashing. Picotool 2.0.0 leaves the running chip family unknown. With picotool below 2.3.0 on Windows, use `reset_target` mode `halt` to enter BOOTSEL before flashing a running RP2040. | `rp2040`, `rp2350`. Recognized picotool releases are 2.0.0, 2.1.0, 2.1.1, 2.2.0, 2.2.0-a4, 2.3.0 and 2.3.1. |
 
 ## Known-good values, STM32 Nucleo-F446RE with the on-board ST-Link
@@ -2762,7 +2777,7 @@ MCP_RESOURCES: list[JsonObject] = [
         DEBUGGER_BACKENDS_URI,
         "debugger-backends",
         "Required fields per debugger backend",
-        "Which of type, executable, gdb_server_executable, com_port, probe_id, target_type, interface, interface_cfg, target_cfg, connect_mode and flash_address each of openocd, stlink, pyocd, esptool and picotool requires, discovers, ignores, or refuses. Includes when probe_id and flash_address are required, which backend can connect under reset, how esptool uses a com_ports entry, how picotool selects a Pico board by USB serial, and how bootstrap discovery chooses a backend.",
+        "Which of type, executable, gdb_server_executable, com_port, probe_id, target_type, interface, interface_cfg, target_cfg, connect_mode and flash_address each of openocd, stlink, pyocd, esptool, picotool and probe-rs requires, discovers, ignores, or refuses. Includes when probe_id and flash_address are required, which backend can connect under reset, how esptool uses a com_ports entry, how picotool selects a Pico board by USB serial, and how bootstrap discovery chooses a backend.",
         JSON_MIME,
     ),
     _resource_descriptor(
@@ -2835,7 +2850,7 @@ MCP_RESOURCE_TEMPLATES: list[JsonObject] = [
         "uriTemplate": DEBUGGER_BACKEND_URI_PREFIX + "{backend}",
         "name": "debugger-backend",
         "title": "Required fields for one debugger backend",
-        "description": "The field matrix for a single backend: openocd, stlink, pyocd, esptool or picotool.",
+        "description": "The field matrix for a single backend: openocd, stlink, pyocd, esptool, picotool or probe-rs.",
         "mimeType": JSON_MIME,
     },
 ]

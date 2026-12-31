@@ -421,7 +421,16 @@ def load_config(config_path: str | None = None, work_dir: str | None = None) -> 
             {"workspace_root": str(workspace), "expected_workspace": str(Path(work_dir).resolve())},
         )
     state_root = validated_state_root(str(raw["state_root"]), workspace, resolved_config_path)
-    return assembled_config(raw, document, resolved_config_path, state_root, config_digest(loaded_bytes))
+    config = assembled_config(raw, document, resolved_config_path, state_root, config_digest(loaded_bytes))
+    if not any(entry.type == "probe-rs" for entry in config.debuggers.values()):
+        return config
+    # Pin the native executable when the probe-rs entry is loaded, including
+    # callers of load_config that don't go through server startup.
+    debuggers = {
+        name: pin_one_debugger(config, entry, f"debuggers.{name}") if entry.type == "probe-rs" else entry
+        for name, entry in config.debuggers.items()
+    }
+    return replace(config, debuggers=debuggers, debugger=debuggers.get(config.debugger_id) if config.debugger_id else None)
 
 
 def assembled_config(raw: Any, document: ValidatedDocument, resolved_config_path: str, state_root: Path, digest: str) -> AgenticHILConfig:
@@ -568,7 +577,7 @@ def load_authoritative_config(expected_workspace: str | Path | None = None, *, c
             "The automatically discovered config is not canonical for this workspace.",
             {"path": str(resolved), "expected_path": str(project_config_path(workspace)), "workspace_root": config.workspace_root},
         )
-    return validate_pinned_probe_ownership(pin_configured_paths(pin_configured_executables(config)))
+    return validate_pinned_probe_ownership(pin_configured_paths(pin_configured_executables(config, probe_rs_pinned=True)))
 
 
 def validate_pinned_probe_ownership(config: AgenticHILConfig) -> AgenticHILConfig:
@@ -996,6 +1005,7 @@ def host_debugger_executable(debugger_type: str) -> str | None:
         # just as likely to be a stray copy of the 4.x script.
         "esptool": ["esptool"],
         "picotool": ["picotool", "picotool.exe"],
+        "probe-rs": ["probe-rs", "probe-rs.exe"],
     }[debugger_type]
     for candidate in candidates:
         found = shutil.which(candidate)
@@ -1073,7 +1083,7 @@ def revalidate_permission_dependent_pinning(config: AgenticHILConfig) -> Agentic
     )
 
 
-def pin_configured_executables(config: AgenticHILConfig) -> AgenticHILConfig:
+def pin_configured_executables(config: AgenticHILConfig, *, probe_rs_pinned: bool = False) -> AgenticHILConfig:
     gdb_configured = config.debug.gdb_executable
     gdb_executable = configured_executable(
         config,
@@ -1107,7 +1117,10 @@ def pin_configured_executables(config: AgenticHILConfig) -> AgenticHILConfig:
     # load on any host that has not installed the backend yet. It becomes the
     # placeholder instead: `doctor` says the check was skipped and names why, and
     # the entry drives nothing until it has a toolchain.
-    debuggers = {name: pin_one_debugger(config, named, f"debuggers.{name}") for name, named in config.debuggers.items()}
+    debuggers = {
+        name: named if probe_rs_pinned and named.type == "probe-rs" else pin_one_debugger(config, named, f"debuggers.{name}")
+        for name, named in config.debuggers.items()
+    }
     return replace(
         config,
         debuggers=debuggers,
@@ -3579,7 +3592,11 @@ def resolve_esptool_ports(debuggers: dict[str, DebuggerConfig], com_ports: dict[
     return resolved
 
 
-DEBUGGER_TYPES = ("openocd", "stlink", "pyocd", "esptool", "picotool")
+DEBUGGER_TYPES = ("openocd", "stlink", "pyocd", "esptool", "picotool", "probe-rs")
+
+
+def valid_probe_rs_value(value: str | None) -> bool:
+    return bool(value and value.strip() and not value.lstrip().startswith(("-", "@")) and "\x00" not in value)
 
 
 def named_debugger_config(name: str, value: Any, default_target: TargetConfig) -> DebuggerConfig:
@@ -3626,6 +3643,16 @@ def debugger_config(raw: JsonObject, debugger_type: str, field: str = "debugger"
             raise ConfigError("config_invalid", "The picotool target_type must be rp2040 or rp2350.", {"field": f"{field}.target_type"})
         if executable is not None:
             executable = str(Path(executable))
+    if debugger_type == "probe-rs":
+        for key, value in (("probe_id", probe_id), ("target_type", target_type), ("executable", executable)):
+            if key == "executable" and value is None:
+                continue
+            if not valid_probe_rs_value(value):
+                raise ConfigError(
+                    "config_invalid",
+                    f"{field}.{key} must name a probe-rs value and cannot start with '-' or '@'.",
+                    {"field": f"{field}.{key}"},
+                )
     return DebuggerConfig(
         type=debugger_type,  # type: ignore[arg-type]
         executable=executable,
@@ -3710,8 +3737,7 @@ def reject_esptool_probe_identity(raw: JsonObject, field: str) -> None:
 # for what each of them has always done: connect to the target as it is. For
 # esptool that already includes a reset, because the ROM bootloader is entered
 # through the board's DTR and RTS lines on every call.
-# `under_reset` is on the one backend that has a documented option for it and is
-# refused on the other two, so a value that would be silently ignored is a
+# `under_reset` is available on ST-Link and probe-rs. A value that would be silently ignored is a
 # refusal at load instead. That is the same rule `target_type` is *not* held to,
 # and deliberately: an ignored `target_type` is a field the wrong backend reads,
 # while an ignored `under_reset` is a bench that asked to stop erasing under a
@@ -3722,6 +3748,7 @@ DEBUGGER_CONNECT_MODES: dict[str, tuple[str, ...]] = {
     "pyocd": ("hotplug",),
     "esptool": ("hotplug",),
     "picotool": ("hotplug",),
+    "probe-rs": ("hotplug", "under_reset"),
 }
 DEFAULT_DEBUGGER_CONNECT_MODE = "hotplug"
 
