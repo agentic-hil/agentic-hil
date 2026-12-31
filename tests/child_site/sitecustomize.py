@@ -13,6 +13,7 @@ would sit on the path of children that bring their own sitecustomize.
 import importlib.abc
 import os
 import pathlib
+import shutil
 import sys
 
 _VARIABLE = "AGENTIC_HIL_TEST_MACHINE_DEVICE_LOCK_ROOT"
@@ -55,6 +56,12 @@ _SCRIPT_SETTINGS = {
         "AGENTIC_HIL_FAKE_OPENOCD_" + name for name in ("ARGV_LOG", "VERSION", "ADAPTER_DRIVER", "CALL", "SCRATCH")
     ),
     "fake_picotool.py": _PICOTOOL_SETTINGS,
+    "fake_probe_rs.py": tuple(
+        "AGENTIC_HIL_FAKE_PROBE_RS_" + name
+        for name in (
+            "LOG", "VERSION", "ROWS", "RAW_COMMAND", "STDOUT", "STDERR", "EXIT", "HANG", "VERIFY_MISMATCH", "RAM_START",
+        )
+    ),
     "picotool.py": _PICOTOOL_SETTINGS,  # Copies used by test_picotool_backend.py
     "fake_pyocd.py": ("FAKE_PYOCD_GDBSERVER_EVENTS", "FAKE_PYOCD_GDBSERVER", "FAKE_PYOCD_GDBSERVER_RELEASE"),
     "fake_pyocd_halt_recorded.py": ("AGENTIC_HIL_FAKE_PYOCD_CORE_STATE",),
@@ -69,6 +76,19 @@ _SCRIPT_SETTINGS = {
 }
 
 
+def is_native_probe_rs(command):
+    return pathlib.Path(os.fsdecode(command)).name.lower() in {"probe-rs", "probe-rs.exe"}
+
+
+def _without_host_probe_rs(command, *args, **kwargs):
+    if is_native_probe_rs(command):
+        return None
+    return _system_which(command, *args, **kwargs)
+
+
+_system_which = shutil.which
+
+
 class BackendFixtureSubprocess:
     """Supply scripted settings to known test doubles after the product builds its environment."""
 
@@ -79,6 +99,9 @@ class BackendFixtureSubprocess:
         return getattr(self._subprocess, name)
 
     def Popen(self, args, *positional, env=None, **options):
+        program = options.get("executable", args[0] if isinstance(args, (list, tuple)) and args else args)
+        if os.environ.get(_VARIABLE) and isinstance(program, (str, bytes, os.PathLike)) and is_native_probe_rs(program):
+            raise AssertionError("Ordinary tests must use the probe-rs fixture")
         if (
             env is not None
             and os.environ.get(_VARIABLE)
@@ -147,4 +170,5 @@ class _Finder(importlib.abc.MetaPathFinder):
 
 
 if __name__ == "sitecustomize" and os.environ.get(_VARIABLE):
+    shutil.which = _without_host_probe_rs
     sys.meta_path.insert(0, _Finder())

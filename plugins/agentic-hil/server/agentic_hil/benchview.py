@@ -70,7 +70,7 @@ _UNREADABLE_NEXT_STEP = (
 # while no debugger is held, and the one that reads the host's USB serial
 # inventory and opens nothing. esptool has no probe to list.
 _LISTED_BY_OPENING = frozenset({"pyocd", "stlink", "picotool"})
-_LISTED_FROM_INVENTORY = frozenset({"openocd"})
+_LISTED_FROM_INVENTORY = frozenset({"openocd", "probe-rs"})
 _LISTABLE = _LISTED_BY_OPENING | _LISTED_FROM_INVENTORY
 # The host's serial port inventory, kept beside the probe listings.
 _PORTS = "com_ports"

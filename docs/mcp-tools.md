@@ -21,6 +21,12 @@ Host configuration schemas are not portable: VS Code uses `servers`, Claude Code
 
 ## The tool surface
 
+For probe-rs, `debugger_probes_list` returns the USB inventory with inaccessible
+probes marked. `probe_target` checks that the configured chip answers a
+single RAM word read. Attaching can halt the core. `flash_firmware` verifies
+the write, `reset_target` accepts `run`, and typed debug and symbol tools
+return `not_supported`.
+
 For configured RP2040 and RP2350 boards, picotool lists only the configured
 USB serials and probes without rebooting. Use `com_ports_list` to find the
 serial while the application runs with USB stdio. `flash_firmware` verifies UF2,
@@ -29,7 +35,7 @@ ELF and BIN, and `reset_target` supports `run` (application) and `halt`
 
 | Group | Tools | Notes |
 |-------|-------|-------|
-| Debugger | `debugger_info`, `debugger_probes_list`, `probe_target`, `reset_target` | Before configuration exists, MCP probe-ID listing uses bootstrap enumeration under the machine-wide discovery lock; after configuration, it runs the configured backend's own enumeration on pyOCD and STM32CubeProgrammer; OpenOCD has none, so on an OpenOCD bench the ids come from this host's USB serial inventory, which names an ST-Link and no other adapter, and `discovered_by` says which enumeration answered. An OpenOCD entry whose `interface_cfg` names another adapter still refuses `not_supported`. `reset_target` modes `run` and `halt` work on every backend; `init` also runs the target's reset-init event script and is OpenOCD-only: stlink and pyocd refuse it with `not_supported` rather than halting instead. On pyocd `probe_target` connects with the target pack's DebugCoreStart sequence disabled, as the reads do, so probing a core `reset_target` halted leaves it halted. An esptool entry has no probe: `debugger_probes_list` answers `not_supported` and points at `com_ports_list`, `probe_target` resets the ESP32 into its ROM bootloader to read it and so needs `allow_reset` too, `reset_target` mode `halt` holds the chip in that bootloader, and `init` is refused as on stlink and pyocd |
+| Debugger | `debugger_info`, `debugger_probes_list`, `probe_target`, `reset_target` | Before configuration exists, MCP probe-ID listing uses bootstrap enumeration under the machine-wide discovery lock. After configuration, pyOCD, STM32CubeProgrammer and probe-rs provide their own enumeration. OpenOCD uses the host's USB serial inventory for ST-Link. The `discovered_by` field identifies the enumeration. OpenOCD entries with other adapters return `not_supported`. Every backend supports `run` reset. OpenOCD, STM32CubeProgrammer, pyOCD, esptool and picotool also support `halt`. OpenOCD's `init` mode runs the target's reset-init event script. On pyOCD, `probe_target` disables the target pack's DebugCoreStart sequence so a halted core stays halted. On esptool, `debugger_probes_list` returns `not_supported` and points to `com_ports_list`. Probing resets the ESP32 into its ROM bootloader and needs `allow_reset`. Reset mode `halt` holds the chip in that bootloader. |
 | Firmware | `flash_firmware`, `artifact_upload` | artifacts are validated, rechecked, and copied to private process staging before flashing; `allow_reset` is additionally required when `reset_after_flash` is requested |
 | Serial | `com_ports_list`, `com_session_start`, `com_session_stop`, `com_write`, `com_read` | named ports only, buffered background reader |
 | CAN | `can_buses_list`, `can_session_start`, `can_session_stop`, `can_send`, `can_read` | PEAK, SocketCAN, or a process bridge; buses with `shares:` use a named participant on every session call and run declaration |

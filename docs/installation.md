@@ -275,6 +275,9 @@ shell is one copy away once you have read what is in them.
 
 ## Platforms and debugger backends
 
+Install the native probe-rs 0.32.x executable separately for `type: probe-rs`.
+Put it on PATH or set `debuggers.<name>.executable` to its absolute path.
+
 Install native picotool separately for RP2040 and RP2350 USB flashing,
 reboot and probing. Put it on `PATH` or set `debuggers.<name>.executable`.
 Recognized releases are 2.0.0, 2.1.0, 2.1.1, 2.2.0, 2.2.0-a4, 2.3.0 and 2.3.1.

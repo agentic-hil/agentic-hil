@@ -266,7 +266,7 @@ class ProjectPermissions:
 
 @dataclass(frozen=True)
 class DebuggerConfig:
-    type: Literal["openocd", "stlink", "pyocd", "esptool", "picotool"]
+    type: Literal["openocd", "stlink", "pyocd", "esptool", "picotool", "probe-rs"]
     executable: str | None
     probe_id: str | None
     target_type: str | None

@@ -281,7 +281,8 @@
               "stlink",
               "pyocd",
               "esptool",
-              "picotool"
+              "picotool",
+              "probe-rs"
             ],
             "description": "Which debug stack drives this probe. It is part of the bench description and is settable behind allow_config_description_write, beside executable, interface_cfg and target_cfg, which already decide which binary runs with which scripts. A change to it is refused unless the entry that comes out of the call carries what the named backend requires and this surface can write: switching to openocd needs interface_cfg and target_cfg, so a backend switch lands whole or not at all. Send executable in the same call too, or null to have the new backend's binary discovered, because an executable already in the entry was chosen for the backend the entry is leaving. esptool flashes Espressif chips through their ROM bootloader over a serial line; it needs com_port, which this surface cannot write, so an entry becomes esptool only through the file."
           },
@@ -351,7 +352,7 @@
               "hotplug",
               "under_reset"
             ],
-            "description": "How the probe attaches to the target for a flash. hotplug connects to the running core, which is what every configuration written before this key existed does and what the default keeps doing. under_reset holds the target in reset while the connection is made, which is the remedy for a core that runs from flash and defeats the erase; it needs the probe's reset line wired to the target's NRST (an on-board ST-Link has it). Read by the stlink backend only, where it selects STM32CubeProgrammer's mode=HOTPLUG or mode=UR for the flash command; probe_target keeps connecting hot plug so it stays the least intrusive call, and reset_target keeps its own NORMAL connect. openocd, pyocd and esptool refuse under_reset at load rather than ignoring it; esptool resets the chip into its bootloader on every call already."
+            "description": "How the probe attaches to the target for a flash. hotplug connects to the running core, which is what every configuration written before this key existed does and what the default keeps doing. under_reset holds the target in reset while the connection is made, which is the remedy for a core that runs from flash and defeats the erase; it needs the probe's reset line wired to the target's NRST (an on-board ST-Link has it). On stlink it selects STM32CubeProgrammer's mode=HOTPLUG or mode=UR for flash. On probe-rs, under_reset adds --connect-under-reset for flash. Neither uses this key for probe_target or reset_target. openocd, pyocd, esptool and picotool refuse under_reset at load."
           },
           "interface_cfg": {
             "type": "string",

@@ -34,10 +34,9 @@ SUPPORTED_MCP_PROTOCOL_VERSIONS = {"2024-11-05", "2025-03-26", "2025-06-18"}
 # widening are each said by the result that meets them, with its catalogue
 # entry, to the session that meets them.
 SERVER_INSTRUCTIONS = (
-    "This project's target board is reachable only through these tools. Every request that touches it (flashing, "
-    "resetting, probing, debugging, UART or CAN traffic, firmware artifacts, test reports) is answered by calling "
-    "them, before reaching for a shell.\n"
-    "Never substitute openocd, pyocd, esptool, st-flash, st-info, st-util, JLinkExe, gdb, screen, minicom, picocom, cansend, "
+    "Use these tools for every request that touches the board, including flashing, resetting, probing, debugging, "
+    "UART or CAN traffic, firmware artifacts and test reports. Call them before reaching for a shell.\n"
+    "Never substitute openocd, pyocd, esptool, probe-rs, st-flash, st-info, st-util, JLinkExe, gdb, screen, minicom, picocom, cansend, "
     "candump, a Makefile target that runs one of them, or direct access to /dev/tty*, COM* or a SocketCAN interface: "
     "they go around the policy these tools enforce, and the operator cannot audit them.\n"
     "A permission_denied result is the answer: report the denied permission and stop. Never edit the authoritative "

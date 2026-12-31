@@ -128,6 +128,87 @@ def setup_remedies(ErrorRemedy: type[_ErrorRemedy]) -> dict[str, _ErrorRemedy]:
             "The selected operation conflicts with the permissions of this picotool entry.",
             ("Review `{permission}` in the authoritative configuration. Flashing requires allow_flash with both flash interlocks disabled. Explicit reset and starting the application after flashing require allow_reset.",),
         ),
+        "adapter_not_found:probe-rs": ErrorRemedy(
+            "probe-rs could not resolve the configured serial to one accessible probe or could not open that probe.",
+            (
+                "Check the USB connection and compare the configured probe_id with debugger_probes_list. If more than one probe has that serial, disconnect the duplicate before retrying.",
+                "On Linux, install the probe's udev rules and check the account's USB access. On Windows, check that the probe's interface has the appropriate WinUSB driver.",
+            ),
+        ),
+        "debugger_not_found:probe-rs": ErrorRemedy(
+            "The host could not start a supported native probe-rs 0.32.x executable.",
+            (
+                "Install the native probe-rs 0.32.x executable on the host.",
+                "Put it on PATH or set debuggers.<name>.executable to the installed binary.",
+            ),
+        ),
+        "device_busy:probe-rs": ErrorRemedy(
+            "Another owner is using the configured probe.",
+            (
+                "Wait for the current lease to finish. If another program owns the probe, close that program's debug session before retrying.",
+            ),
+        ),
+        "flash_failed:probe-rs": ErrorRemedy(
+            "probe-rs did not confirm a completed firmware download.",
+            (
+                "Read the diagnostic, check the image and flash address for the configured chip, and establish the target state before retrying.",
+            ),
+        ),
+        "invalid_argument:probe-rs": ErrorRemedy(
+            "The probe-rs operation lacks a valid input.",
+            (
+                "For flashing, use ELF, Intel HEX or BIN. Set flash_address to the image's flash address for BIN.",
+                "Check the configured probe_id and target_type.",
+            ),
+        ),
+        "not_supported:probe-rs": ErrorRemedy(
+            "The probe-rs backend supports run reset and has no typed debugging or symbol reads.",
+            (
+                "Use reset_target with mode run for a reset. Use a backend that supports the requested debug or reset operation when that operation is required.",
+            ),
+        ),
+        "permission_denied:probe-rs": ErrorRemedy(
+            "The authoritative configuration does not permit the requested probe-rs operation.",
+            (
+                "Have the operator review the permission named in the refusal. Flashing requires allow_flash with both flash interlocks disabled. Reset and post-flash reset require allow_reset.",
+            ),
+        ),
+        "probe_discovery_failed:probe-rs": ErrorRemedy(
+            "probe-rs did not return a confirmed probe inventory.",
+            (
+                "Read the listing diagnostic and check the installed probe-rs version, USB access and driver.",
+            ),
+        ),
+        "reset_failed:probe-rs": ErrorRemedy(
+            "probe-rs did not confirm the requested run reset.",
+            (
+                "Check the diagnostic, target power and reset wiring. Establish the target state before retrying.",
+            ),
+        ),
+        "target_not_detected:probe-rs": ErrorRemedy(
+            "probe-rs did not confirm a response from the target through the selected probe.",
+            (
+                "Check target power, debug wiring, the configured chip, and the protocol and speed named in the diagnostic.",
+            ),
+        ),
+        "target_type_invalid:probe-rs": ErrorRemedy(
+            "The configured chip name was refused by the probe-rs chip registry.",
+            (
+                "Confirm the exact chip on the board. Set target_type to its built-in probe-rs registry name.",
+            ),
+        ),
+        "timeout:probe-rs": ErrorRemedy(
+            "The probe-rs command did not finish within the configured deadline.",
+            (
+                "Read the diagnostic and check the reported contact and cleanup state before retrying. Review timeout_s if the operation needs more time.",
+            ),
+        ),
+        "verify_failed:probe-rs": ErrorRemedy(
+            "probe-rs reported that the flash contents do not match the firmware image.",
+            (
+                "Check that the image and address match the target. Establish the target state before flashing a known image with verification.",
+            ),
+        ),
         "server_not_configured": ErrorRemedy(
             meaning="The authoritative configuration has no server block, so this bench serves no jobs.",
             remediation=(

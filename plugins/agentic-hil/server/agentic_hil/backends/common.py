@@ -199,19 +199,23 @@ class CompletedCommand:
         return self.not_executable_reason is not None
 
 
-def spawn_command(command: list[str], cwd: str, timeout_seconds: float, env: dict[str, str] | None = None) -> CompletedCommand:
+def spawn_command(
+    command: list[str], cwd: str, timeout_seconds: float, env: dict[str, str] | None = None, *, close_stdin: bool = False,
+) -> CompletedCommand:
     """Run `command` to completion and hand back what it printed.
 
     By default the child gets platform and toolchain settings. An explicit
     `env` supplies the entire child environment.
     """
     try:
+        stdin = {"stdin": subprocess.DEVNULL} if close_stdin else {}
         child = spawn_managed_process(
             command,
             cwd=cwd,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             env=child_environment(BACKEND_TOOLCHAIN_ENV) if env is None else env,
+            **stdin,
         )
     except FileNotFoundError:
         return CompletedCommand(stdout="", stderr="", returncode=None, timed_out=False, not_found=True)

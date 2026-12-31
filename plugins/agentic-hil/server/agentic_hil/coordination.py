@@ -51,6 +51,7 @@ from agentic_hil.report import (
     CALL_SCOPED_LEASE_TOOLS,
     CONFIG_IN_FORCE_KEY,
     CONTACT_MARKER_KEY,
+    probe_rs_report_resources,
     read_report_state,
     with_job_fields,
 )
@@ -2125,7 +2126,8 @@ class HardwareCoordinator:
             return None
         if report.get("audit_ok") is False:
             return None
-        if sorted({item for item in report.get("resources", []) if isinstance(item, str)}) != resources:
+        expected_resources = probe_rs_report_resources(resources) if report.get("backend") == "probe-rs" else resources
+        if sorted({item for item in report.get("resources", []) if isinstance(item, str)}) != sorted(expected_resources):
             return None
         in_force = report.get(CONFIG_IN_FORCE_KEY)
         if not isinstance(in_force, dict):

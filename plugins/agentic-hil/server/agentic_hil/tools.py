@@ -130,6 +130,7 @@ from agentic_hil.report import (
     merge_audit_status,
     overall_success,
     read_last_report,
+    redact_probe_rs_report,
     report_write_failed,
     write_report,
 )
@@ -869,7 +870,9 @@ class AgenticHILToolService:
                 # either would drive the board to answer a question about it and
                 # report an incident it had just ended. `agentic-hil lease-status`
                 # reads the same record with no seam at all.
-                if name != "hardware_lease_status":
+                # Unsupported probe-rs debug calls are also answered without
+                # touching the bench, even if an earlier operation left an incident.
+                if name != "hardware_lease_status" and not (name.startswith("debug_") and result.get("backend") == "probe-rs"):
                     result = self._stand_down_after_call(result)
                 if name in ESPTOOL_PORT_TOOLS:
                     result = self._name_the_session_holding_the_port(name, result)
@@ -902,6 +905,11 @@ class AgenticHILToolService:
             if name in debugger_tools():
                 result = attach_debugger_remediation(result)
             result = attach_quarantine_guidance(result)
+            if result.get("backend") == "probe-rs":
+                probes = result.get("probes") if name == "debugger_probes_list" else None
+                result = redact_probe_rs_report(self.config, result)
+                if probes is not None:
+                    result["probes"] = probes
             # A supply serial leaves no tool result in clear, whichever subsystem
             # or exception put it there. Masked last, so nothing attached above
             # carries one past this point.
@@ -1185,6 +1193,12 @@ class AgenticHILToolService:
         if name in dispatch:
             if name in debugger_tools() and self.config.debugger is None:
                 return unbound_debugger_error(name, self.config)
+            if name.startswith("debug_") and _backend_kind(self.config) == "probe-rs":
+                # This backend cannot execute debug calls. Refuse before
+                # acquiring a lease, staging an artifact, or attempting recovery.
+                from agentic_hil.backends.probe_rs import unsupported_debug
+
+                return unsupported_debug(name)
             # A naming check, not a hardware one: with only one configured
             # debugger this call can only ever mean that one entry, so there is
             # no other name it could be confused with and nothing to demand a

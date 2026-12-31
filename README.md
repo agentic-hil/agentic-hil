@@ -89,6 +89,8 @@ Each hardware action returns a structured result with its outcome, diagnostics, 
 
 Agentic HIL connects to your probe through its backend: ST-Link through OpenOCD or the STM32CubeProgrammer CLI, and CMSIS-DAP probes through pyOCD. It also flashes and resets ESP32 targets through esptool and their USB-UART bridge, and RP2040 and RP2350 boards through picotool and their own USB port, without opening a debug session. Hardware support follows the probe and backend.
 
+The probe-rs 0.32.x backend provides verified ELF, HEX and BIN flashing, run reset and probing. See the [probe-rs configuration](docs/configuration.md#a-debug-probe-through-probe-rs) and [hardware support matrix](docs/support.md).
+
 Send commands and read responses over serial ports and CAN buses using PCAN, SocketCAN, or a custom bridge. Several runs can share a CAN bus through the broker.
 
 Agentic HIL runs on Linux, macOS, and Windows with Python 3.10 or newer, with CI coverage across all three platforms. The [Nucleo-F446RE example](examples/nucleo-f446re_demo/) takes you through a complete run on the board used to demonstrate the loop. Two more worked examples cover a [Raspberry Pi Pico H](examples/pico-rp2040_demo/) (RP2040) behind a Raspberry Pi Debug Probe and an [Arduino Nano ESP32](examples/nano-esp32s3_demo/) (ESP32-S3) on its native USB port. See [installation](docs/installation.md) for backend and platform details.

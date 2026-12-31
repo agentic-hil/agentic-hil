@@ -99,6 +99,13 @@ Fix: stop and ask the human operator. The operator reviews the external config c
 
 ## 4. `debugger_not_found`
 
+For `type: probe-rs`, install native probe-rs 0.32.x and add it to `PATH` or
+set the debugger's `executable`. Check that the installation directory has no
+`.probe-rs.*` files. For an absent or inaccessible probe, compare `probe_id`
+with `debugger_probes_list`, check Linux udev rules or the Windows WinUSB driver,
+and close any other session holding the probe. For a wrong chip, set
+`target_type` to the chip's built-in probe-rs registry name.
+
 For `type: picotool`, install native picotool and add it to `PATH` or set
 `debuggers.<name>.executable`. Recognized releases are 2.0.0, 2.1.0, 2.1.1,
 2.2.0, 2.2.0-a4, 2.3.0 and 2.3.1. `picotool_not_found` means it could not be started.

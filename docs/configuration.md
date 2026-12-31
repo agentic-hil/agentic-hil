@@ -158,6 +158,7 @@ debuggers:
   dut:
     type: "openocd"          # or "pyocd" (most Cortex-M targets), "stlink" (STM32CubeProgrammer CLI),
                              # or "esptool" (an ESP32 through its USB-UART bridge; see below)
+                             # or "probe-rs" (requires probe_id and target_type)
     probe_id: "0668FF383036" # required once several probes are configured: it is
                              # the only field that selects a physical probe
     # OpenOCD search names: OpenOCD resolves them against its own script path,
@@ -274,7 +275,7 @@ debuggers:
 
 Three things bound it:
 
-- **Only `type: stlink` carries it.** OpenOCD reaches the target through the scripts named by `interface_cfg` and `target_cfg`, and connecting under reset is a `reset_config` decision inside them that depends on how SRST is wired for that adapter and part; ask for it there. Nothing this key could say reaches pyOCD: the one connect option this server passes there belongs to the typed memory reads and is fixed at `--connect attach`, with the target pack's DebugCoreStart sequence disabled so the connect leaves a halted core halted. `probe_target` keeps pyOCD's default connect, which is attach as well, and disables the same sequence. Both backends *refuse* `under_reset` when the file is loaded, with `config_invalid` naming the field, rather than reading a value they would then ignore.
+- **ST-Link and probe-rs carry it.** See [the probe-rs configuration](#a-debug-probe-through-probe-rs) for that backend. OpenOCD reaches the target through the scripts named by `interface_cfg` and `target_cfg`, and connecting under reset is a `reset_config` decision inside them that depends on how SRST is wired for that adapter and part; ask for it there. Nothing this key could say reaches pyOCD: the one connect option this server passes there belongs to the typed memory reads and is fixed at `--connect attach`, with the target pack's DebugCoreStart sequence disabled so the connect leaves a halted core halted. `probe_target` keeps pyOCD's default connect, which is attach as well, and disables the same sequence. Both backends *refuse* `under_reset` when the file is loaded, with `config_invalid` naming the field, rather than reading a value they would then ignore.
 - **Only `flash_firmware` reads it.** `probe_target` keeps connecting hot plug, because it is the least intrusive call this server makes and it erases nothing. `reset_target` and the typed memory reads keep their own connect: what they do to the target is decided by the operation, not by this key. The reads connect hot plug for a reason of their own, and it is the opposite of this key's: `mode=UR` holds the target in reset, and RAM read through a held reset line is not a measurement of anything the firmware did. The pyOCD reads connect with `attach` for exactly that reason, and pyOCD's other three connect modes all halt or reset.
 - **The reset line has to be wired.** STM32CubeProgrammer pairs `UR` with a hardware reset, so the probe's reset pin must reach the target's NRST. Check the specific board's wiring rather than assuming the on-board ST-Link provides that connection; with only SWDIO, SWCLK and ground connected, the connect will fail rather than fall back.
 
@@ -367,6 +368,23 @@ job artifacts private and publish the sanitized result from
 
 The demo images at `0x0` replace the factory bootloader. Restore the factory
 bootloader before returning to the original firmware.
+
+## A debug probe through probe-rs
+
+Set `type: probe-rs`, `probe_id` to the exact probe serial from
+`debugger_probes_list`, and `target_type` to the chip's built-in probe-rs name
+such as `STM32F446RETx`. The host needs native probe-rs 0.32.x on PATH or at the
+configured `executable`. Keep `.probe-rs.*` files out of the installation
+directory. The server isolates the working directory, home and environment.
+
+`flash_firmware` verifies ELF, Intel HEX and BIN writes. Set `flash_address`
+for BIN. `connect_mode: under_reset` applies only to flashing and requires a
+wired reset line. Flashing leaves the core halted unless you request
+`reset_after_flash: true` and the configuration grants reset.
+`probe_target` attaches to the configured chip and reads one 32-bit word
+from a RAM range reported by the built-in chip registry. It writes no memory
+and sends no reset. Attaching can halt the core. `reset_target` supports
+`run`. Typed debug and symbol reads are unavailable.
 
 ## An RP2040 or RP2350 board through picotool
 

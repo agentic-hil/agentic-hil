@@ -3,7 +3,7 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Protocol
 
-from agentic_hil.config import ConfigError
+from agentic_hil.config import DEBUGGER_TYPES, ConfigError
 from agentic_hil.types import AgenticHILConfig, ChannelStatus, JsonObject, SupplyIdentity
 
 
@@ -252,8 +252,12 @@ def create_debugger_backend(config: AgenticHILConfig) -> DebuggerBackend:
         from agentic_hil.backends.picotool import PicotoolBackend
 
         return PicotoolBackend(config)
+    if config.debugger.type == "probe-rs":
+        from agentic_hil.backends.probe_rs import ProbeRsBackend
+
+        return ProbeRsBackend(config)
     raise ConfigError(
         "config_invalid",
         "Unsupported debugger.type.",
-        {"field": f"debuggers.{config.debugger_id}.type", "value": config.debugger.type, "allowed_values": ["openocd", "stlink", "pyocd", "esptool", "picotool"]},
+        {"field": f"debuggers.{config.debugger_id}.type", "value": config.debugger.type, "allowed_values": list(DEBUGGER_TYPES)},
     )
