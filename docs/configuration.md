@@ -386,6 +386,17 @@ from a RAM range reported by the built-in chip registry. It writes no memory
 and sends no reset. Attaching can halt the core. `reset_target` supports
 `run`. Typed debug and symbol reads are unavailable.
 
+With the default recovery policy `reset_halt`, probe-rs recovery reaps leftover
+debugger processes and re-reads the probe if probing is permitted. The report
+records a read-only probe check because probe-rs supports only run resets.
+A re-read cannot settle an unconfirmed flash or reset because it only confirms
+the target answers. Incidents that need a verified halt show
+`auto_recoverable: false`. On a bench with multiple debuggers, eligibility
+uses the debugger that owns the incident's device resources. A recovery action
+can settle the incident only for the debugger it verified. When the configuration
+denies probing, recovery is withheld and the report gives `probe_not_permitted`
+as the reason.
+
 ## An RP2040 or RP2350 board through picotool
 
 Configure one debugger per board. Copy the board's USB serial from

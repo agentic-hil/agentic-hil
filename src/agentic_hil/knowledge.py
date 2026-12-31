@@ -703,13 +703,21 @@ QUARANTINE_REASON_GUIDES: dict[str, QuarantineReasonGuide] = {
         attempted="A read-only probe call (probe discovery or probe_target) failed without naming where it stopped: the backend was killed at its deadline, or it reported a failure that does not place the abort point before the target.",
         confirmed="The toolchain child process was reaped, so nothing from this call can still act on the board.",
         unknown="Whether the read reached the target before it stopped. A read on this bench is not passive (an SWD attach halts the core), and a process killed at its deadline never ran the shutdown in its own command string, so the core may be sitting halted with nothing to resume it.",
-        physical_check="Establish the run state rather than the reachability: reset the board by its own controls and confirm the firmware runs, then sign. Under `recovery.auto_recover: reset_halt` the service settles this itself with a verified reset into halt; a bare re-read cannot, and does not clear it.",
+        physical_check=(
+            "Reset the board by its own controls and confirm the firmware runs before signing. "
+            "Automatic recovery under `reset_halt` requires a debugger that supports halt and permission to reset and probe. "
+            "A re-read alone only confirms that the target answers."
+        ),
     ),
     "debugger_result_unconfirmed": QuarantineReasonGuide(
         attempted="flash_firmware or reset_target reported an outcome the host could not confirm.",
         confirmed="The command was issued through the configured toolchain and its output was captured in the log the report names.",
         unknown="Whether the flash or reset reached the target and completed: the firmware on the board and its run state may be either the old or the new one.",
-        physical_check="Check which firmware the board runs (version banner, behavior), reflash or reset by its own controls if needed, then sign. Under `recovery.auto_recover: reset_halt` the service settles this itself with a verified reset into halt.",
+        physical_check=(
+            "Check the firmware's version banner or expected behavior. Reflash or reset the board by its own controls "
+            "if needed before signing. Automatic recovery under `reset_halt` requires a debugger that supports halt "
+            "and permission to reset and probe."
+        ),
     ),
     "debugger_call_exception": QuarantineReasonGuide(
         attempted="A debugger call raised an exception instead of returning a result.",

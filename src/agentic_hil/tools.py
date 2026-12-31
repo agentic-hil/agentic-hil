@@ -86,6 +86,8 @@ from agentic_hil.coordination import (
     debugger_effect_devices,
     debugger_effect_resources,
     nothing_standing_result,
+    probe_resets_target,
+    recovery_withheld_reason,
 )
 from agentic_hil.debugger import DebuggerBackend, create_debugger_backend
 from agentic_hil.devices import (
@@ -204,17 +206,19 @@ def recovery_reset_halt(backend: DebuggerBackend) -> JsonObject:
     return backend.reset_target("halt")
 
 
-def probe_resets_target(config: AgenticHILConfig | None) -> bool:
-    """Whether `probe_target` on the entry ``config`` binds resets the target to read it.
-
-    Only esptool's does. It reaches an ESP32 through the chip's ROM bootloader
-    alone, and gets there through the board's auto-reset circuit
-    (`--before=default-reset`), so every probe is a reset that needs
-    `allow_reset` and starts the application again unless the chip was held in
-    its bootloader. OpenOCD `init; targets`, pyOCD `status` and the
-    STM32CubeProgrammer CLI `mode=HOTPLUG` connect without one, which is what
-    makes their re-read a read-only predicate for the recovery."""
-    return _backend_kind(config) == "esptool"
+RECOVERY_WITHHELD_SUMMARIES = {
+    "auto_recover_policy_off": "recovery.auto_recover is off, so this bench takes no recovery action after a failed run.",
+    "probe_not_permitted": "No configured probe may be read, so nothing here can establish what state the target is in.",
+    "probe_not_configured": "No debugger is selected for recovery, so the target was left as the failed run left it.",
+    "allow_reset_missing": (
+        "recovery.auto_recover asks for reset_halt but this probe does not grant allow_reset, so the target "
+        "was left in whatever state the failed run put it in."
+    ),
+    "probe_resets_target": (
+        "The readonly policy cannot re-read an ESP32 through esptool because probing resets it into its ROM bootloader."
+    ),
+    "reset_halt_unsupported": "probe-rs supports only run resets. It cannot reset the target into halt.",
+}
 
 
 def recovery_reset_retry_sleep(seconds: float) -> None:
@@ -955,11 +959,6 @@ class AgenticHILToolService:
             # them ends the session brings the next call here with the hold gone.
             return result
         recovered = False
-        # The one refusal this seam has to say out loud. Everything else it does
-        # not do is either invisible to the caller (nothing was owed) or already
-        # in the result; a recovery the selected entry's `allow_reset` withheld is
-        # neither, and an operator who is not told reads a board that was left
-        # unconfirmed for no stated reason.
         withheld: JsonObject = {}
         if self.coordinator.blocked:
             try:
@@ -979,8 +978,10 @@ class AgenticHILToolService:
                 # `probe_id` belongs to.
                 selected_debugger, selected_probe = self._bootstrap_selection(result)
                 recovered = self._attempt_machine_recovery(selected_probe, selected_debugger) is not None
-                if not recovered and self._reset_grant_withheld(selected_probe, selected_debugger):
-                    withheld = {"reason_not_attempted": "allow_reset_missing"}
+                if not recovered and "recovery" not in result:
+                    reason = self._incident_recovery_withheld(selected_probe, selected_debugger)
+                    if reason is not None:
+                        withheld = {"reason_not_attempted": reason}
             except Exception as error:
                 # Same rule as everywhere else recovery runs: a fault inside it
                 # never fails open, and never replaces the call's own answer.
@@ -1827,19 +1828,13 @@ class AgenticHILToolService:
             return self.backend, False
         return create_debugger_backend(recovery_config), True
 
-    def _reset_grant_withheld(self, selected_probe: str | None, selected_debugger: str | None) -> bool:
-        """Identify incidents machine recovery left open because the selected debugger's reset grant was closed."""
-        config = self._recovery_config(selected_probe, selected_debugger) or self.config
-        debugger = config.debugger
-        if config.recovery.auto_recover != "reset_halt" or debugger is None or debugger.permissions.allow_reset:
-            return False
-        if not config.probe_allowed():
-            # A bench that may not read the probe either was not stopped by this
-            # grant alone, and naming one withholding as the reason would send an
-            # operator to grant a reset that still could not run.
-            return False
+    def _incident_recovery_withheld(self, selected_probe: str | None, selected_debugger: str | None) -> str | None:
+        """Explain when the bound debugger cannot perform the action the incident needs."""
         reason = self.coordinator.retryable_incident(RECOVERY_ACTION_REASONS)
-        return reason is not None and reason not in RETRYABLE_CLEANUP_REASONS
+        if reason is None:
+            return None
+        config = self._recovery_config(selected_probe, selected_debugger) or self.config
+        return recovery_withheld_reason(config, reset_halt=reason not in RETRYABLE_CLEANUP_REASONS)
 
     def _attempt_machine_recovery(self, selected_probe: str | None = None, selected_debugger: str | None = None) -> JsonObject | None:
         """Reap leftover debugger processes and use the least disruptive predicate that can settle the incident. A
@@ -1852,26 +1847,18 @@ class AgenticHILToolService:
         # Resolved first, and once: it is the grant the recovery is authorized by,
         # the grant the reasons it may settle are derived from, and the binding its
         # backend is built from, so the three can never disagree about which board
-        # is being driven or about what may be done to it. Deriving the reason set
-        # from the unbound service config was exactly that disagreement: it admits
-        # the reset set on `debugger is None`, so a selected entry's `allow_reset:
-        # false` did not stop the reset the bound backend then performed.
+        # is being driven or about what may be done to it.
         self._machine_recovery_ran = False
         recovery_config = self._recovery_config(selected_probe, selected_debugger)
         authority = recovery_config or self.config
         allowed = self.coordinator.recoverable_reasons(authority)
-        reason = self.coordinator.retryable_incident(allowed) if allowed else None
-        if reason is None or not authority.probe_allowed():
+        quarantine_id = self.coordinator.quarantine_id
+        reason = self.coordinator.retryable_incident(allowed, recovery_config=authority) if allowed else None
+        if reason is None or quarantine_id is None:
             return None
         # Never drive the board for a reason a re-read already settles: the
         # stronger predicate is a physical act, not a default.
         needs_reset = reason not in RETRYABLE_CLEANUP_REASONS
-        if not needs_reset and probe_resets_target(authority):
-            # Nor call a reset a re-read. A probe through esptool resets the
-            # chip, so nothing here can settle a reason that asked for no
-            # physical act. Nothing is held, counted or driven for it, and the
-            # incident stands down when the call ends.
-            return None
         # The probe is held before anything is counted, reaped or driven. A probe
         # another workspace holds refuses the recovery the way it refuses a call,
         # and that refusal is no attempt: the bound on attempts is for a
@@ -1909,7 +1896,7 @@ class AgenticHILToolService:
             "tool": "hardware_recover",
             "recovery": "machine_attested",
             "reason": reason,
-            "quarantine_id": self.coordinator.quarantine_id,
+            "quarantine_id": quarantine_id,
             "safe_state_confirmed": True,
             "processes_reaped": True,
             "safe_state_predicate": "reset_halt" if needs_reset else "readonly_probe",
@@ -1945,21 +1932,16 @@ class AgenticHILToolService:
             allowed=allowed,
             via=RECOVERY_ACTION_VIA,
             attestation=ATTESTATION_RECOVERY_ACTION,
+            recovery_config=authority,
+            quarantine_id=quarantine_id,
         ):
             return None
         self._release_recovered_leases()
         return report
 
     def _hold_probe_for_recovery(self, config: AgenticHILConfig) -> RecoveryHold:
-        """Hold the probe a recovery action drives through ``config``, or raise CoordinationError.
-
-        The resources are the ones a call driving that probe leases. A config
-        with no debugger bound names no probe, and its backend refuses whatever
-        the recovery asks of it, so the hold is empty."""
-        resources = (
-            debugger_effect_resources(config, include_discovery=not probe_resets_target(config))
-            if config.debugger is not None else ()
-        )
+        """Hold the probe a recovery action drives through ``config``, or raise CoordinationError."""
+        resources = debugger_effect_resources(config, include_discovery=not probe_resets_target(config))
         return self.coordinator.hold_for_recovery(resources)
 
     def recover_after_failed_run(self, devices: list[str] | None = None) -> JsonObject:
@@ -1973,10 +1955,14 @@ class AgenticHILToolService:
         policy = self.config.recovery
         block["auto_recover_policy"] = policy.auto_recover
         block["auto_recover_policy_source"] = "config" if policy.auto_recover_explicit else "default"
-        withheld = self._recovery_withheld_reason()
+        reset_halt = policy.auto_recover == "reset_halt"
+        withheld = recovery_withheld_reason(self.config, reset_halt=reset_halt)
+        fallback = withheld == "reset_halt_unsupported"
+        if fallback:
+            reset_halt = False
+            withheld = recovery_withheld_reason(self.config, reset_halt=False)
         if withheld is not None:
-            reason, summary = withheld
-            return {**block, "reason_not_attempted": reason, "summary": summary}
+            return {**block, "reason_not_attempted": withheld, "summary": RECOVERY_WITHHELD_SUMMARIES[withheld]}
         try:
             try:
                 hold = self._hold_probe_for_recovery(self.config)
@@ -1987,7 +1973,12 @@ class AgenticHILToolService:
                     "reason_not_attempted": "probe_held_elsewhere",
                     "summary": f"The probe this recovery would drive could not be held ({refused}), so nothing was driven and the target was left in whatever state the failed run put it in.",
                 }
-            return {**block, **self._perform_recovery_actions(hold)}
+            actions = self._perform_recovery_actions(hold, reset_halt=reset_halt)
+            if fallback:
+                explanation = RECOVERY_WITHHELD_SUMMARIES["reset_halt_unsupported"]
+                summary = actions.get("summary", "The probe re-read confirmed that the target answers.")
+                actions["summary"] = f"{explanation} {summary}"
+            return {**block, **actions}
         except Exception as error:
             # Same rule as the acquire path: recovery may unblock hardware, so a
             # fault inside it fails closed. The incident, if there is one, stays.
@@ -1999,55 +1990,20 @@ class AgenticHILToolService:
                 "summary": f"Recovery after the failed run raised {type(error).__name__} and the bench was left held.",
             }
 
-    def _recovery_withheld_reason(self) -> tuple[str, str] | None:
-        """Why no recovery action will run, or None. Named in the run result.
-
-        A bench that withholds recovery is a bench somebody has to attend to by
-        hand, so the result says which setting made that choice rather than
-        reporting an attempt that quietly did nothing."""
-        policy = self.config.recovery
-        if policy.auto_recover == "off":
-            return (
-                "auto_recover_policy_off",
-                "recovery.auto_recover is off, so this bench takes no recovery action after a failed run.",
-            )
-        if not self.config.probe_allowed():
-            return (
-                "probe_not_permitted",
-                "No configured probe may be read, so nothing here can establish what state the target is in.",
-            )
-        debugger = self.config.debugger
-        if policy.auto_recover == "reset_halt" and (debugger is None or not debugger.permissions.allow_reset):
-            return (
-                "allow_reset_missing",
-                "recovery.auto_recover asks for reset_halt but this probe does not grant allow_reset, so the target "
-                "was left in whatever state the failed run put it in.",
-            )
-        if policy.auto_recover != "reset_halt" and probe_resets_target(self.config):
-            # The re-read a readonly policy allows is a reset on this board, and
-            # a policy that drives nothing physical is not overridden by a probe
-            # that would.
-            return (
-                "probe_resets_target",
-                f"recovery.auto_recover is {policy.auto_recover}, which drives nothing physical, and esptool reads an "
-                "ESP32 only by resetting it into its ROM bootloader, so the target was not re-read and was left in "
-                "whatever state the failed run put it in.",
-            )
-        return None
-
-    def _perform_recovery_actions(self, hold: RecoveryHold) -> JsonObject:
+    def _perform_recovery_actions(self, hold: RecoveryHold, *, reset_halt: bool) -> JsonObject:
         """Drive the recovery under the hold, give it back, then settle any incident.
 
         Settling takes the incident's own locks, and the probe can be among
         them, so the hold ends first."""
+        quarantine_id = self.coordinator.quarantine_id
         with hold:
-            actions = self._drive_recovery_actions()
+            actions = self._drive_recovery_actions(reset_halt=reset_halt)
         if actions.get("outcome") != "recovered":
             return actions
-        return {**actions, **self._settle_incident_after_recovery(actions.get("safe_state_predicate") == "reset_halt")}
+        return {**actions, **self._settle_incident_after_recovery(reset_halt, quarantine_id)}
 
-    def _drive_recovery_actions(self) -> JsonObject:
-        """Reap, reset into halt, re-read the probe."""
+    def _drive_recovery_actions(self, *, reset_halt: bool) -> JsonObject:
+        """Reap, reset into halt when selected, and re-read the probe."""
         actions: list[str] = ["reap_processes"]
         result: JsonObject = {"attempted": True, "actions": actions}
         if cleanup_registered_processes(owner_marker=self.coordinator.owner_marker):
@@ -2057,7 +2013,6 @@ class AgenticHILToolService:
                 "failed_action": "reap_processes",
                 "summary": "Leftover debugger processes from this owner could not be reaped, so no target action followed.",
             }
-        reset_halt = self.config.recovery.auto_recover == "reset_halt"
         if reset_halt:
             actions.append("reset_halt")
             reset, retried_on = self._reset_halt_for_recovery()
@@ -2156,25 +2111,29 @@ class AgenticHILToolService:
             failure["failed_check"] = failed_check
         return merge_audit_status(failure, source)
 
-    def _settle_incident_after_recovery(self, reset_halt: bool) -> JsonObject:
+    def _settle_incident_after_recovery(self, reset_halt: bool, quarantine_id: str | None) -> JsonObject:
         """Clear an incident only when completed actions settle its reasons."""
         allowed = RECOVERY_ACTION_REASONS if reset_halt else RETRYABLE_CLEANUP_REASONS
-        reason = self.coordinator.retryable_incident(allowed)
+        reason = (
+            self.coordinator.retryable_incident(allowed, recovery_config=self.config)
+            if quarantine_id is not None and quarantine_id == self.coordinator.quarantine_id else None
+        )
         if reason is None:
             if not self.coordinator.blocked:
                 return {"incident_resolved": False, "incident_open": False}
             return {
                 "incident_resolved": False,
                 "incident_open": True,
-                "incident_summary": "The incident this run raised is not one a recovery action settles; it needs the operator's route.",
+                "incident_summary": "This recovery action did not verify the safe state needed to settle the incident.",
                 "quarantine_id": self.coordinator.quarantine_id,
             }
-        quarantine_id = self.coordinator.quarantine_id
         if not self.coordinator.resolve_retryable_incident(
             reason,
             allowed=allowed,
             via=RECOVERY_ACTION_VIA,
             attestation=ATTESTATION_RECOVERY_ACTION,
+            recovery_config=self.config,
+            quarantine_id=quarantine_id,
         ):
             return {"incident_resolved": False, "incident_open": True, "quarantine_id": quarantine_id}
         self._release_recovered_leases()
@@ -2190,16 +2149,18 @@ class AgenticHILToolService:
         allowed = recovery_class_settles(name, result)
         if allowed is None:
             return result
-        reason = self.coordinator.retryable_incident(allowed)
-        if reason is None:
-            return result
         quarantine_id = self.coordinator.quarantine_id
+        reason = self.coordinator.retryable_incident(allowed, recovery_config=self.config)
+        if reason is None or quarantine_id is None:
+            return result
         try:
             resolved = self.coordinator.resolve_retryable_incident(
                 reason,
                 allowed=allowed,
                 via=RECOVERY_ACTION_VIA,
                 attestation=ATTESTATION_RECOVERY_ACTION,
+                recovery_config=self.config,
+                quarantine_id=quarantine_id,
             )
         except Exception:
             return result
