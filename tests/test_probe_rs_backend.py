@@ -35,6 +35,7 @@ from agentic_hil.coordination import (
     debugger_effect_resources,
     record_auto_recoverable,
 )
+from agentic_hil.debugger import create_debugger_backend
 from agentic_hil.knowledge import (
     BACKENDS,
     DEBUGGER_BACKENDS_URI,
@@ -850,7 +851,7 @@ def test_default_probe_rs_halt_incident_is_ineligible_locally_and_on_disk_and_su
         assert_pinned_ram_read(read)
 
 
-def test_default_reset_halt_shared_unbound_coordinator_reports_auto_recoverable_per_debugger(probe_rs):
+def two_debugger_config(probe_rs):
     path = write_config(
         probe_rs.root / "workspace",
         debugger_name="openocd_board",
@@ -867,7 +868,11 @@ def test_default_reset_halt_shared_unbound_coordinator_reports_auto_recoverable_
             },
         }),
     )
-    config = load_config(str(path))
+    return load_config(str(path))
+
+
+def test_default_reset_halt_shared_unbound_coordinator_reports_auto_recoverable_per_debugger(probe_rs):
+    config = two_debugger_config(probe_rs)
     assert config.debugger is None
     assert config.recovery.auto_recover == "reset_halt" and not config.recovery.auto_recover_explicit
     reason = "debugger_result_unconfirmed"
@@ -891,6 +896,65 @@ def test_default_reset_halt_shared_unbound_coordinator_reports_auto_recoverable_
         raise AssertionError(
             "With probing and reset permitted under default reset_halt, separate debugger_result_unconfirmed quarantines on one unbound coordinator must yield true for OpenOCD and false for probe-rs in both hardware_lease_status and record_auto_recoverable"
         )
+
+
+def test_openocd_recovery_settles_its_own_incident_and_leaves_the_probe_rs_incident_open(probe_rs):
+    reason = "debugger_result_unconfirmed"
+    answers = {
+        "reset_target": {"ok": True, "tool": "reset_target", "backend": "openocd", "mode": "halt"},
+        "probe_target": {"ok": True, "tool": "probe_target", "backend": "openocd", "target_detected": True},
+    }
+
+    def openocd(config):
+        backend = create_debugger_backend(config)
+        assert backend.config.debugger_id == "openocd_board", config
+        for call, answer in answers.items():
+            setattr(backend, call, lambda *_, _answer=answer, **__: dict(_answer))
+        return backend
+
+    config = two_debugger_config(probe_rs)
+    for debugger_id, settled in (("probe_rs_board", False), ("openocd_board", True)):
+        with service(config) as tools, patch("agentic_hil.tools.create_debugger_backend", openocd):
+            lease = tools.coordinator.acquire(*debugger_effect_devices(bind_debugger(config, debugger_id)))
+            lease.quarantine(reason)
+            tools._quarantined_lease = lease
+            quarantine_id = tools.coordinator.quarantine_id
+            # The coordinator itself must refuse a recovery that verified another debugger.
+            if not settled:
+                assert tools.coordinator.resolve_retryable_incident(
+                    reason, allowed=frozenset({reason}),
+                    recovery_config=bind_debugger(config, "openocd_board"), quarantine_id=quarantine_id,
+                ) is False
+
+            report = tools._attempt_machine_recovery("OPENOCD-RECOVERY-TEST", "openocd_board")
+
+            ledger = tools.coordinator.root / "recovery.jsonl"
+            lines = [json.loads(line) for line in ledger.read_text(encoding="utf-8").splitlines()] if ledger.exists() else []
+            verified = [
+                line for line in lines
+                if line.get("quarantine_id") == quarantine_id and "recovery_action_verified" in json.dumps(line)
+            ]
+            assert (report is not None) is settled, report
+            assert tools.coordinator.blocked is not settled
+            assert bool(verified) is settled, lines
+            if not settled:
+                assert tools.coordinator.quarantine_id == quarantine_id
+                assert tools.coordinator.stand_down() is not None
+                assert lease.release()
+    assert probe_rs.opened() == []
+
+
+def test_bench_run_stop_recovery_report_masks_the_probe_serial(probe_rs):
+    config = load_config(str(yaml_config(probe_rs.root / "workspace")))
+    with service(config) as tools:
+        started = tools.call("bench_run_start", {"devices": [{"kind": "debugger", "id": "dut"}]})
+        assert started["ok"] is True, started
+        quarantine_probe_incident(tools, "debugger_result_unconfirmed")
+        stopped = tools.call("bench_run_stop", {})
+    recovery = stopped["recovery"]
+    assert recovery["actions"] == ["reap_processes", "probe_target"], recovery
+    assert recovery["devices"], recovery
+    assert fake.SERIAL.lower() not in json.dumps(recovery).lower(), recovery
 
 
 def test_default_probe_rs_v1_probe_denied_withholds_recovery_and_excludes_readonly_incidents(probe_rs):

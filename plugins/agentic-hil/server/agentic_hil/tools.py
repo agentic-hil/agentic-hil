@@ -131,6 +131,7 @@ from agentic_hil.report import (
     failed_success_check,
     merge_audit_status,
     overall_success,
+    probe_rs_secrets,
     read_last_report,
     redact_probe_rs_report,
     report_write_failed,
@@ -1945,6 +1946,12 @@ class AgenticHILToolService:
         return self.coordinator.hold_for_recovery(resources)
 
     def recover_after_failed_run(self, devices: list[str] | None = None) -> JsonObject:
+        """Recover the bench after a failed run. The report can name devices by lock key, and a probe's key is its
+        serial. Every caller publishes the report, so probe-rs serials are masked here.
+        """
+        return redact_values(self._recover_after_failed_run(devices), probe_rs_secrets(self.config))
+
+    def _recover_after_failed_run(self, devices: list[str] | None) -> JsonObject:
         """Leave the bench ready for the next run without changing this run's verdict. Hold the probe before
         reaping workers, resetting where permitted and confirming the probe answers. These actions can also
         settle a matching open incident. Return recovery errors in the recovery report.
