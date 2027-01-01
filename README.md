@@ -177,7 +177,7 @@ Policy bypasses are treated as vulnerabilities; see [SECURITY.md](SECURITY.md).
 
 ## Support
 
-Linux, macOS, and Windows have equal support. Hardware support follows the probe and backend: ST-Link through OpenOCD or STM32CubeProgrammer, CMSIS-DAP through pyOCD, ESP32 USB-UART bridges through esptool, and RP2040 and RP2350 boards through picotool.
+Linux, macOS, and Windows have equal support. Hardware support follows the probe and backend: ST-Link through OpenOCD or STM32CubeProgrammer, CMSIS-DAP through pyOCD, ESP32 USB-UART bridges through esptool, the NUCLEO-F446RE on-board ST-Link through probe-rs, and RP2040 and RP2350 boards through picotool.
 
 Issues receive a response within 24 hours on workdays, and security reports within seven days. See [the support policy](docs/support.md) for the full scope and commitments.
 

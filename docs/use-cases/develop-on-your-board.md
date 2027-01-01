@@ -381,11 +381,15 @@ than a certified board list:
 |---|---|
 | ST-Link | OpenOCD or STM32CubeProgrammer CLI |
 | CMSIS-DAP | pyOCD |
+| NUCLEO-F446RE on-board ST-Link | probe-rs 0.32.x |
 
 OpenOCD needs the appropriate interface and target scripts. pyOCD needs the
 `agentic-hil[pyocd]` extra and a supported target type; many vendor targets
-also need a separately installed CMSIS device-family pack. `agentic-hil doctor`
-checks the configured backend and target support. See
+also need a separately installed CMSIS device-family pack. probe-rs needs its
+native executable, the probe serial and the chip name, and serves no typed
+debug sessions. Other probe-rs probe and chip pairings are unproven; see
+[the probe-rs configuration](../configuration.md#a-debug-probe-through-probe-rs).
+`agentic-hil doctor` checks the configured backend and target support. See
 [backend prerequisites](../installation.md#platforms-and-debugger-backends)
 and [Support](../support.md) before assuming your bench is covered.
 

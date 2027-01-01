@@ -39,6 +39,8 @@ keywords = [
   "esptool",
   "cmsis-dap",
   "stm32cubeprogrammer",
+  "probe-rs",
+  "picotool",
   "claude-code",
   "codex",
   "opencode",
