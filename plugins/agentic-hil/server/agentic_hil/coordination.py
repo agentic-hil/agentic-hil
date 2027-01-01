@@ -7,7 +7,7 @@ import os
 import secrets
 import threading
 import time
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
 from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import replace
 from pathlib import Path
@@ -26,6 +26,7 @@ from agentic_hil.config import (
     ConfigError,
     atomic_write_bytes,
     atomic_write_text,
+    bind_debugger,
     derived_state_directory,
     safe_append_text,
     safe_read_bytes,
@@ -168,6 +169,35 @@ RECOVERY_ACTION_TARGET_REASONS: frozenset[str] = frozenset(
 RECOVERY_ACTION_REASONS: frozenset[str] = (
     RETRYABLE_CLEANUP_REASONS | NO_CONTACT_RECOVERABLE_REASONS | RECOVERY_ACTION_TARGET_REASONS
 )
+
+
+def probe_resets_target(config: AgenticHILConfig) -> bool:
+    """Esptool reaches an ESP32 by resetting it into the ROM bootloader."""
+    return config.debugger is not None and config.debugger.type == "esptool"
+
+
+def recovery_withheld_reason(config: AgenticHILConfig, *, reset_halt: bool) -> str | None:
+    """Why the bound debugger cannot perform the requested recovery action."""
+    policy = config.recovery.auto_recover
+    if policy == "off":
+        return "auto_recover_policy_off"
+    if not config.probe_allowed():
+        return "probe_not_permitted"
+    debugger = config.debugger
+    if debugger is None:
+        return "probe_not_configured"
+    if reset_halt:
+        if policy != "reset_halt":
+            return "auto_recover_policy_readonly"
+        if debugger.type == "probe-rs":
+            return "reset_halt_unsupported"
+        if not debugger.permissions.allow_reset:
+            return "allow_reset_missing"
+    elif probe_resets_target(config):
+        return "probe_resets_target"
+    return None
+
+
 # What a performed recovery action records as its route in the ledger, beside
 # the operator's `cli:recover` and the agent's `mcp:hardware_recover`.
 RECOVERY_ACTION_VIA = "recovery_action"
@@ -1615,43 +1645,52 @@ class HardwareCoordinator:
             self._persist_project("cleanup_required" if self.blocked else "active")
             return True
 
-    def recoverable_reasons(self, config: AgenticHILConfig | None = None) -> frozenset[str]:
-        """The reasons this bench's policy and grants actually let the owner clear.
+    def recoverable_reasons(
+        self, config: AgenticHILConfig | None = None, *, resources: Collection[str] | None = None,
+    ) -> frozenset[str]:
+        """The reasons the recovery action can settle under the selected debugger's config.
 
-        The policy picks the predicate, and the predicate decides the set. A
-        read-only probe re-read attests that the probe answers and a target is
-        detected, and nothing beyond that, so it settles only what a re-read
-        settles. A verified reset into halt drives the target into a defined
-        state first and reads it back, and a state this host established and
-        confirmed is a known state whatever the reason it was held for was
-        called, so under ``reset_halt`` the permitted set is the one defined by
-        what it excludes, and the exclusion is the ``audit_broken`` families,
-        which name a ledger no reset writes.
-
-        ``reset_halt`` degrades to the read-only set without ``allow_reset``: the
-        config may permit the stronger predicate while the bound probe does not
-        authorize the reset it needs.
-
-        ``config`` is the configuration the recovery will actually be driven
-        through, for the one caller that binds its own. A file with several
-        debuggers is loaded with ``config.debugger is None``, so this coordinator's
-        own config names no entry and carries no grant to read; a recovery bound to
-        the entry a call selected is authorized by that entry, and reading the set
-        off the unbound config instead would hand it the wide reset set whatever
-        the selected entry granted. Passing the bound config keeps the grant this
-        set is computed from and the binding the reset is executed through the same
-        one. The default is this coordinator's config, which is every other case:
-        the incident was raised on the probe the startup binding already targets.
-        A config with no entry bound at all still keeps the wide set, because there
-        is no grant to read and no probe the reset could reach either."""
+        A re-read confirms a target answers. Only a verified halt reset can
+        also settle reasons that require putting the target in a defined state.
+        Execution supplies its bound config. Reporting on a shared coordinator
+        resolves the entry from the record's resources or the local incident.
+        """
         bound = self.config if config is None else config
-        policy = bound.recovery.auto_recover
-        if policy == "off":
-            return frozenset()
-        debugger = bound.debugger
-        if policy == "reset_halt" and (debugger is None or debugger.permissions.allow_reset):
-            return RECOVERY_ACTION_REASONS
-        return RETRYABLE_CLEANUP_REASONS
+        if config is None and bound.debugger is None:
+            matches = self._debuggers_for_resources(self.incident_resources if resources is None else resources)
+            # A discovery lock or an ambiguous device identity cannot establish
+            # which debugger's permissions and recovery capabilities apply.
+            if len(matches) != 1:
+                return frozenset()
+            bound = bind_debugger(bound, next(iter(matches)))
+        allowed: frozenset[str] = frozenset()
+        if recovery_withheld_reason(bound, reset_halt=False) is None:
+            allowed = RETRYABLE_CLEANUP_REASONS
+        if recovery_withheld_reason(bound, reset_halt=True) is None:
+            allowed |= RECOVERY_ACTION_REASONS - RETRYABLE_CLEANUP_REASONS
+        return allowed
+
+    def _debuggers_for_resources(self, resources: Collection[str]) -> set[str]:
+        keys = set(resources)
+        return {
+            name
+            for name, debugger in self.config.debuggers.items()
+            if not keys.isdisjoint(DebuggerDevice(config_id=name, debugger=debugger).lock_keys)
+        }
+
+    def _recovery_matches_incident(self, config: AgenticHILConfig) -> bool:
+        """Check which physical debugger the recovery can attest on a shared bench."""
+        if len(self.config.debuggers) <= 1:
+            return True
+        if config.debugger is None or config.debugger_id not in self.config.debuggers:
+            return False
+        # Use the actual selection for adoption, which may have leased a
+        # discovered serial in addition to the selected entry's configured keys.
+        driven = debugger_effect_resources(config, include_discovery=False)
+        return (
+            not self.incident_resources.isdisjoint(driven)
+            and self._debuggers_for_resources(self.incident_resources) <= {config.debugger_id}
+        )
 
     def agent_recoverable_reasons(self) -> frozenset[str]:
         """The reasons an agent may clear over MCP without anybody at the bench.
@@ -1671,7 +1710,9 @@ class HardwareCoordinator:
         learning about policies."""
         return NO_CONTACT_RECOVERABLE_REASONS
 
-    def retryable_incident(self, allowed: frozenset[str] | None = None) -> str | None:
+    def retryable_incident(
+        self, allowed: frozenset[str] | None = None, *, recovery_config: AgenticHILConfig | None = None,
+    ) -> str | None:
         """The single reason this owner's whole incident consists of, if recoverable.
 
         Two shapes answer here, and what separates them is whether a lease of
@@ -1688,11 +1729,14 @@ class HardwareCoordinator:
         this host attested, whatever the previous owner failed to confirm. What
         stays refused is what no predicate answers: a mix of reasons, an incident
         naming no reason at all, a broken audit, a record written under a
-        different configuration, or a sibling lease still active."""
+        different configuration, or a sibling lease still active. When supplied,
+        the recovery binding must identify the debugger whose state is unconfirmed."""
         with self._guard:
             if self._state != "open" or not self.blocked:
                 return None
             if any(lease.state == "active" for lease in self.leases.values()):
+                return None
+            if recovery_config is not None and not self._recovery_matches_incident(recovery_config):
                 return None
             reasons = self._incident_reasons()
             if reasons is None or len(reasons) != 1:
@@ -1757,12 +1801,15 @@ class HardwareCoordinator:
         allowed: frozenset[str] | None = None,
         via: str = "auto_recovery",
         attestation: str = ATTESTATION_NO_CONTACT_CLASS,
+        recovery_config: AgenticHILConfig | None = None,
+        quarantine_id: str | None = None,
     ) -> bool:
         """Clear a recoverable incident once the caller has verified safe state.
 
         The caller owns the verification and, with it, the decision of how wide
         ``allowed`` may be; this only performs the state transition, and only for
-        the exact incident ``retryable_incident`` still reports.
+        the exact incident ``retryable_incident`` still reports. Hardware callers
+        provide the binding and quarantine id used for verification.
 
         Evidence first, exactly as ``recover`` and ``_release_dead_owner`` do it:
         the ledger line is appended before any lease moves, so an incident whose
@@ -1773,7 +1820,9 @@ class HardwareCoordinator:
         naming who cleared it and on what evidence."""
         with self._guard:
             permitted = RETRYABLE_CLEANUP_REASONS if allowed is None else allowed
-            if reason not in permitted or self.retryable_incident(permitted) != reason:
+            if quarantine_id is not None and self.quarantine_id != quarantine_id:
+                return False
+            if reason not in permitted or self.retryable_incident(permitted, recovery_config=recovery_config) != reason:
                 return False
             if not self.leases:
                 return self._resolve_adopted_incident(reason, via=via, attestation=attestation)
@@ -1977,7 +2026,10 @@ class HardwareCoordinator:
                 # Lifted out of the record so an operator can decide between
                 # retrying and walking to the bench without opening state files.
                 "cleanup_reasons": reasons,
-                "auto_recoverable": blocked and bool(reasons) and all(reason in self.recoverable_reasons() for reason in reasons),
+                "auto_recoverable": (
+                    blocked and bool(reasons)
+                    and self.recoverable_reasons(resources=(record or {}).get("resources")).issuperset(reasons)
+                ),
                 "auto_recover_policy": self.config.recovery.auto_recover,
                 "quarantine_id": (
                     (record or {}).get("quarantine_id")
@@ -2949,7 +3001,7 @@ class HardwareCoordinator:
             # rather than derived is also what makes the honest silence possible,
             # because a record without this key is one written by a version whose
             # recoverable set is not the reader's.
-            RECORD_RECOVERABLE_REASONS_KEY: sorted(self.recoverable_reasons()),
+            RECORD_RECOVERABLE_REASONS_KEY: sorted(self.recoverable_reasons(resources=resources)),
             "resources": list(resources),
             "updated_at": utc_now_iso(),
         }

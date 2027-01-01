@@ -7,7 +7,8 @@ import hashlib
 import json
 import os
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from contextlib import closing
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import pytest
@@ -19,9 +20,10 @@ from test_test_reactor import RecordingService
 from agentic_hil import reactorrun, runlifecycle
 from agentic_hil.bench import BenchMutex, BenchOwner, resource_digest
 from agentic_hil.canbroker import bus_lock_key
-from agentic_hil.config import load_authoritative_config
+from agentic_hil.config import bind_debugger, load_authoritative_config
+from agentic_hil.coordination import HardwareCoordinator, debugger_effect_resources, project_resource
 from agentic_hil.jobstore import SchedulerSettings
-from agentic_hil.scheduler import BenchHolderSource, Scheduler
+from agentic_hil.scheduler import BenchHolderSource, RecordedIncidentSource, Scheduler
 from agentic_hil.test_reactor import TestReactor, load_test_config, plan_devices
 from agentic_hil.types import AgenticHILConfig
 
@@ -501,6 +503,85 @@ def test_local_holder_status_and_release(tmp_path, monkeypatch):
         running(scheduler, stale)
     finally:
         local.release_all()
+
+
+def leave_incident(config, resources, reason="debugger_result_unconfirmed", *, audit_broken=False):
+    """Leave the record of an owner that ended before it settled its incident."""
+    gone = HardwareCoordinator(config, "gone")
+    gone.acquire(*resources).quarantine(reason, audit_broken=audit_broken)
+    incident = gone.quarantine_id
+    gone.close()
+    return incident
+
+
+@pytest.mark.parametrize("devices", ["one_debugger", "two_debuggers", "no_debugger"])
+def test_incident_the_next_run_settles_holds_no_job(tmp_path, monkeypatch, devices):
+    """`recover` has nothing to clear here, so a held job would wait forever."""
+    bench = make_bench(tmp_path, monkeypatch)
+    config = replace(bench.config, recovery=replace(bench.config.recovery, auto_recover="off"))
+    plan = bench.plan("a", can_steps("ecu_a"), version=6)
+    needed = list(bench.keys(plan))
+    debuggers = {"one_debugger": ["other"], "two_debuggers": list(config.debuggers), "no_debugger": []}[devices]
+    probes = [
+        key for name in debuggers
+        for key in debugger_effect_resources(bind_debugger(config, name), include_discovery=False)
+    ]
+    resources = [*needed, *probes]
+    incident = leave_incident(config, resources)
+    with closing(HardwareCoordinator(config, "reader")) as reader:
+        status_now = reader.status(settle_dead_owner=False)
+        assert status_now["quarantine_id"] == incident, status_now
+        assert status_now["auto_recoverable"] is False and status_now["incident_stands"] is False, status_now
+
+    scheduler = bench.scheduler(incident_source=RecordedIncidentSource(config))
+    job = submit(scheduler, plan)
+    scheduler.tick()
+    running(scheduler, job)
+    with closing(HardwareCoordinator(config, "next-run")) as next_run:
+        assert next_run.acquire(*resources).release()
+
+
+def test_broken_audit_holds_jobs_until_recover_and_then_they_start(tmp_path, monkeypatch):
+    bench = make_bench(tmp_path, monkeypatch)
+    plan = bench.plan("a", can_steps("ecu_a"), version=6)
+    keys = bench.keys(plan)
+    incident = leave_incident(bench.config, keys, "debug_report_audit_broken", audit_broken=True)
+    scheduler = bench.scheduler(incident_source=RecordedIncidentSource(bench.config))
+    job = submit(scheduler, plan)
+    scheduler.tick()
+    assert status(scheduler, job)["state"] == "queued"
+    assert device_status(scheduler, job, keys[0])["blocked_by_incident"]["quarantine_id"] == incident
+
+    with closing(HardwareCoordinator(bench.config, "operator")) as operator:
+        recovered = operator.recover(safe_state_confirmed=True, quarantine_id=incident)
+        assert recovered["ok"] is True, recovered
+    scheduler.tick()
+    running(scheduler, job)
+
+
+def test_another_projects_incident_holds_jobs_until_that_project_settles_it(tmp_path, monkeypatch):
+    bench = make_bench(tmp_path, monkeypatch)
+    plan = bench.plan("a", can_steps("ecu_a"), version=6)
+    keys = bench.keys(plan)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    neighbour = replace(
+        bench.config, work_dir=str(elsewhere), recovery=replace(bench.config.recovery, auto_recover="off"),
+    )
+    assert project_resource(neighbour) != project_resource(bench.config)
+    incident = leave_incident(neighbour, keys)
+    scheduler = bench.scheduler(incident_source=RecordedIncidentSource(bench.config))
+    job = submit(scheduler, plan)
+    scheduler.tick()
+    assert status(scheduler, job)["state"] == "queued"
+    assert device_status(scheduler, job, keys[0])["blocked_by_incident"]["quarantine_id"] == incident
+
+    with closing(HardwareCoordinator(neighbour, "next-run")) as owner:
+        lease = owner.acquire(*keys)
+        assert owner.stand_down() is not None
+        assert lease.release()
+    scheduler.tick()
+    running(scheduler, job)
 
 
 def test_incident_blocking_and_bus_cause(tmp_path, monkeypatch):

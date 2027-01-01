@@ -14,6 +14,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from typing import get_args, get_type_hints
+from unittest.mock import patch
 
 import pytest
 import yaml
@@ -26,8 +27,15 @@ from agentic_hil import config as configuration
 from agentic_hil import process
 from agentic_hil.backends.common import CONTACT_UNPROVEN, NOT_CONTACTED
 from agentic_hil.benchview import BenchView
-from agentic_hil.config import ConfigError, load_config
+from agentic_hil.config import ConfigError, bind_debugger, load_config
 from agentic_hil.contracts import MCP_TOOLS
+from agentic_hil.coordination import (
+    DEBUGGER_READONLY_RESULT_REASON,
+    debugger_effect_devices,
+    debugger_effect_resources,
+    record_auto_recoverable,
+)
+from agentic_hil.debugger import create_debugger_backend
 from agentic_hil.knowledge import (
     BACKENDS,
     DEBUGGER_BACKENDS_URI,
@@ -712,6 +720,297 @@ DEBUG_CALLS = {
     "debug_symbol_value": {"symbol": "main"},
     "debug_dump_symbol_ihex": {"symbol": "main", "output_path": "build/symbol.hex"},
 }
+
+
+def quarantine_probe_incident(tools, reason):
+    lease = tools.coordinator.acquire(*debugger_effect_resources(tools.config))
+    lease.quarantine(reason)
+    tools._quarantined_lease = lease
+
+
+def test_default_probe_rs_failed_run_reaps_and_rereads_once_without_dispatching_reset(probe_rs):
+    config = load_config(str(yaml_config(probe_rs.root / "workspace")))
+    with service(config) as tools:
+        # A halt request is refused before a child starts, so the argv log alone
+        # cannot establish that recovery never dispatched a reset.
+        with patch.object(tools.backend, "reset_target", wraps=tools.backend.reset_target) as reset:
+            recovery = tools.recover_after_failed_run(["dut"])
+
+        if (
+            recovery.get("attempted") is not True
+            or recovery.get("outcome") != "recovered"
+            or recovery.get("actions") != ["reap_processes", "probe_target"]
+            or recovery.get("safe_state_predicate") != "readonly_probe"
+            or recovery.get("auto_recover_policy") != "reset_halt"
+            or recovery.get("auto_recover_policy_source") != "default"
+            or "reset_halt_attempts" in recovery
+            or "failed_action" in recovery
+            or reset.called
+            or len(probe_rs.opened()) != 1
+        ):
+            raise AssertionError(
+                "Default reset_halt recovery must report reap_processes and probe_target with readonly_probe and default attribution, with one pinned RAM read and no reset attempt"
+            )
+        [read] = probe_rs.opened()
+        assert_pinned_ram_read(read)
+
+
+def assert_probe_rs_flash_quarantine_guidance(result):
+    guidance = result.get("quarantine_guidance")
+    assert isinstance(guidance, list), guidance
+    entries = [item for item in guidance if isinstance(item, dict) and item.get("reason") == "debugger_result_unconfirmed"]
+    assert entries, guidance
+    fields = ("attempted", "confirmed", "unknown", "physical_check")
+    # Match the behavior described by the guidance without requiring exact prose.
+    reset_into_halt = r"\b(?:reset\w*(?: [\w'-]+){0,6} halt\w*|halt\w* reset\w*)\b"
+    automatic = r"\b(?:automat\w*|service|server|machine recovery|itself|on its own|next hardware call)\b"
+    unavailable = (
+        r"\b(?:cannot|can't|will not|won't|does not|doesn't|never|unable to|no) (?:automatic(?:ally)? )?"
+        r"(?:reset|settle|clear|resolve|recover|perform|attempt|support|offer|apply)\w*\b"
+        r"|\b(?:unsupported|unavailable|not supported|not available|not possible|not attempted)\b"
+    )
+    requires_halt_support = (
+        r"\b(?:if|when|where|with|on|for|requires|needs)\b.*?"
+        r"(?:\bhalt capable\b|\b(?:backend|debugger|probe)\b (?:that |which )?(?:supports?|can) "
+        rf"(?:halt\b|{reset_into_halt}|(?:this|that) mode\b)|{reset_into_halt} (?:is )?supported\b)"
+    )
+    for entry in entries:
+        for field in fields:
+            assert isinstance(entry.get(field), str) and entry[field].strip(), (field, entry)
+        physical_check = " ".join(entry["physical_check"].casefold().split())
+        assert re.search(r"\b(?:check|verify|confirm|observe|inspect|compare|read|look|watch|monitor)\w*\b", physical_check), entry
+        assert re.search(
+            r"\b(?:banner|version|behaviou?r|console|serial output|uart|heartbeat|led|checksum|read[ -]?back|"
+            r"(?:boot|startup) (?:message|output)\w*|(?:application|firmware|board|target) (?:responds|runs|boots))\b",
+            physical_check,
+        ), entry
+        for field in fields:
+            value = entry[field].casefold().replace("’", "'")
+            value = " ".join(re.sub(r"[`*]", "", re.sub(r"[_-]", " ", value)).split())
+            for clause in re.split(r"(?<=[.!?;])\s+|\b(?:but|however|yet)\b", value):
+                if (
+                    re.search(reset_into_halt, clause)
+                    and re.search(automatic, clause)
+                    and not re.search(unavailable, clause)
+                    and not re.search(requires_halt_support, clause)
+                ):
+                    pytest.fail(f"{field} promises automatic halt recovery for probe-rs: {entry[field]}")
+
+
+def test_default_probe_rs_failed_flash_without_reset_grant_rereads_and_explains_unsupported_halt(probe_rs):
+    workspace = probe_rs.root / "workspace"
+    path = yaml_config(workspace, permissions={"allow_probe": True, "allow_flash": True, "allow_reset": False})
+    config = load_config(str(path))
+    probe_rs.raw("download", stdout=fake.VERIFY_FAILED + "\n")
+
+    with service(config) as tools:
+        result = tools.call("flash_firmware", firmware(workspace, "elf"))
+
+    recovery = result.get("recovery", {})
+    explanation = " ".join(
+        str(report.get(field, ""))
+        for report in (result, recovery)
+        for field in ("summary", "incident_summary", "reason_not_attempted")
+    ).lower()
+    if (
+        result.get("ok") is not False
+        or result.get("error_type") != "verify_failed"
+        or recovery.get("actions") != ["reap_processes", "probe_target"]
+        or recovery.get("incident_resolved") is True
+        or "allow_reset_missing" in explanation
+        or "halt" not in explanation
+        or not re.search(r"unsupported|not.support|does not support|unavailable|cannot|can't|run.only|only.supports.run|supports.only.run", explanation)
+        or len(probe_rs.opened()) != 2
+    ):
+        raise AssertionError(
+            "An unconfirmed probe-rs flash must stay failed, re-read without reset and explain the unsupported halt without blaming allow_reset_missing"
+        )
+    download, read = probe_rs.opened()
+    assert "--reset" not in assert_pinned(download, "download")
+    assert_pinned_ram_read(read)
+    assert_probe_rs_flash_quarantine_guidance(result)
+
+
+def test_default_probe_rs_halt_incident_is_ineligible_locally_and_on_disk_and_survives_reread(probe_rs):
+    config = load_config(str(yaml_config(probe_rs.root / "workspace")))
+    reason = "debugger_result_unconfirmed"
+    with service(config) as tools:
+        quarantine_probe_incident(tools, reason)
+        status = tools.hardware_lease_status()
+        assert status["blocked"] is True and status["cleanup_reasons"] == [reason], status
+        if status["auto_recoverable"] is not False or record_auto_recoverable(status["record"]) is not False:
+            raise AssertionError(
+                "A probe-rs debugger_result_unconfirmed incident must have auto_recoverable false in status and the persisted claim and cannot be resolved by a read"
+            )
+
+        recovery = tools.recover_after_failed_run(["dut"])
+        assert recovery["safe_state_predicate"] == "readonly_probe", recovery
+        assert recovery["incident_resolved"] is False, recovery
+        assert tools.coordinator.blocked is True
+        [read] = probe_rs.opened()
+        assert_pinned_ram_read(read)
+
+
+def two_debugger_config(probe_rs):
+    path = write_config(
+        probe_rs.root / "workspace",
+        debugger_name="openocd_board",
+        probe_id="OPENOCD-RECOVERY-TEST",
+        permissions={"allow_probe": True, "allow_reset": True},
+        debuggers_yaml=yaml.safe_dump({
+            "debuggers": {
+                "probe_rs_board": {
+                    "type": BACKEND,
+                    "executable": str(FAKE),
+                    "probe_id": fake.SERIAL,
+                    "target_type": fake.CHIP,
+                },
+            },
+        }),
+    )
+    return load_config(str(path))
+
+
+def test_default_reset_halt_shared_unbound_coordinator_reports_auto_recoverable_per_debugger(probe_rs):
+    config = two_debugger_config(probe_rs)
+    assert config.debugger is None
+    assert config.recovery.auto_recover == "reset_halt" and not config.recovery.auto_recover_explicit
+    reason = "debugger_result_unconfirmed"
+    claims = {}
+    with service(config) as tools:
+        for debugger_id in ("openocd_board", "probe_rs_board"):
+            bound = bind_debugger(config, debugger_id)
+            assert bound.debugger is not None and bound.debugger.permissions.allow_reset
+            assert bound.probe_allowed()
+            lease = tools.coordinator.acquire(*debugger_effect_devices(bound))
+            lease.quarantine(reason)
+            status = tools.hardware_lease_status()
+            assert status["blocked"] is True and status["cleanup_reasons"] == [reason], status
+            claims[debugger_id] = (status["auto_recoverable"], record_auto_recoverable(status["record"]))
+            assert tools.coordinator.stand_down() is not None
+            assert lease.release()
+
+    openocd_live, openocd_persisted = claims["openocd_board"]
+    probe_rs_live, probe_rs_persisted = claims["probe_rs_board"]
+    if openocd_live is not True or openocd_persisted is not True or probe_rs_live is not False or probe_rs_persisted is not False:
+        raise AssertionError(
+            "With probing and reset permitted under default reset_halt, separate debugger_result_unconfirmed quarantines on one unbound coordinator must yield true for OpenOCD and false for probe-rs in both hardware_lease_status and record_auto_recoverable"
+        )
+
+
+def test_openocd_recovery_settles_its_own_incident_and_leaves_the_probe_rs_incident_open(probe_rs):
+    reason = "debugger_result_unconfirmed"
+    answers = {
+        "reset_target": {"ok": True, "tool": "reset_target", "backend": "openocd", "mode": "halt"},
+        "probe_target": {"ok": True, "tool": "probe_target", "backend": "openocd", "target_detected": True},
+    }
+
+    def openocd(config):
+        backend = create_debugger_backend(config)
+        assert backend.config.debugger_id == "openocd_board", config
+        for call, answer in answers.items():
+            setattr(backend, call, lambda *_, _answer=answer, **__: dict(_answer))
+        return backend
+
+    config = two_debugger_config(probe_rs)
+    for debugger_id, settled in (("probe_rs_board", False), ("openocd_board", True)):
+        with service(config) as tools, patch("agentic_hil.tools.create_debugger_backend", openocd):
+            lease = tools.coordinator.acquire(*debugger_effect_devices(bind_debugger(config, debugger_id)))
+            lease.quarantine(reason)
+            tools._quarantined_lease = lease
+            quarantine_id = tools.coordinator.quarantine_id
+            # The coordinator itself must refuse a recovery that verified another debugger.
+            if not settled:
+                assert tools.coordinator.resolve_retryable_incident(
+                    reason, allowed=frozenset({reason}),
+                    recovery_config=bind_debugger(config, "openocd_board"), quarantine_id=quarantine_id,
+                ) is False
+
+            report = tools._attempt_machine_recovery("OPENOCD-RECOVERY-TEST", "openocd_board")
+
+            ledger = tools.coordinator.root / "recovery.jsonl"
+            lines = [json.loads(line) for line in ledger.read_text(encoding="utf-8").splitlines()] if ledger.exists() else []
+            verified = [
+                line for line in lines
+                if line.get("quarantine_id") == quarantine_id and "recovery_action_verified" in json.dumps(line)
+            ]
+            assert (report is not None) is settled, report
+            assert tools.coordinator.blocked is not settled
+            assert bool(verified) is settled, lines
+            if not settled:
+                assert tools.coordinator.quarantine_id == quarantine_id
+                assert tools.coordinator.stand_down() is not None
+                assert lease.release()
+    assert probe_rs.opened() == []
+
+
+def test_bench_run_stop_recovery_report_masks_the_probe_serial(probe_rs):
+    config = load_config(str(yaml_config(probe_rs.root / "workspace")))
+    with service(config) as tools:
+        started = tools.call("bench_run_start", {"devices": [{"kind": "debugger", "id": "dut"}]})
+        assert started["ok"] is True, started
+        quarantine_probe_incident(tools, "debugger_result_unconfirmed")
+        stopped = tools.call("bench_run_stop", {})
+    recovery = stopped["recovery"]
+    assert recovery["actions"] == ["reap_processes", "probe_target"], recovery
+    assert recovery["devices"], recovery
+    assert fake.SERIAL.lower() not in json.dumps(recovery).lower(), recovery
+
+
+def test_default_probe_rs_v1_probe_denied_withholds_recovery_and_excludes_readonly_incidents(probe_rs):
+    path = yaml_config(probe_rs.root / "workspace", permissions={"allow_probe": False, "allow_reset": True})
+    config = load_config(str(path))
+    assert config.config_version == 1 and not config.probe_allowed()
+    with service(config) as tools:
+        quarantine_probe_incident(tools, DEBUGGER_READONLY_RESULT_REASON)
+        status = tools.hardware_lease_status()
+        recovery = tools.recover_after_failed_run(["dut"])
+        assert status["blocked"] is True and status["cleanup_reasons"] == [DEBUGGER_READONLY_RESULT_REASON], status
+        if (
+            status["auto_recoverable"] is not False
+            or recovery.get("reason_not_attempted") != "probe_not_permitted"
+            or recovery.get("attempted") is not False
+            or recovery.get("actions") != []
+            or probe_rs.records()
+        ):
+            raise AssertionError(
+                "Denied probing must make a read-only incident ineligible and report probe_not_permitted without running any command"
+            )
+
+
+def test_default_probe_rs_readonly_incident_is_eligible_and_clears_on_one_pinned_machine_reread(probe_rs):
+    config = load_config(str(yaml_config(probe_rs.root / "workspace")))
+    with service(config) as tools:
+        quarantine_probe_incident(tools, DEBUGGER_READONLY_RESULT_REASON)
+        status = tools.hardware_lease_status()
+        assert status["blocked"] is True and status["auto_recoverable"] is True, status
+
+        recovery = tools._attempt_machine_recovery()
+        assert recovery is not None
+        assert recovery["safe_state_predicate"] == "readonly_probe", recovery
+        assert recovery["verification"]["target_detected"] is True, recovery
+        assert tools.coordinator.blocked is False
+        [read] = probe_rs.opened()
+        assert_pinned_ram_read(read)
+
+
+def test_configuration_guide_explains_default_probe_rs_recovery_and_halt_limit():
+    guide = (ROOT / "docs" / "configuration.md").read_text(encoding="utf-8")
+    section = guide.partition("## A debug probe through probe-rs\n")[2].partition("\n## ")[0]
+    paragraph_text = " ".join(section.replace("`", "").lower().split())
+    if (
+        "reset_halt" not in paragraph_text
+        or "default" not in paragraph_text
+        or not re.search(r"re[- ]?reads?|read[- ]only|reads? (?:the )?probe again", paragraph_text)
+        or not re.search(
+            r"(?:cannot|can't|does not|won't|will not|never) [^.]*\b(?:settle\w*|resolv\w*|clear\w*)\b"
+            r"[^.]*\bunconfirmed\b[^.]*\bflash\w*\b[^.]*\breset\w*\b",
+            paragraph_text,
+        )
+    ):
+        raise AssertionError(
+            "The probe-rs section must describe the default reset_halt re-read and why it cannot settle an unconfirmed flash or reset"
+        )
 
 
 def test_all_debug_and_symbol_calls_refuse_before_spawn_and_debug_plan_rejects_before_first_flash(probe_rs):

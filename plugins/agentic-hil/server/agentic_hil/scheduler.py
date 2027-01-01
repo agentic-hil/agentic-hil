@@ -60,6 +60,8 @@ from .coordination import (
     _read_record_at,
     _record_cleanup_reasons,
     _record_directory_if_present,
+    project_resource,
+    record_audit_broken,
     record_auto_recoverable,
 )
 from .jobstore import (
@@ -186,13 +188,17 @@ class ExistingWorkspacePreparer:
 class RecordedIncidentSource:
     """Standing incidents as the coordination records state them, read without taking any lock.
 
-    An incident the workspace that raised it would settle by itself is left
-    out: the next run on the device is what settles it, and holding every run
-    back from it would leave it standing forever.
+    The queue holds back what the next run's acquire would refuse. This bench's
+    own incident refuses a run only with a broken audit, which an operator
+    clears. Any other reason ends with the next run, whether or not automatic
+    recovery can settle it, and `recover` has nothing to clear there, so holding
+    jobs back from it would hold them forever. Another project's incident
+    refuses a run until that project settles it.
     """
 
     def __init__(self, config: AgenticHILConfig):
         self.config = config
+        self.project_key = project_resource(config)
 
     def standing(self, lock_keys: Sequence[str]) -> Mapping[str, JsonObject]:
         try:
@@ -208,8 +214,7 @@ class RecordedIncidentSource:
                 found[key] = reason
         return found
 
-    @staticmethod
-    def _reason(path: Path, key: str) -> JsonObject | None:
+    def _reason(self, path: Path, key: str) -> JsonObject | None:
         # A record is replaced atomically, and a read can still meet the
         # replace on a platform that refuses to open a file being renamed.
         for _ in range(3):
@@ -220,7 +225,11 @@ class RecordedIncidentSource:
                 continue
         else:
             return {"incident_state": "unreadable", "summary": "The coordination record for this device could not be read, so whether an incident holds it is unknown."}
-        if record is None or record.get("state") not in STANDING_INCIDENT_STATES or record_auto_recoverable(record) is True:
+        if record is None or record.get("state") not in STANDING_INCIDENT_STATES:
+            return None
+        if not record_audit_broken(record) and (
+            record.get("project_resource") == self.project_key or record_auto_recoverable(record) is True
+        ):
             return None
         return {"incident_state": record.get("state"), "quarantine_id": record.get("quarantine_id"), "reasons": _record_cleanup_reasons(record)}
 

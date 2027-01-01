@@ -408,10 +408,14 @@ def probe_rs_report_resources(resources: list[str]) -> list[str]:
     return ["lock:" + hashlib.sha256(key.encode("utf-8")).hexdigest() for key in resources]
 
 
+def probe_rs_secrets(config: AgenticHILConfig) -> set[str]:
+    entries = [entry for entry in config.debuggers.values() if entry.type == "probe-rs"]
+    return {value for entry in entries for value in (entry.probe_id, entry.executable) if value}
+
+
 def redact_probe_rs_report(config: AgenticHILConfig, report: JsonObject) -> JsonObject:
     rows = report.get("probes", [])
-    entries = [entry for entry in config.debuggers.values() if entry.type == "probe-rs"]
-    secrets = {value for entry in entries for value in (entry.probe_id, entry.executable) if value}
+    secrets = probe_rs_secrets(config)
     secrets.update(row["probe_id"] for row in rows if isinstance(row, dict) and isinstance(row.get("probe_id"), str))
     resources = report.get("resources")
     # Recommits may use the already redacted result.
