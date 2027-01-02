@@ -15,17 +15,24 @@ the code.
 The scenario file holds one JSON object. Each key bends one thing:
 
 - `identity`: the four fields of the `*IDN?` answer
+- `output_on`: true starts with the output on
 - `start_exit`: exit with this code before reading anything
-- `replies`: query to the raw line answered in place of the real one
+- `replies`: query to the raw line answered in place of the real one, or to a
+  list of them, one for each time it is asked, the last one from then on
 - `errors`: command to the `[code, text]` entries it puts on the error queue
 - `endless_errors`: true answers every `SYST:ERR?` with another entry
-- `silent`: commands that get no answer
+- `refused`: query to the `[code, text]` entry it puts on the error queue
+  instead of an answer, as IEEE 488.2 has it
+- `silent`: commands that get no answer and leave no entry
+- `mute_after`: commands after which nothing is answered any more
+- `ignored`: commands that are received and change nothing
 - `exit_on`: command to the code the program exits with on receiving it
 - `unasked`: command to an extra line written to stdout after it
 - `stderr`: command to the text written to stderr before the next answer
 - `stderr_at_start`: text written to stderr before anything is read
 - `stderr_on_file`: `path` and `text`; the text is written once the file exists
 - `ignore_eof`: true keeps running at the end of stdin
+- `self_test_delay_s`: delay of the `*TST?` answer
 - `ramp_delay_s`: delay of the first `SYST:ERR?` answer after a ramp command
 
 Everything here is synthetic. It proves what Agentic HIL sends and how it reads
@@ -60,11 +67,13 @@ class Program:
         self.scenario = scenario
         self.log_path = log_path
         self.log_lock = threading.Lock()
-        self.output_on = False
+        self.output_on = bool(scenario.get("output_on", False))
         self.levels = {"VOLT": "0", "CURR": "0"}
         self.queue: list[tuple[int, str]] = []
         self.endless_read = 0
         self.ramp_pending = False
+        self.mute = False
+        self.asked: dict[str, int] = {}
 
     def log(self, event: str, **fields: Any) -> None:
         with self.log_lock, self.log_path.open("a", encoding="utf-8") as stream:
@@ -121,12 +130,20 @@ class Program:
             self.end(int(self.scenario["exit_on"][line]))
         if line in self.scenario.get("stderr", {}):
             self.complain(self.scenario["stderr"][line])
-        reply = self.perform(line)
+        reply = None if line in self.scenario.get("ignored", ()) else self.perform(line)
         for code, text in self.scenario.get("errors", {}).get(line, ()):
             self.queue.append((int(code), text))
         if line in self.scenario.get("replies", {}):
             reply = self.scenario["replies"][line]
-        if reply is not None and line not in self.scenario.get("silent", ()):
+            if isinstance(reply, list):
+                self.asked[line] = self.asked.get(line, 0) + 1
+                reply = reply[min(self.asked[line], len(reply)) - 1]
+        if line in self.scenario.get("refused", {}):
+            reply = None
+            code, text = self.scenario["refused"][line]
+            self.queue.append((int(code), text))
+        self.mute = self.mute or line in self.scenario.get("mute_after", ())
+        if reply is not None and not self.mute and line not in self.scenario.get("silent", ()):
             self.answer(reply)
         if line in self.scenario.get("unasked", {}):
             self.answer(self.scenario["unasked"][line])
@@ -137,6 +154,7 @@ class Program:
         if line == "*IDN?":
             return ",".join(self.scenario.get("identity", DEFAULT_IDENTITY))
         if line == "*TST?":
+            time.sleep(float(self.scenario.get("self_test_delay_s", 0)))
             return "0"
         if line == "SYST:ERR?":
             return self.next_error()

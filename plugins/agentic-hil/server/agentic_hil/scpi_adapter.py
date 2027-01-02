@@ -96,6 +96,7 @@ READER_JOIN_S = 2.0
 DEFAULT_START_TIMEOUT_S = 10.0
 DEFAULT_REPLY_TIMEOUT_S = 5.0
 DEFAULT_SHUTDOWN_TIMEOUT_S = 5.0
+DEFAULT_SELF_TEST_TIMEOUT_S = 30.0
 
 UNCONFIRMED_REASON = "adapter_output_unconfirmed"
 AUDIT_REASON = "adapter_report_audit_broken"
@@ -106,6 +107,15 @@ _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.+-]{0,31}")
 _NUMBER = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?")
 _INTEGER = re.compile(r"[+-]?\d{1,10}")
 _ERROR_ENTRY = re.compile(r"([+-]?\d{1,10})\s*,\s*(.*)")
+# An entry where the answer to another query could stand as well, so its form is
+# held to the letter: a code and one quoted text, a quote inside it doubled.
+_QUOTED_ENTRY = re.compile(r'([+-]?\d{1,10})\s*,\s*"(?:[^"]|"")*"')
+# SCPI writes "not a number" as 9.91E37 and the infinities as 9.9E37 and -9.9E37.
+# An instrument that computes in single precision prints them slightly off, and
+# nothing of that size is a voltage or a current.
+_SCPI_NAN = 9.91e37
+_SCPI_INFINITY = 9.9e37
+_SCPI_TOLERANCE = 1e-5
 
 
 # ---------------------------------------------------------------------------
@@ -170,11 +180,12 @@ def adapter_config(name: str, raw: Mapping[str, Any], config_path: str) -> Adapt
         start_timeout_s=float(raw.get("start_timeout_s", DEFAULT_START_TIMEOUT_S)),
         reply_timeout_s=float(raw.get("reply_timeout_s", DEFAULT_REPLY_TIMEOUT_S)),
         shutdown_timeout_s=float(raw.get("shutdown_timeout_s", DEFAULT_SHUTDOWN_TIMEOUT_S)),
+        self_test_timeout_s=float(raw.get("self_test_timeout_s", DEFAULT_SELF_TEST_TIMEOUT_S)),
     )
 
 
 def validate_adapter_resources(adapters: Mapping[str, AdapterConfig], others: Mapping[str, Mapping[str, Any]], config_path: str) -> None:
-    """Each adapter has a lock name of its own, and none that gives away a serial.
+    """Each adapter has a lock name and an instrument of its own, and no lock name gives away a serial.
 
     `others` holds the sections whose entries carry a `resource_id` too. Runs
     before every generic check that could repeat a `resource_id`, and repeats
@@ -199,6 +210,19 @@ def validate_adapter_resources(adapters: Mapping[str, AdapterConfig], others: Ma
                     "of its own, shared with no other entry.",
                     {"field": field, "path": config_path, "other_entry": other},
                 )
+    # Two entries for one unit would be two locks and two sets of limits on it.
+    named: dict[tuple[str, ...], str] = {}
+    for name, adapter in adapters.items():
+        identity = adapter.identity
+        unit = tuple(text.casefold() for text in (identity.manufacturer, identity.model, identity.serial_number))
+        owner = named.setdefault(unit, name)
+        if owner != name:
+            raise ConfigError(
+                "config_invalid",
+                f"`adapters.{name}.identity` names the same instrument as `adapters.{owner}.identity`. One instrument "
+                "has one entry, so that one lock and one set of limits hold for it.",
+                {"field": f"adapters.{name}.identity", "path": config_path, "other_entry": f"adapters.{owner}"},
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -278,21 +302,21 @@ class ScpiProcess:
             self._stderr_truncated = False
         return text, truncated
 
-    def send(self, command: str) -> None:
+    def send(self, command: str, *following: str) -> None:
         """Write one command, unless a line is waiting already: nobody asked for that one, so the answers are out of step."""
         if not self._replies.empty():
             waiting = self._replies.queue[0]
             if waiting is None:
                 raise self._exited(command)
             raise self.malformed(command, "wrote a line nothing had asked for before the next command", waiting.decode("ascii", "backslashreplace"))
-        self.write(command)
+        self.write(command, *following)
 
-    def write(self, command: str) -> None:
-        """Write one command whatever is waiting on stdout."""
+    def write(self, command: str, *following: str) -> None:
+        """Write one command, and what belongs right behind it, whatever is waiting on stdout."""
         stdin = self.child.stdin
         assert stdin is not None
         try:
-            stdin.write(command.encode("ascii") + b"\n")
+            stdin.write("".join(f"{line}\n" for line in (command, *following)).encode("ascii"))
             stdin.flush()
         except (OSError, ValueError):
             raise self._exited(command) from None
@@ -300,6 +324,32 @@ class ScpiProcess:
     def query(self, command: str, timeout_s: float) -> str:
         """Write one query and read the one line that answers it."""
         self.send(command)
+        return self._line(command, timeout_s)
+
+    def ask(self, command: str, timeout_s: float, queue_timeout_s: float) -> tuple[str | None, str]:
+        """Write one query with `SYST:ERR?` right behind it: its answer, or None where it was refused, and the queue entry.
+
+        IEEE 488.2 answers a refused query with nothing but an entry on the error
+        queue. With the queue asked at once, the next line is the answer or that
+        entry, and no refusal has to be told from a hang by waiting. No answer of
+        this protocol has the form of an entry: an identity has four fields, and
+        the others are single numbers."""
+        self.send(command, "SYST:ERR?")
+        line = self._line(command, timeout_s)
+        entry = _QUOTED_ENTRY.fullmatch(line)
+        if entry is None:
+            return line, self._line("SYST:ERR?", queue_timeout_s)
+        if int(entry[1]) == 0:
+            # The answer may still be on its way, so nothing after this could be matched.
+            raise self.malformed(command, "neither answered a query nor reported an error for it", line)
+        return None, line
+
+    def unread(self) -> str | None:
+        """The first line nobody has read, or None. Asked once the program is gone."""
+        waiting = [raw for raw in list(self._replies.queue) if raw is not None]
+        return waiting[0].decode("ascii", "backslashreplace") if waiting else None
+
+    def _line(self, command: str, timeout_s: float) -> str:
         try:
             raw = self._replies.get(timeout=timeout_s)
         except queue.Empty:
@@ -362,6 +412,12 @@ class AdapterSession:
     identified: bool = False
     # A later check met another unit. Nothing at all is sent to it any more.
     replaced: bool = False
+    # What `OUTP?` last answered. None until it has, and after an exchange that proves neither state.
+    output_on: bool | None = None
+    # This session switched the output on, and it has not read off since.
+    switched_on: bool = False
+    # A value was set or ramped within the limits since the session began and since the last range.
+    value_set: bool = False
 
 
 @dataclass(frozen=True)
@@ -407,10 +463,16 @@ _PRECEDENCE = (
     "adapter_reply_malformed",
     "adapter_identity_mismatch",
     "adapter_output_unconfirmed",
+    "adapter_output_on",
+    "adapter_no_measurement",
     "adapter_instrument_error",
     "adapter_self_test_failed",
     "adapter_stderr_output",
 )
+
+
+# What an answer that is no measurement stands for, by the `reason` of the result.
+_NO_VALUE = {"not_a_number": "a value it could not determine", "overflow": "a value above its range", "negative_overflow": "a value below its range"}
 
 
 def _plain(value: Decimal) -> str:
@@ -454,9 +516,11 @@ class AdapterService:
         held = self._held(planned)
         if held is not None:
             return write_report(self.config, held)
+        session = self.sessions.get(planned.adapter_id)
+        if planned.output and (session is None or not session.value_set):
+            return write_report(self.config, adapter_value_not_set_refusal(tool, planned.adapter_id))
         if not planned.release:
             return self._contact(planned)
-        session = self.sessions.get(planned.adapter_id)
         if session is not None:
             return self._finish(session)
         return write_report(
@@ -486,7 +550,17 @@ class AdapterService:
             try:
                 endings.append(self._finish(session))
             except Exception as error:
-                endings.append({"ok": False, "adapter_id": session.adapter_id, "summary": f"Ending the session failed: {error}", "cleanup_required": True})
+                endings.append(
+                    {
+                        "ok": False,
+                        "tool": "adapter_output",
+                        "adapter_id": session.adapter_id,
+                        "error_type": "adapter_output_unconfirmed",
+                        "summary": f"Ending the session of adapter '{session.adapter_id}' failed, so its output counts as not confirmed off: {error}",
+                        "cleanup_required": True,
+                        **remediation_fields("adapter_output_unconfirmed"),
+                    }
+                )
         return endings
 
     def close(self) -> None:
@@ -629,7 +703,8 @@ class AdapterService:
             try:
                 if session is None:
                     session = self._start(call, lease)
-                    self._check_identity(session, call.entry.start_timeout_s)
+                    # Alone on the line: another unit gets no second command, not even a harmless one.
+                    self._match_identity(session, session.process.query("*IDN?", call.entry.start_timeout_s))
                     session.identified = True
                     self._empty_queue(session, exchange)
                 # An entry that was waiting at the start belongs to no command of
@@ -648,6 +723,8 @@ class AdapterService:
             self._abandon(call.adapter_id, lease)
             raise
         result = self._describe(call.tool, call.adapter_id, exchange, call.asked, call.done)
+        if exchange.driven and call.tool in ("adapter_select_range", "adapter_set_value", "adapter_ramp"):
+            session.value_set = result["ok"] and call.tool != "adapter_select_range"
         return self._commit(lease, call.adapter_id, result)
 
     def _start(self, call: _Call, lease: HardwareLease) -> AdapterSession:
@@ -664,45 +741,121 @@ class AdapterService:
         """Send what the call is about and read everything that answers it."""
         process, timeout_s = session.process, call.entry.reply_timeout_s
         if call.tool == "adapter_status":
-            exchange.read["instrument"] = self._check_identity(session, timeout_s)
-        elif call.tool == "adapter_measure":
-            answer = process.query(call.command, timeout_s)
-            value = float(answer) if _NUMBER.fullmatch(answer) else float("inf")
-            if value in (float("inf"), float("-inf")):
-                raise process.malformed(call.command, "answered with something that is not a finite number", answer)
-            exchange.read["value"] = value
-        elif call.tool == "adapter_self_test":
-            exchange.driven = True
-            answer = process.query(call.command, timeout_s)
-            if _INTEGER.fullmatch(answer) is None:
-                raise process.malformed(call.command, "answered with something that is not an integer", answer)
-            code = exchange.read["self_test_code"] = int(answer)
-            if code != 0:
-                exchange.faults.append(AdapterFault("adapter_self_test_failed", f"The self-test of adapter '{call.adapter_id}' failed with code {code}."))
-        else:
-            exchange.driven = True
-            process.send(call.command)
+            identity = self._ask(session, exchange, "*IDN?")
+            exchange.read["instrument"] = None if identity is None else self._match_identity(session, identity)
+            exchange.read["output_on"] = self._read_output(session, exchange)
+            return
+        if call.tool == "adapter_measure":
+            self._measure(session, call, exchange)
+            return
+        if call.tool == "adapter_self_test":
+            self._self_test(session, call, exchange)
+            return
+        if call.output is not False and not self._may_drive(session, exchange):
+            return
+        exchange.driven = True
+        # Until `OUTP?` says otherwise, an output told to switch may be in either state.
+        if call.output is not None:
+            session.output_on = None
+            session.switched_on = session.switched_on or call.output
+        process.send(call.command)
         self._empty_queue(session, exchange, timeout_s + call.duration_s)
-        if call.tool not in ("adapter_status", "adapter_output"):
+        if call.output is None:
             return
-        state = exchange.read["output_on"] = self._read_output(session)
-        self._empty_queue(session, exchange)
-        if call.output is None or state is call.output:
+        state = exchange.read["output_on"] = self._read_output(session, exchange)
+        if state is call.output:
             return
-        unchanged = AdapterFault(
-            "adapter_output_unconfirmed",
-            f"The output of adapter '{call.adapter_id}' was told to switch {'on' if call.output else 'off'} and reads back {'on' if state else 'off'}.",
-        )
         if call.output:
-            exchange.faults.append(unchanged)
+            # Without a state there is an entry of the error queue, and the call fails with that.
+            if state is False:
+                exchange.faults.append(AdapterFault("adapter_output_unconfirmed", f"The output of adapter '{call.adapter_id}' was told to switch on and reads back off."))
             return
-        # An output that does not go off is not left behind an open session.
-        raise unchanged
+        # An output that is not known to have gone off is not left behind an open session.
+        read_back = "reads back on" if state else "its state could not be read back"
+        raise AdapterFault("adapter_output_unconfirmed", f"The output of adapter '{call.adapter_id}' was told to switch off and {read_back}.")
 
-    def _check_identity(self, session: AdapterSession, timeout_s: float) -> JsonObject:
-        """Ask who is there, and raise unless it is the configured unit."""
+    def _may_drive(self, session: AdapterSession, exchange: _Exchange) -> bool:
+        """Whether a call may change the signal: not while the output is on without this session having switched it on.
+
+        An earlier session may have ended without its output confirmed off, in
+        this server or in another process. The instrument is the one place that
+        knows, so it is asked before the first change, and a state that could
+        not be read fails the call with the entry the instrument gave for it."""
+        if session.output_on is None or (session.output_on and not session.switched_on):
+            self._read_output(session, exchange)
+        if session.output_on is None:
+            return False
+        if session.output_on and not session.switched_on:
+            exchange.faults.append(
+                AdapterFault(
+                    "adapter_output_on",
+                    f"The output of adapter '{session.adapter_id}' is on, and this session did not switch it on. Nothing was changed. Switch it off first.",
+                    dict(NOT_STARTED),
+                )
+            )
+            return False
+        return True
+
+    def _measure(self, session: AdapterSession, call: _Call, exchange: _Exchange) -> None:
+        answer = self._ask(session, exchange, call.command)
+        if answer is None:
+            return
+        # As a float also where the exponent is beyond one: the result is infinite then, and no measurement either.
+        value = float(answer) if _NUMBER.fullmatch(answer) else float("nan")
+        if value != value and answer.upper() != "NAN":
+            raise session.process.malformed(call.command, "answered with something that is not a number", answer)
+        if abs(value) < _SCPI_INFINITY * (1 - _SCPI_TOLERANCE):
+            exchange.read["value"] = value
+            return
+        overflow = value == value and abs(value - _SCPI_NAN) > _SCPI_NAN * _SCPI_TOLERANCE
+        reason = "not_a_number" if not overflow else "overflow" if value > 0 else "negative_overflow"
+        exchange.faults.append(
+            AdapterFault("adapter_no_measurement", f"Adapter '{call.adapter_id}' has no measurement: it answered `{call.command}` with {answer[:64]}, which stands for {_NO_VALUE[reason]}.", {"reason": reason})
+        )
+
+    def _self_test(self, session: AdapterSession, call: _Call, exchange: _Exchange) -> None:
+        # Read each time: a self-test may drive the terminal, and somebody may have switched at the instrument.
+        state = self._read_output(session, exchange)
+        if state is None:
+            return
+        if state:
+            exchange.faults.append(
+                AdapterFault("adapter_output_on", f"The output of adapter '{call.adapter_id}' is on, so its self-test was not started. Switch it off first.", dict(NOT_STARTED))
+            )
+            return
+        exchange.driven = True
+        # What a self-test does to the output is the instrument's own affair, so the state is read again before the next change.
+        session.output_on = None
+        answer = self._ask(session, exchange, call.command, call.entry.self_test_timeout_s)
+        if answer is None:
+            return
+        if _INTEGER.fullmatch(answer) is None:
+            raise session.process.malformed(call.command, "answered with something that is not an integer", answer)
+        code = exchange.read["self_test_code"] = int(answer)
+        if code != 0:
+            exchange.faults.append(AdapterFault("adapter_self_test_failed", f"The self-test of adapter '{call.adapter_id}' failed with code {code}."))
+
+    def _ask(self, session: AdapterSession, exchange: _Exchange, command: str, timeout_s: float | None = None) -> str | None:
+        """Ask one query and empty the error queue behind it. None when the instrument refused the query."""
+        reply_timeout_s = session.entry.reply_timeout_s
+        answer, entry = session.process.ask(command, reply_timeout_s if timeout_s is None else timeout_s, reply_timeout_s)
+        known = len(exchange.instrument_errors)
+        self._empty_queue(session, exchange, entry=entry)
+        if answer is None:
+            reason = exchange.instrument_errors[known]
+            exchange.faults.append(
+                AdapterFault(
+                    "adapter_instrument_error",
+                    f"The instrument behind adapter '{session.adapter_id}' refused `{command}` with error {reason['code']}: {reason['text']}",
+                    {"refused_query": command},
+                )
+            )
+        return answer
+
+    def _match_identity(self, session: AdapterSession, answer: str) -> JsonObject:
+        """What the answer to `*IDN?` names. Raises unless it is the configured unit."""
         process = session.process
-        fields = [part.strip() for part in process.query("*IDN?", timeout_s).split(",")]
+        fields = [part.strip() for part in answer.split(",")]
         if len(fields) != 4:
             # The line is not repeated: a serial in it may be one nobody has registered.
             raise process.malformed("*IDN?", f"answered with {len(fields)} comma-separated field(s), and an identity has four", "not shown, it may hold a serial number")
@@ -721,19 +874,20 @@ class AdapterService:
         ) if not matches]  # fmt: skip
         raise AdapterFault(
             "adapter_identity_mismatch",
-            f"The instrument behind adapter '{session.adapter_id}' is not the configured one: its {' and '.join(different)} differ. Nothing was sent to it after `*IDN?`.",
+            f"The instrument behind adapter '{session.adapter_id}' is not the configured one: its {' and '.join(different)} differ. Nothing was set or switched on it.",
             {"differs": different, "reported_identity": {"manufacturer": manufacturer, "model": model, "serial_number": reported, "firmware": firmware}},
         )
 
-    def _empty_queue(self, session: AdapterSession, exchange: _Exchange, first_timeout_s: float | None = None) -> None:
-        """Read the error queue until it answers 0, and keep every entry before that."""
+    def _empty_queue(self, session: AdapterSession, exchange: _Exchange, first_timeout_s: float | None = None, *, entry: str | None = None) -> None:
+        """Read the error queue until it answers 0, and keep every entry before that. `entry` is a first one already read."""
         process, timeout_s = session.process, session.entry.reply_timeout_s
         for position in range(ERROR_QUEUE_LIMIT):
-            answer = process.query("SYST:ERR?", first_timeout_s if first_timeout_s is not None and position == 0 else timeout_s)
-            entry = _ERROR_ENTRY.fullmatch(answer)
-            if entry is None:
+            first = position == 0
+            answer = entry if first and entry is not None else process.query("SYST:ERR?", first_timeout_s if first and first_timeout_s is not None else timeout_s)
+            parts = _ERROR_ENTRY.fullmatch(answer)
+            if parts is None:
                 raise process.malformed("SYST:ERR?", 'answered with something that is not `<code>,"<text>"`', answer)
-            code, text = int(entry[1]), entry[2].strip()
+            code, text = int(parts[1]), parts[2].strip()
             if code == 0:
                 return
             if len(text) >= 2 and text[0] == text[-1] == '"':
@@ -744,11 +898,20 @@ class AdapterService:
             f"The error queue of adapter '{session.adapter_id}' still had entries after {ERROR_QUEUE_LIMIT} reads, so it was given up.",
         )
 
-    def _read_output(self, session: AdapterSession) -> bool:
-        answer = session.process.query("OUTP?", session.entry.reply_timeout_s)
-        if answer not in ("0", "1"):
+    def _read_output(self, session: AdapterSession, exchange: _Exchange) -> bool | None:
+        """The output state by the instrument's own answer, or None where the exchange proves neither.
+
+        An answer with an entry behind it proves nothing: a line left over from
+        before in front of a refused query looks exactly like that."""
+        known = len(exchange.instrument_errors)
+        session.output_on = None
+        answer = self._ask(session, exchange, "OUTP?")
+        if answer is not None and answer not in ("0", "1"):
             raise session.process.malformed("OUTP?", "answered with neither 0 nor 1", answer)
-        return answer == "1"
+        if answer is not None and len(exchange.instrument_errors) == known:
+            session.output_on = answer == "1"
+            session.switched_on = session.switched_on and session.output_on
+        return session.output_on
 
     # -- ending ---------------------------------------------------------------
 
@@ -758,7 +921,9 @@ class AdapterService:
         self._end(session, exchange)
         confirmed = exchange.ending["output_off_confirmed"]
         state = "its output is confirmed off" if confirmed else "this configuration may not drive it, so its output was not touched"
-        done = f"Ended the session of adapter '{session.adapter_id}': {state}."
+        # A kill after the output was confirmed off takes nothing back, so it is told and does not fail the ending.
+        killed = f" The program did not exit within {session.entry.shutdown_timeout_s:g} s of its stdin closing and was killed." if exchange.ending["killed"] else ""
+        done = f"Ended the session of adapter '{session.adapter_id}': {state}.{killed}"
         result = self._describe("adapter_output", session.adapter_id, exchange, {"was_active": True}, done, ending=True)
         return self._commit(session.lease, session.adapter_id, result)
 
@@ -772,6 +937,11 @@ class AdapterService:
             session.lease.quarantine("process_reap_unconfirmed", error)
             self._unconfirmed[session.adapter_id] = session.lease
             raise
+        unread = session.process.unread()
+        if off and unread is not None:
+            # One line too many, so an answer before it may have belonged to another question.
+            off = False
+            exchange.faults.append(session.process.malformed("OUTP?", "wrote a line nothing had asked for by the end of the session", unread))
         exchange.stderr, exchange.stderr_truncated = session.process.take_stderr()
         exchange.ending = {"output_off_confirmed": off, "exit_code": exit_code, "killed": killed}
         if off is not False:
@@ -795,23 +965,12 @@ class AdapterService:
             process.write("OUTP OFF")
             # Once no answer can be matched to a question any more, none is asked.
             if in_step:
-                self._queue_at_the_end(session, exchange)
-                state = self._read_output(session)
-                self._queue_at_the_end(session, exchange)
+                self._empty_queue(session, exchange)
+                state = self._read_output(session, exchange)
         except AdapterFault as fault:
             if not exchange.met(fault.error_type):
                 exchange.faults.append(fault)
         return state is False
-
-    def _queue_at_the_end(self, session: AdapterSession, exchange: _Exchange) -> None:
-        """Read the queue of an ending. One that never empties is reported and does not keep the output from being asked about."""
-        try:
-            self._empty_queue(session, exchange)
-        except AdapterFault as fault:
-            if not session.process.in_step:
-                raise
-            if not exchange.met(fault.error_type):
-                exchange.faults.append(fault)
 
     def _abandon(self, adapter_id: str, lease: HardwareLease) -> None:
         """End what an unexpected exception interrupted, so no program is left with its output on."""
@@ -867,7 +1026,15 @@ class AdapterService:
         if not lease.release():
             return write_report(
                 self.config,
-                {**written, **lease.status(), "ok": False, "cleanup_required": True, "summary": f"The lease of adapter '{adapter_id}' could not be given back."},
+                {
+                    **written,
+                    **lease.status(),
+                    "ok": False,
+                    "error_type": "resource_quarantined",
+                    "cleanup_required": True,
+                    "summary": f"The lease of adapter '{adapter_id}' could not be given back.",
+                    **remediation_fields("resource_quarantined"),
+                },
             )
         return recommit_report_with_status(self.config, written, lease.status())
 
@@ -923,6 +1090,47 @@ def adapter_unsupported_refusal(tool: str, adapter_id: str, capability: str, kin
     }
 
 
+def adapter_value_not_set_refusal(tool: str, adapter_id: str) -> JsonObject:
+    """An output that would connect a value this session has not held to the limits."""
+    return {
+        "ok": False,
+        "tool": tool,
+        "error_type": "adapter_value_not_set",
+        "summary": (
+            f"The output of adapter '{adapter_id}' was not switched on: no value has been set in this session since it "
+            "began or since the last range was selected, so the instrument may hold one outside the limits. Nothing was sent."
+        ),
+        "adapter_id": adapter_id,
+        "retry_safe": False,
+        **remediation_fields("adapter_value_not_set"),
+        **NOT_STARTED,
+    }
+
+
+# What an ending says about the incident and about the next step. At the end of a
+# run both belong to the run's result, which is corrected when the incident ends.
+_ENDING_ADVICE = ("cleanup_required", "quarantined", "cleanup_reasons", "quarantine_id", "retry_safe", "remediation", "do_not")
+
+
+def run_endings_result(endings: list[JsonObject]) -> JsonObject:
+    """What the endings of a run's adapters add to the result of the run's end: nothing of their own when there were none."""
+    from agentic_hil.report import overall_success
+
+    if not endings:
+        return {}
+    result: JsonObject = {}
+    failures = [ending for ending in endings if not overall_success(ending)]
+    if failures:
+        # An output that may still be on is named before any other failure.
+        ending = next((ending for ending in failures if ending.get("error_type") == UNCONFIRMED_REASON), failures[0])
+        # An ending that went well and could not be reported carries no type of its own.
+        failed = {"error_type": "audit_failed_after_action", **remediation_fields("audit_failed_after_action"), **ending}
+        result = {key: failed[key] for key in (*_ENDING_ADVICE, "audit_ok", "audit_error") if key in failed}
+        result.update({"ok": False, "error_type": failed["error_type"], "summary": f"The run has ended, but ending adapter '{failed['adapter_id']}' failed: {failed['summary']}"})
+    result["adapter_endings"] = [{key: value for key, value in ending.items() if key not in _ENDING_ADVICE} for ending in endings]
+    return result
+
+
 def adapter_limit_exceeded_refusal(tool: str, adapter_id: str, quantity: str, requested: Decimal, limit: Decimal) -> JsonObject:
     """A value outside the owner's range for its quantity."""
     unit = _QUANTITIES[quantity][1]
@@ -951,5 +1159,6 @@ __all__ = [
     "ScpiProcess",
     "adapter_config",
     "reject_legacy_adapters",
+    "run_endings_result",
     "validate_adapter_resources",
 ]

@@ -609,6 +609,7 @@ class AdapterConfig:
     start_timeout_s: float = 10.0
     reply_timeout_s: float = 5.0
     shutdown_timeout_s: float = 5.0
+    self_test_timeout_s: float = 30.0
 
 
 @dataclass(frozen=True)

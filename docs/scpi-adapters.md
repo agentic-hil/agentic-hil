@@ -28,12 +28,14 @@ adapters:
     start_timeout_s: 10                   # 0.1 to 60, for the first answer
     reply_timeout_s: 5                    # 0.1 to 60, for every later answer
     shutdown_timeout_s: 5                 # 0.1 to 30, then the program is killed
+    self_test_timeout_s: 30               # 0.1 to 600, for the answer to *TST?
 ```
 
 `executable`, `resource_id`, `identity` and `limits` are required. The timeouts shown are the defaults.
 
+- **One file, one name.** `executable` has to be a file with a single hard link, and a program that is installed under several hard links is refused. A symbolic link is followed to its target.
 - **Nothing from a tool call reaches the command line.** The program is started with `args` as they stand in the file.
-- **Another unit is refused.** `*IDN?` is the first command sent. When the manufacturer, the model or the serial number differs, the call fails and no other command follows.
+- **Another unit is refused.** `*IDN?` is the first command sent. When the manufacturer, the model or the serial number differs, the call fails and no other command follows. Two entries with the same identity are refused at load.
 - **Limits are checked before anything is sent**, for both ends of a ramp too. The refusal names the requested value and the limit it breaks.
 - **Only listed names are sent.** A range, a fault or a quantity the entry does not list is refused as `not_supported` with `status: unsupported`, without contact.
 
@@ -54,12 +56,17 @@ Every tool takes `adapter_id`, the name of the entry. None of them takes SCPI te
 | `adapter_inject_fault` | `fault` | `allow_drive` | `SOUR:FAULT <NAME>` |
 | `adapter_clear_fault` | none | `allow_drive` | `SOUR:FAULT:CLE` |
 | `adapter_intermittent` | `period_ms`, `duty`, `seed` | `allow_drive` | `SOUR:FAULT:INT <period_ms>,<duty>,<seed>` |
-| `adapter_self_test` | none | `allow_drive` | `*TST?` |
+| `adapter_self_test` | none | `allow_drive` | `OUTP?`, then `*TST?` |
 
 - `quantity` is `voltage` or `current`. Values are in volts and amperes and are sent as written, never rounded.
 - `duration_ms` and `period_ms` are 1 to 600000. `duty` is 0 to 1, and the instrument's documentation says what it is a share of. `seed` has no default, so a result always says which pattern ran.
 - After every command the error queue is read with `SYST:ERR?` until it answers code 0. Any entry fails the call as `adapter_instrument_error`, with the instrument's codes and texts in `instrument_errors`.
+- A query the instrument refuses fails the same way, with the query in `refused_query`. It carries no reading, and `output_on` is null when the output state was asked for.
+- A measurement the instrument cannot give fails as `adapter_no_measurement` and has no `value`. `reason` is `not_a_number`, `overflow` or `negative_overflow`.
 - `adapter_output` reads the state back, and a state other than the one asked for fails the call.
+- `adapter_output` with `on: true` needs a successful `adapter_set_value` or `adapter_ramp` in the same session, after the last `adapter_select_range`. Otherwise it is refused as `adapter_value_not_set` without contact, because the instrument could still hold a value from before that was never held to the limits.
+- `adapter_self_test` is refused as `adapter_output_on` while the output reads on.
+- Before the first change in a session, `OUTP?` is asked. When the output is on and this session did not switch it on, the call fails as `adapter_output_on` and changes nothing. `adapter_output` with `on: false` clears that.
 
 ## One session per adapter
 
@@ -73,9 +80,13 @@ A session ends:
 - when the server stops;
 - after a failure that leaves the program's answers unusable. The table below names them.
 
-A session that may drive the instrument ends in this order: `OUTP OFF`, the error queue, `OUTP?`, the error queue again, end of stdin. The program then has `shutdown_timeout_s` to exit before it is killed. The result carries `output_off_confirmed`, `exit_code` and `killed`. Without `allow_drive` the session cannot have switched anything, so the output is left alone and `output_off_confirmed` is null.
+A session that may drive the instrument ends in this order: `OUTP OFF`, the error queue, `OUTP?`, the error queue again, end of stdin. The program then has `shutdown_timeout_s` to exit before it is killed. A kill is told in the summary and does not fail an ending whose output was confirmed off. The result carries `output_off_confirmed`, `exit_code` and `killed`. Without `allow_drive` the session cannot have switched anything, so the output is left alone and `output_off_confirmed` is null.
 
-Only the answer to `OUTP?` confirms that the output is off. When it does not, the result fails with `adapter_output_unconfirmed` and the adapter is quarantined: inside a run it refuses further use until that run ends, outside one the incident ends with the call. Check the instrument itself before you touch the wiring.
+Only the answer to `OUTP?` confirms that the output is off, and only when every line up to the end of the session matched its question. A line too many, or an entry on the error queue behind that answer, leaves it unconfirmed. The result then fails with `adapter_output_unconfirmed` and the adapter is quarantined: inside a run it refuses further use until that run ends, outside one the incident ends with the call, as for a [power supply](power-supplies.md#when-a-write-does-not-hold). Check the instrument itself before you touch the wiring.
+
+The end of the incident proves nothing about the output. The next session asks the instrument before it changes anything, and while the output is still on every change is refused as `adapter_output_on`. This also holds for a server or a command started later.
+
+`bench_run_stop` fails when the ending of an adapter session failed, with the `error_type` of that ending and every ending in `adapter_endings`. The run is over and its devices are free all the same.
 
 **A server that is killed cannot switch anything off.** That covers a server ended by SIGTERM and a job the shared bench ends after its grace period. The program then only sees its stdin close, which is why it has to switch the output off by itself at that point.
 
@@ -84,14 +95,17 @@ Only the answer to `OUTP?` confirms that the output is off. When it does not, th
 | Error type | When | Session |
 |---|---|---|
 | `adapter_limit_exceeded` | A value lies outside the limits. Nothing was sent. | unchanged |
+| `adapter_value_not_set` | The output was to go on without a value set in this session since the last range. Nothing was sent. | unchanged |
+| `adapter_output_on` | The output is on before a self-test, or before the first change of a session. Nothing was changed. | stays |
+| `adapter_no_measurement` | The instrument has no measurement to give. | stays |
 | `adapter_start_failed` | The program could not be started. | none |
 | `adapter_identity_mismatch` | `*IDN?` names another unit. | ends |
 | `adapter_process_exited` | The program exited or closed its stdout. | ends |
 | `adapter_timeout` | No answer came in time. | ends |
 | `adapter_reply_oversized` | An answer is longer than 4096 bytes. | ends |
-| `adapter_reply_malformed` | An answer is not ASCII, has the wrong form, or came without a question. | ends |
+| `adapter_reply_malformed` | An answer is not ASCII, has the wrong form or came without a question, or a query got neither an answer nor an error. | ends |
 | `adapter_output_unconfirmed` | The output does not read back as asked. | stays after `on: true`, ends otherwise |
-| `adapter_instrument_error` | The error queue had an entry. | stays, ends after 32 entries |
+| `adapter_instrument_error` | The error queue had an entry, or a query was refused. | stays, ends after 32 entries |
 | `adapter_self_test_failed` | `*TST?` answered a code other than 0. | stays |
 | `adapter_stderr_output` | The program wrote to stderr. | stays |
 
@@ -143,7 +157,7 @@ agentic-hil test-reactor --test-config testconfig.yaml
 
 ## What an adapter program has to support
 
-The program reads one command per line from stdin, ended by a line feed. Only the commands that end in `?` are answered, each with one line of ASCII on stdout.
+The program reads one command per line from stdin, ended by a line feed. Only the commands that end in `?` are answered, each with one line of ASCII on stdout. Nothing else is written there, also not at the end of stdin.
 
 | Command | What it does | Answer |
 |---|---|---|
@@ -158,10 +172,15 @@ The program reads one command per line from stdin, ended by a line feed. Only th
 | `SOUR:FAULT <NAME>` | injects a fault | none |
 | `SOUR:FAULT:CLE` | ends the fault | none |
 | `SOUR:FAULT:INT <period_ms>,<duty>,<seed>` | lets the fault come and go | none |
-| `MEAS:VOLT?`, `MEAS:CURR?` | measures at the terminal | a finite number, in volts or amperes |
+| `MEAS:VOLT?`, `MEAS:CURR?` | measures at the terminal | a number in volts or amperes, or `9.91E+37` without a measurement |
 
 - Numbers arrive as plain decimals, never with an exponent.
 - A command the program rejects puts an entry on the error queue. That is the only way Agentic HIL learns of it.
+- A query it refuses puts an entry on the queue too and gets no answer line, as IEEE 488.2 has it. A query with neither an answer nor an entry ends the session.
+- `SYST:ERR?` follows every query at once, before the answer has been read. The program works through its lines in order and throws none away: first the answer, then the error queue. Only the first `*IDN?` of a session is sent alone, so that another unit gets no second command, and a program that refuses it runs into `start_timeout_s`.
+- An entry has the form `<integer>,"<text>"`, with the quotes and with a quote inside the text doubled. No answer to another query may have that form.
+- A measurement the program cannot give is answered with the SCPI number for "not a number", `9.91E+37` in any notation or `NAN`, and an entry on the error queue that says why. `9.9E+37` and `-9.9E+37` stand for values above and below the range. None of them, and nothing larger, is ever passed on as a value.
+- The answer to `*TST?` may take `self_test_timeout_s`.
 - `SYST:ERR?` after a ramp may be answered at the start or at the end of the ramp. The wait is `reply_timeout_s` plus the duration.
 - Every answer leaves the program at once. A program that buffers its stdout has to flush after each line.
 - stderr is for problems only, because any text there fails a call.

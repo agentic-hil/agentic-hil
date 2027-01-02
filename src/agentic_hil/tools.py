@@ -138,7 +138,13 @@ from agentic_hil.report import (
     write_report,
 )
 from agentic_hil.runlifecycle import request_run_stop, run_status
-from agentic_hil.scpi_adapter import ADAPTER_READ_TOOLS, ADAPTER_TOOLS, UNCONFIRMED_REASON, AdapterService
+from agentic_hil.scpi_adapter import (
+    ADAPTER_READ_TOOLS,
+    ADAPTER_TOOLS,
+    UNCONFIRMED_REASON,
+    AdapterService,
+    run_endings_result,
+)
 from agentic_hil.types import AgenticHILConfig, DebuggerPermissions, JsonObject, fold_hardware_id
 from agentic_hil.upgrade import SERVER_UPGRADE, server_upgrade, upgrade_through_plugin_update
 
@@ -1685,15 +1691,17 @@ class AgenticHILToolService:
             return {"tool": "bench_run_start", "side_effect_committed": False, **error.result}
 
     def bench_run_stop(self) -> JsonObject:
-        """Release the run and its devices, then report any incident that still holds them."""
+        """Release the run and its devices, then report any incident that still holds them.
+
+        The run ends whatever became of its adapters, and an ending that failed
+        fails this call: the signal may still be on the board."""
         declared = [item for item in (self.coordinator.run_status().get("declared_devices") or []) if isinstance(item, str)]
         # An adapter's output goes off while the run still holds the adapter.
-        endings = self.adapters.end_run(self.coordinator.declared_resources or ())
-        ended = {"adapter_endings": endings} if endings else {}
+        ended = run_endings_result(self.adapters.end_run(self.coordinator.declared_resources or ()))
         try:
             stopped = self.coordinator.end_run()
         except CoordinationError as error:
-            return {"tool": "bench_run_stop", "side_effect_committed": False, **error.result, **ended}
+            return {"tool": "bench_run_stop", "side_effect_committed": False, **ended, **error.result}
         recovery = self._recover_if_run_left_an_incident(True, declared)
         return {**stopped, **ended, **({} if recovery is None else {"recovery": recovery})}
 
@@ -1708,11 +1716,13 @@ class AgenticHILToolService:
 
     def _what_the_run_left_held(self, result: JsonObject) -> JsonObject:
         """Report leases and incidents that remain after the stop attempt."""
-        if not isinstance(result, dict) or result.get("ok") is not True:
+        if not isinstance(result, dict) or not isinstance(result.get("released_devices"), list):
             return result
-        released = result.get("released_devices")
         described = {key: value for key, value in result.items() if key not in ("open_leases", "still_held_devices")}
-        return {**described, **self.coordinator.leases_still_open(len(released) if isinstance(released, list) else 0, self._session_lease_ids())}
+        held = self.coordinator.leases_still_open(len(result["released_devices"]), self._session_lease_ids())
+        if result.get("ok") is not True:
+            held["summary"] = f"{result['summary']} {held['summary']}"
+        return {**described, **held}
 
     def _session_lease_ids(self) -> frozenset[str]:
         """The leases a live COM, CAN, adapter or debug session holds, by id.

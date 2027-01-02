@@ -58,6 +58,7 @@ ARGUMENTS: dict[str, set[str]] = {
     "adapter_self_test": set(),
 }
 SET_VOLTAGE = {"quantity": "voltage", "value": 1.5}
+SET_STEP = plan_step("adapter_set_value", SET_VOLTAGE)
 OUTPUT_ON = plan_step("adapter_output", {"on": True})
 
 
@@ -142,17 +143,17 @@ def test_the_same_calls_work_on_the_command_line(tmp_path: Path, monkeypatch: py
     failing = adapter_bench(tmp_path / "failing", monkeypatch, scenario={"errors": {"MEAS:VOLT?": [[-230, "Data stale"]]}})
     stopped = run_cli(
         failing,
-        [("adapter_output", {"on": True}), ("adapter_measure", {"quantity": "voltage"}), ("adapter_set_value", SET_VOLTAGE)],
+        [("adapter_set_value", SET_VOLTAGE), ("adapter_output", {"on": True}), ("adapter_measure", {"quantity": "voltage"}), ("adapter_clear_fault", {})],
         "--json",
     )
 
     assert stopped.returncode != 0, stopped.stdout + stopped.stderr
     document = json.loads(stopped.stdout)
     assert document["ok"] is False, document
-    assert [result["ok"] for result in document["results"]] == [True, False], document
-    assert document["results"][1]["error_type"] == "adapter_instrument_error", document
+    assert [result["ok"] for result in document["results"]] == [True, True, False], document
+    assert document["results"][2]["error_type"] == "adapter_instrument_error", document
     assert document["ending"]["output_off_confirmed"] is True, document
-    assert "SOUR:VOLT 1.5" not in failing.lines()
+    assert "SOUR:FAULT:CLE" not in failing.lines()
     assert whole_ending(failing.log()), failing.log()
 
 
@@ -198,17 +199,17 @@ def test_the_same_calls_work_as_plan_steps(tmp_path: Path, monkeypatch: pytest.M
 
 
 def test_a_failed_and_a_stopped_plan_switch_the_output_off(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    steps = [OUTPUT_ON, plan_step("adapter_select_range", {"range": "LOW"}), plan_step("adapter_set_value", SET_VOLTAGE)]
+    steps = [SET_STEP, OUTPUT_ON, plan_step("adapter_select_range", {"range": "LOW"}), plan_step("adapter_clear_fault", {})]
 
     failing = adapter_bench(tmp_path / "failed", monkeypatch, scenario={"errors": {"SOUR:RANG LOW": [[-221, "Settings conflict"]]}})
     with failing.service() as service:
         failed = TestReactor(failing.config, service).run(load_plan(failing, steps))
 
         assert failed["ok"] is False, failed
-        assert failed["failed_step"] == 2, failed
+        assert failed["failed_step"] == 3, failed
         assert failed["step_error_type"] == "adapter_instrument_error", failed
         assert failed["cleanup_ok"] is True, failed
-        assert "SOUR:VOLT 1.5" not in failing.lines()
+        assert "SOUR:FAULT:CLE" not in failing.lines()
         assert whole_ending(failing.log()), failing.log()
 
     stopping = adapter_bench(tmp_path / "stopped", monkeypatch)
@@ -218,17 +219,17 @@ def test_a_failed_and_a_stopped_plan_switch_the_output_off(tmp_path: Path, monke
 
         assert stopped["ok"] is False, stopped
         assert stopped["stopped"] is True, stopped
-        assert stopped["stopped_after_step"] == 1, stopped
+        assert stopped["stopped_after_step"] == 2, stopped
         assert stopped["cleanup_ok"] is True, stopped
         assert "SOUR:RANG LOW" not in stopping.lines()
         assert whole_ending(stopping.log()), stopping.log()
 
     # Every step passed, and the output that does not go off still fails the plan.
-    staying_on = adapter_bench(tmp_path / "staying-on", monkeypatch, scenario={"replies": {"OUTP?": "1"}})
+    staying_on = adapter_bench(tmp_path / "staying-on", monkeypatch, scenario={"ignored": ["OUTP OFF"]})
     with staying_on.service() as service:
-        unconfirmed = TestReactor(staying_on.config, service).run(load_plan(staying_on, [OUTPUT_ON]))
+        unconfirmed = TestReactor(staying_on.config, service).run(load_plan(staying_on, [SET_STEP, OUTPUT_ON]))
 
-        assert unconfirmed["steps"][0]["result"]["ok"] is True, unconfirmed
+        assert [step["result"]["ok"] for step in unconfirmed["steps"]] == [True, True], unconfirmed
         assert unconfirmed["ok"] is False, unconfirmed
         assert unconfirmed["cleanup_ok"] is False, unconfirmed
         assert "adapter_output_unconfirmed" in text_of(unconfirmed["cleanup_errors"]), unconfirmed

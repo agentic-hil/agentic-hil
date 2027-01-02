@@ -54,6 +54,7 @@ ADAPTER_TOOLS = (
 # depend on which of them made the call.
 SAME_CALLS: tuple[tuple[str, dict[str, Any]], ...] = (
     ("adapter_status", {}),
+    ("adapter_self_test", {}),
     ("adapter_select_range", {"range": "LOW"}),
     ("adapter_set_value", {"quantity": "voltage", "value": 1.5}),
     ("adapter_output", {"on": True}),
@@ -62,11 +63,12 @@ SAME_CALLS: tuple[tuple[str, dict[str, Any]], ...] = (
     ("adapter_inject_fault", {"fault": "OPEN"}),
     ("adapter_clear_fault", {}),
     ("adapter_intermittent", {"period_ms": 100, "duty": 0.25, "seed": 7}),
-    ("adapter_self_test", {}),
 )
 
-# What opening a session sends, and what ending one sends under the grant.
+# What opening a session sends, what its first change is preceded by while the
+# output state is not known, and what ending one sends under the grant.
 OPENING = ["*IDN?", "SYST:ERR?"]
+OUTPUT_LINES = ["OUTP?", "SYST:ERR?"]
 STATUS_LINES = ["*IDN?", "SYST:ERR?", "OUTP?", "SYST:ERR?"]
 ENDING = ["OUTP OFF", "SYST:ERR?", "OUTP?", "SYST:ERR?"]
 
@@ -75,7 +77,9 @@ ENDING = ["OUTP OFF", "SYST:ERR?", "OUTP?", "SYST:ERR?"]
 SAME_LINES = [
     *OPENING,
     *STATUS_LINES,
-    "SOUR:RANG LOW", "SYST:ERR?",
+    *OUTPUT_LINES, "*TST?", "SYST:ERR?",
+    # A self-test may leave the output in any state, so the next change asks again.
+    *OUTPUT_LINES, "SOUR:RANG LOW", "SYST:ERR?",
     "SOUR:VOLT 1.5", "SYST:ERR?",
     "OUTP ON", "SYST:ERR?", "OUTP?", "SYST:ERR?",
     "MEAS:VOLT?", "SYST:ERR?",
@@ -83,7 +87,6 @@ SAME_LINES = [
     "SOUR:FAULT OPEN", "SYST:ERR?",
     "SOUR:FAULT:CLE", "SYST:ERR?",
     "SOUR:FAULT:INT 100,0.25,7", "SYST:ERR?",
-    "*TST?", "SYST:ERR?",
     *ENDING,
 ]  # fmt: skip
 
@@ -114,6 +117,7 @@ def adapter_entry(scenario_path: Path, log_path: Path, changes: Mapping[str, Any
         "start_timeout_s": min(scaled_time_bound(20), 60),
         "reply_timeout_s": min(scaled_time_bound(10), 60),
         "shutdown_timeout_s": min(scaled_time_bound(10), 30),
+        "self_test_timeout_s": min(scaled_time_bound(30), 600),
     }
     entry.update(copy.deepcopy(dict(changes or {})))
     for key in drop:
@@ -235,6 +239,13 @@ def adapter_bench(
 def call(service: Any, name: str, **arguments: Any) -> dict[str, Any]:
     """One tool call on the standard adapter."""
     return service.call(name, with_adapter(arguments))
+
+
+def switch_on(service: Any) -> dict[str, Any]:
+    """Set a value and switch the output on, which needs one."""
+    chosen = call(service, "adapter_set_value", quantity="voltage", value=1.5)
+    assert chosen["ok"] is True, chosen
+    return call(service, "adapter_output", on=True)
 
 
 def release(service: Any) -> dict[str, Any]:

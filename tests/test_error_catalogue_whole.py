@@ -123,6 +123,8 @@ SCPI_ADAPTER_ERRORS = frozenset({
     "adapter_identity_mismatch",
     "adapter_instrument_error",
     "adapter_limit_exceeded",
+    "adapter_no_measurement",
+    "adapter_output_on",
     "adapter_output_unconfirmed",
     "adapter_process_exited",
     "adapter_reply_malformed",
@@ -131,6 +133,7 @@ SCPI_ADAPTER_ERRORS = frozenset({
     "adapter_start_failed",
     "adapter_stderr_output",
     "adapter_timeout",
+    "adapter_value_not_set",
 })
 SCPI_ADAPTER_KEYS = SCPI_ADAPTER_ERRORS | {f"not_supported:{SCPI_ADAPTER_SCOPE}"}
 # What that module may compute a type from: the fault it caught, and the failed

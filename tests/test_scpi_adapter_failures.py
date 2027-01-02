@@ -8,6 +8,7 @@ whatever else the call ran into.
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from typing import Any
 
@@ -16,11 +17,13 @@ from scpi_adapter_support import (
     MANUFACTURER,
     MODEL,
     OPENING,
+    OUTPUT_LINES,
     SERIAL,
     STATUS_LINES,
     adapter_bench,
     call,
     release,
+    switch_on,
     text_of,
 )
 from support import scaled_time_bound
@@ -45,7 +48,7 @@ def test_every_error_queue_entry_fails_the_call_with_its_code_and_text(tmp_path:
         assert driven["error_type"] == "adapter_instrument_error", driven
         assert driven["instrument_errors"] == entries(*after_set), driven
         # Read to the answer that says the queue is empty.
-        assert bench.lines() == [*OPENING, "SOUR:VOLT 1.5", "SYST:ERR?", "SYST:ERR?", "SYST:ERR?"]
+        assert bench.lines() == [*OPENING, *OUTPUT_LINES, "SOUR:VOLT 1.5", "SYST:ERR?", "SYST:ERR?", "SYST:ERR?"]
 
         sent_before = len(bench.lines())
         read = call(service, MEASURE[0], **MEASURE[1])
@@ -89,7 +92,9 @@ def test_an_error_queue_that_never_empties_ends_the_session(tmp_path: Path, monk
         failed = call(service, SET_VOLTAGE[0], **SET_VOLTAGE[1])
 
         assert failed["ok"] is False, failed
-        assert failed["error_type"] == "adapter_instrument_error", failed
+        # Entries without end also stand behind every answer, so none of them proves the output off.
+        assert failed["error_type"] == "adapter_output_unconfirmed", failed
+        assert "adapter_instrument_error" in [error["error_type"] for error in failed["further_errors"]], failed
         expected = entries(*((-350, f"Queue entry {number}") for number in range(1, 33)))
         assert failed["instrument_errors"][:32] == expected, failed
         lines = bench.lines()
@@ -114,7 +119,7 @@ def test_another_identity_is_refused_before_any_other_command(tmp_path: Path, mo
     for name, identity in rows:
         bench = adapter_bench(tmp_path / name, monkeypatch, scenario={"identity": identity})
         with bench.service() as service, bench.service() as neighbour:
-            refused = call(service, "adapter_output", on=True)
+            refused = call(service, SET_VOLTAGE[0], **SET_VOLTAGE[1])
 
             assert refused["ok"] is False, (name, refused)
             assert refused["error_type"] == "adapter_identity_mismatch", (name, refused)
@@ -125,6 +130,82 @@ def test_another_identity_is_refused_before_any_other_command(tmp_path: Path, mo
             bench.rewrite_scenario({})
             taken = call(neighbour, "adapter_status")
             assert taken["ok"] is True, (name, taken)
+
+
+def test_a_reserved_number_is_no_measurement_and_keeps_the_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    not_a_number = ("9.91E+37", "9.91e37", "+9.9100000E+37", "991E35", "991" + "0" * 35, "9.90999983E+37", "NAN", "nan")
+    overflow = ("9.9E37", "9.90000E+37", "1E38", "1E400")
+    rows = [*((answer, "not_a_number") for answer in not_a_number), *((answer, "overflow") for answer in overflow), ("-9.9E37", "negative_overflow"), ("-9.91E37", "negative_overflow")]
+    stale = [[-230, "Data corrupt or stale"]]
+    bench = adapter_bench(tmp_path / "answers", monkeypatch, scenario={"replies": {"MEAS:VOLT?": [answer for answer, _reason in rows] + ["9.8E37"]}})
+    with bench.service() as service:
+        for answer, reason in rows:
+            failed = call(service, MEASURE[0], **MEASURE[1])
+            row = (answer, failed)
+            assert failed["ok"] is False, row
+            assert failed["error_type"] == "adapter_no_measurement", row
+            assert failed["reason"] == reason, row
+            assert "value" not in failed, row
+        assert call(service, MEASURE[0], **MEASURE[1])["value"] == 9.8e37
+    assert len(bench.pids()) == 1
+
+    # The entry that goes with it is read and told, and the next measurement is an ordinary one.
+    explained = adapter_bench(tmp_path / "explained", monkeypatch, scenario={"replies": {"MEAS:CURR?": "9.91E+37"}, "errors": {"MEAS:CURR?": stale}})
+    with explained.service() as service:
+        failed = call(service, "adapter_measure", quantity="current")
+        assert failed["error_type"] == "adapter_no_measurement", failed
+        assert failed["instrument_errors"] == entries((-230, "Data corrupt or stale")), failed
+        assert [error["error_type"] for error in failed["further_errors"]] == ["adapter_instrument_error"], failed
+        assert "value" not in failed, failed
+        following = call(service, MEASURE[0], **MEASURE[1])
+        assert following["ok"] is True, following
+        assert release(service)["output_off_confirmed"] is True
+    assert len(explained.pids()) == 1
+
+
+def test_a_refused_query_is_told_from_a_hang_and_keeps_the_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    reason = (-221, 'Settings conflict; "range" first, then measure')
+    spelled = [reason[0], reason[1].replace('"', '""')]
+    rows: list[tuple[str, str, str, dict[str, Any]]] = [
+        ("measurement", "MEAS:VOLT?", *MEASURE),
+        ("self-test", "*TST?", "adapter_self_test", {}),
+        ("output-state", "OUTP?", "adapter_status", {}),
+        # A change that would be made without knowing the state is not made.
+        ("output-state-before-a-change", "OUTP?", *SET_VOLTAGE),
+    ]
+    for name, query, tool, arguments in rows:
+        # A wait for an answer that never comes would outlast the bound below.
+        patience = {"reply_timeout_s": 60, "self_test_timeout_s": 600}
+        bench = adapter_bench(tmp_path / name, monkeypatch, scenario={"refused": {query: spelled}}, entry=patience)
+        with bench.service() as service:
+            started = time.monotonic()
+            failed = call(service, tool, **arguments)
+            assert time.monotonic() - started < scaled_time_bound(30), name
+            row = (name, failed)
+            assert failed["ok"] is False, row
+            assert failed["error_type"] == "adapter_instrument_error", row
+            assert failed["refused_query"] == query, row
+            assert failed["instrument_errors"] == entries(reason), row
+            assert "Settings conflict" in failed["summary"], row
+            assert not {"value", "self_test_code"} & set(failed), row
+            assert failed.get("output_on") is None, row
+            assert "SOUR:VOLT 1.5" not in bench.lines(), row
+            # In step: the same program answers the next question.
+            other = ("adapter_measure", {"quantity": "current"})
+            assert call(service, other[0], **other[1])["ok"] is True, name
+            ended = release(service)
+            # Only an answer proves the output off.
+            assert ended["output_off_confirmed"] is (query != "OUTP?"), (name, ended)
+        assert len(bench.pids()) == 1, name
+
+    # The output was switched, and the question about it was refused.
+    unread = adapter_bench(tmp_path / "switching-off", monkeypatch, scenario={"refused": {"OUTP?": spelled}})
+    with unread.service() as service:
+        failed = call(service, "adapter_output", on=False)
+        assert failed["error_type"] == "adapter_output_unconfirmed", failed
+        assert failed["output_on"] is None and failed["output_off_confirmed"] is False, failed
+        assert failed["instrument_errors"][0] == entries(reason)[0], failed
+        assert release(service)["was_active"] is False
 
 
 def test_each_process_failure_has_its_own_error_type(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -149,10 +230,14 @@ def test_each_process_failure_has_its_own_error_type(tmp_path: Path, monkeypatch
         ("exit-at-start", {"start_exit": 3}, {}, status, "adapter_process_exited"),
         ("exit-on-a-command", {"exit_on": {"SOUR:VOLT 1.5": 4}}, {}, SET_VOLTAGE, "adapter_process_exited"),
         ("no-identity-answer", {"silent": ["*IDN?"]}, short, status, "adapter_timeout"),
-        ("no-measurement-answer", {"silent": ["MEAS:VOLT?"]}, impatient, MEASURE, "adapter_timeout"),
+        ("no-measurement-answer", {"mute_after": ["MEAS:VOLT?"]}, impatient, MEASURE, "adapter_timeout"),
+        # Neither an answer nor a reason: the answer may still come, so nothing later could be matched.
+        ("no-answer-and-no-entry", {"silent": ["MEAS:VOLT?"]}, {}, MEASURE, "adapter_reply_malformed"),
+        ("answer-after-a-stale-one", {"replies": {"MEAS:VOLT?": "0\n1.5"}}, {}, MEASURE, "adapter_reply_malformed"),
+        ("unquoted-entry-for-an-answer", {"replies": {"MEAS:VOLT?": "-113,Undefined header"}}, {}, MEASURE, "adapter_reply_malformed"),
         ("line-too-long", {"replies": {"MEAS:VOLT?": "1" * (LINE_BYTES + 1)}}, {}, MEASURE, "adapter_reply_oversized"),
         ("not-a-number", {"replies": {"MEAS:VOLT?": "volts"}}, {}, MEASURE, "adapter_reply_malformed"),
-        ("not-finite", {"replies": {"MEAS:VOLT?": "nan"}}, {}, MEASURE, "adapter_reply_malformed"),
+        ("infinity-as-text", {"replies": {"MEAS:VOLT?": "INF"}}, {}, MEASURE, "adapter_reply_malformed"),
         ("not-ascii", {"replies": {"MEAS:VOLT?": "1.5\u00b5"}}, {}, MEASURE, "adapter_reply_malformed"),
         ("empty-line", {"replies": {"MEAS:VOLT?": ""}}, {}, MEASURE, "adapter_reply_malformed"),
         ("three-identity-fields", {"replies": {"*IDN?": f"{MANUFACTURER},{MODEL},{SERIAL}"}}, {}, status, "adapter_reply_malformed"),
@@ -213,12 +298,11 @@ def test_stderr_text_fails_the_call_without_changing_the_exchange(tmp_path: Path
         tmp_path / "misplaced",
         monkeypatch,
         scenario={"silent": ["MEAS:VOLT?"], "stderr": {"MEAS:VOLT?": "1.5"}},
-        entry={"reply_timeout_s": min(scaled_time_bound(1), 60)},
     )
     with misplaced.service() as service:
         failed = call(service, MEASURE[0], **MEASURE[1])
         assert failed["ok"] is False, failed
-        assert failed["error_type"] == "adapter_timeout", failed
+        assert failed["error_type"] == "adapter_reply_malformed", failed
         assert "1.5" in failed["stderr"], failed
         assert "value" not in failed, failed
 
@@ -256,16 +340,16 @@ def test_a_failed_self_test_and_an_output_that_does_not_switch_fail_the_call(tmp
         assert failed["error_type"] == "adapter_self_test_failed", failed
         assert failed["self_test_code"] == 5, failed
 
-    stays_off = adapter_bench(tmp_path / "stays-off", monkeypatch, scenario={"replies": {"OUTP?": "0"}})
+    stays_off = adapter_bench(tmp_path / "stays-off", monkeypatch, scenario={"ignored": ["OUTP ON"]})
     with stays_off.service() as service:
-        failed = call(service, "adapter_output", on=True)
+        failed = switch_on(service)
         assert failed["ok"] is False, failed
         assert failed["error_type"] == "adapter_output_unconfirmed", failed
         assert "OUTP ON" in stays_off.lines(), text_of(stays_off.log())
 
-    stays_on = adapter_bench(tmp_path / "stays-on", monkeypatch, scenario={"replies": {"OUTP?": "1"}})
+    stays_on = adapter_bench(tmp_path / "stays-on", monkeypatch, scenario={"ignored": ["OUTP OFF"]})
     with stays_on.service() as service:
-        switched = call(service, "adapter_output", on=True)
+        switched = switch_on(service)
         assert switched["ok"] is True, switched
         failed = call(service, "adapter_output", on=False)
         assert failed["ok"] is False, failed

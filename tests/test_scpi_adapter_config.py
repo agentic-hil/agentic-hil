@@ -49,6 +49,7 @@ def test_an_adapter_entry_is_accepted_with_its_defaults(tmp_path: Path, monkeypa
         "start_timeout_s": 12,
         "reply_timeout_s": 2.5,
         "shutdown_timeout_s": 3,
+        "self_test_timeout_s": 90,
     }
     for version in (2, 3, 4):
         bench = adapter_bench(tmp_path / f"version-{version}", monkeypatch, entry=declared, config_version=version)
@@ -66,16 +67,16 @@ def test_an_adapter_entry_is_accepted_with_its_defaults(tmp_path: Path, monkeypa
         assert entry.ranges == ("LOW", "HIGH-2.5"), version
         assert entry.faults == ("OPEN", "SHORT_1"), version
         assert entry.permissions.allow_drive is True, version
-        assert (entry.start_timeout_s, entry.reply_timeout_s, entry.shutdown_timeout_s) == (12, 2.5, 3), version
+        assert (entry.start_timeout_s, entry.reply_timeout_s, entry.shutdown_timeout_s, entry.self_test_timeout_s) == (12, 2.5, 3, 90), version
 
     minimal = adapter_bench(
         tmp_path / "minimal",
         monkeypatch,
-        drop=("ranges", "faults", "permissions", "start_timeout_s", "reply_timeout_s", "shutdown_timeout_s"),
+        drop=("ranges", "faults", "permissions", "start_timeout_s", "reply_timeout_s", "shutdown_timeout_s", "self_test_timeout_s"),
     )
     entry = minimal.config.adapters[ADAPTER]
     assert entry.permissions.allow_drive is False
-    assert (entry.start_timeout_s, entry.reply_timeout_s, entry.shutdown_timeout_s) == (10, 5, 5)
+    assert (entry.start_timeout_s, entry.reply_timeout_s, entry.shutdown_timeout_s, entry.self_test_timeout_s) == (10, 5, 5, 30)
     assert (entry.ranges, entry.faults) == ((), ())
 
 
@@ -123,6 +124,8 @@ def test_each_broken_entry_rule_is_refused_without_the_serial(tmp_path: Path, mo
         ("fault-with-a-space", one({"faults": ["OPEN 1"]}), 2),
         ("fault-with-a-line-feed", one({"faults": ["OPEN\n"]}), 2),
         ("resource-id-twice", {ADAPTER: entry(), "second": entry()}, 2),
+        ("identity-twice", {ADAPTER: entry(), "second": entry({"resource_id": "bench-second"})}, 2),
+        ("identity-twice-in-another-case", {ADAPTER: entry(), "second": entry({"resource_id": "bench-second", "identity": {**IDENTITY, "serial_number": SERIAL.lower()}})}, 2),
         ("resource-id-with-the-serial", one({"resource_id": f"bench-{SERIAL}"}), 2),
         ("allow-read", one({"permissions": {"allow_drive": True, "allow_read": True}}), 2),
         ("unknown-key", one({"baudrate": 9600}), 2),
@@ -132,6 +135,8 @@ def test_each_broken_entry_rule_is_refused_without_the_serial(tmp_path: Path, mo
         ("reply-timeout-too-long", one({"reply_timeout_s": 61}), 2),
         ("shutdown-timeout-too-short", one({"shutdown_timeout_s": 0.05}), 2),
         ("shutdown-timeout-too-long", one({"shutdown_timeout_s": 31}), 2),
+        ("self-test-timeout-too-short", one({"self_test_timeout_s": 0.05}), 2),
+        ("self-test-timeout-too-long", one({"self_test_timeout_s": 601}), 2),
         ("config-version-1", one(), 1),
     ]
     problems: list[str] = []
@@ -144,6 +149,10 @@ def test_each_broken_entry_rule_is_refused_without_the_serial(tmp_path: Path, mo
             problems.extend(f"{name}: the refusal prints the serial: {error}" for serial in (SERIAL, short_serial) if serial.lower() in printed)
         else:
             problems.append(f"{name}: the file loaded")
+    # Another unit of the same model beside it is a second instrument.
+    pair = {ADAPTER: entry(), "second": entry({"resource_id": "bench-second", "identity": {**IDENTITY, "serial_number": "SN-ADAPTER-0043"}})}
+    workspace, _ = write_adapter_config(tmp_path / "two-units", monkeypatch, pair)
+    assert set(load_authoritative_config(workspace).adapters) == set(pair)
     assert not problems, "\n".join(problems)
 
 

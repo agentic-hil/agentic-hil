@@ -22,6 +22,8 @@ adapters:
       current: {min: 0, max: 0.02}
     ranges: [LOW, HIGH]
     faults: [OPEN]
+    # How long the instrument's self-test may take, in seconds.
+    self_test_timeout_s: 30
     permissions:
       # testconfig.yaml drives the output. Set this to true once the limits are right.
       allow_drive: false

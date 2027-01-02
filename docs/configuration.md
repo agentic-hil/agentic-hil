@@ -494,11 +494,12 @@ adapters:
 | `executable` | Required. An absolute path, held to the same rules as every configured executable: an existing single-link file outside the workspace, in no temporary or cache directory. |
 | `args` | Fixed arguments, used unchanged. Nothing from a tool call is added. |
 | `resource_id` | Required. The name the adapter is locked under, shared with no other entry. It may not contain the serial number. |
-| `identity` | Required. `manufacturer`, `model` and `serial_number` as the instrument answers them to `*IDN?`. The serial needs at least four characters. |
+| `identity` | Required. `manufacturer`, `model` and `serial_number` as the instrument answers them to `*IDN?`. The serial needs at least four characters. No two entries name the same instrument. |
 | `limits` | Required. `min` below `max` for `voltage`, `current` or both. A quantity without limits is not available. |
 | `ranges`, `faults` | The names a call may use: letters, digits and `_ . + -`, at most 32 characters. Without any fault, the fault tools are not supported. |
 | `permissions.allow_drive` | Whether a call may change the signal. False unless the file says otherwise. Reading needs no grant. |
 | `start_timeout_s`, `reply_timeout_s`, `shutdown_timeout_s` | 10, 5 and 5 seconds by default. The first two take 0.1 to 60, the last 0.1 to 30. |
+| `self_test_timeout_s` | The wait for the answer to `*TST?`. 30 seconds by default, 0.1 to 600. |
 
 The owner writes the section by hand: no generation writes an adapter, and a regeneration names each one under `dropped_entries`. `project_config_set` and `agentic-hil grant` reach `allow_drive` only. A restart adopts a change; `project_config_reload_description` never re-reads `adapters`. [SCPI adapters](scpi-adapters.md) describes the tools, how a session ends and what the program has to support.
 

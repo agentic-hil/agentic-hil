@@ -993,6 +993,13 @@
             "maximum": 30,
             "default": 5,
             "description": "How long the program may take to exit once its stdin is closed, in seconds. Then it is killed."
+          },
+          "self_test_timeout_s": {
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 600,
+            "default": 30,
+            "description": "How long the program may take to answer `*TST?`, in seconds."
           }
         }
       },

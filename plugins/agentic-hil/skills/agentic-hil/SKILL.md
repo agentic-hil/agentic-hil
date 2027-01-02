@@ -47,7 +47,8 @@ device only for its own duration, and between flash and read the board is free
 for anything else on the machine. Inside a run only the declared devices may be
 touched.
 
-An SCPI adapter keeps driving the board between calls, and stays locked. When you
+With an SCPI adapter, select the range, then set the value, then switch the output on.
+It keeps driving the board between calls, and stays locked. When you
 are done with it, call `adapter_output` with `on: false` and `release: true`, or end
 the run. If the result does not say `output_off_confirmed: true`, tell the operator
 to check the instrument before anybody touches the wiring.

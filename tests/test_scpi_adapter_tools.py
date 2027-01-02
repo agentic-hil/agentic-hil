@@ -18,10 +18,12 @@ from scpi_adapter_support import (
     ENDING,
     GRANT,
     OPENING,
+    OUTPUT_LINES,
     STATUS_LINES,
     adapter_bench,
     call,
     release,
+    switch_on,
 )
 from support import scaled_time_bound
 
@@ -43,7 +45,6 @@ DRIVING_CALLS: tuple[tuple[str, dict[str, Any]], ...] = (
 
 def test_each_tool_sends_its_command_and_reads_the_error_queue(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     bench = adapter_bench(tmp_path, monkeypatch, scenario={"replies": {"MEAS:VOLT?": "+1.50200E+00", "MEAS:CURR?": "-3.4E-03"}})
-    output_lines = ["OUTP?", "SYST:ERR?"]
     rows: list[tuple[str, dict[str, Any], list[str], dict[str, Any]]] = [
         ("adapter_status", {}, STATUS_LINES, {"output_on": False}),
         ("adapter_measure", {"quantity": "voltage"}, ["MEAS:VOLT?", "SYST:ERR?"], {"quantity": "voltage", "value": 1.502}),
@@ -53,7 +54,7 @@ def test_each_tool_sends_its_command_and_reads_the_error_queue(tmp_path: Path, m
         ("adapter_set_value", {"quantity": "current", "value": 0.01}, ["SOUR:CURR 0.01", "SYST:ERR?"], {}),
         # Python writes this number as 1e-05. The instrument gets plain decimals.
         ("adapter_set_value", {"quantity": "current", "value": 0.00001}, ["SOUR:CURR 0.00001", "SYST:ERR?"], {}),
-        ("adapter_output", {"on": True}, ["OUTP ON", "SYST:ERR?", *output_lines], {"output_on": True}),
+        ("adapter_output", {"on": True}, ["OUTP ON", "SYST:ERR?", *OUTPUT_LINES], {"output_on": True}),
         ("adapter_status", {}, STATUS_LINES, {"output_on": True}),
         (
             "adapter_ramp",
@@ -70,8 +71,8 @@ def test_each_tool_sends_its_command_and_reads_the_error_queue(tmp_path: Path, m
         ("adapter_inject_fault", {"fault": "OPEN"}, ["SOUR:FAULT OPEN", "SYST:ERR?"], {}),
         ("adapter_clear_fault", {}, ["SOUR:FAULT:CLE", "SYST:ERR?"], {}),
         ("adapter_intermittent", {"period_ms": 100, "duty": 0.25, "seed": 7}, ["SOUR:FAULT:INT 100,0.25,7", "SYST:ERR?"], {}),
-        ("adapter_self_test", {}, ["*TST?", "SYST:ERR?"], {"self_test_code": 0}),
-        ("adapter_output", {"on": False}, ["OUTP OFF", "SYST:ERR?", *output_lines], {"output_on": False}),
+        ("adapter_output", {"on": False}, ["OUTP OFF", "SYST:ERR?", *OUTPUT_LINES], {"output_on": False}),
+        ("adapter_self_test", {}, [*OUTPUT_LINES, "*TST?", "SYST:ERR?"], {"self_test_code": 0}),
         (
             "adapter_output",
             {"on": False, "release": True},
@@ -111,6 +112,65 @@ def test_a_ramp_may_answer_at_its_end(tmp_path: Path, monkeypatch: pytest.Monkey
         assert result["ok"] is True, result
         # The answer really came later than an ordinary reply may.
         assert elapsed > reply_timeout_s, elapsed
+
+
+def test_a_self_test_has_a_wait_of_its_own_and_needs_the_output_off(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    reply_timeout_s = min(scaled_time_bound(1), 30)
+    slow = {"self_test_delay_s": 1.5 * reply_timeout_s}
+    patient = adapter_bench(tmp_path / "patient", monkeypatch, scenario=slow, entry={"reply_timeout_s": reply_timeout_s, "self_test_timeout_s": 60})
+    with patient.service() as service:
+        passed = call(service, "adapter_self_test")
+        assert passed["ok"] is True, passed
+
+        assert switch_on(service)["ok"] is True
+        sent_before = len(patient.lines())
+        refused = call(service, "adapter_self_test")
+        assert refused["ok"] is False, refused
+        assert refused["error_type"] == "adapter_output_on", refused
+        assert patient.lines()[sent_before:] == OUTPUT_LINES
+        # The session and the output it switched on are still there.
+        assert call(service, "adapter_status")["output_on"] is True
+
+    impatient = adapter_bench(tmp_path / "impatient", monkeypatch, scenario={"self_test_delay_s": 2}, entry={"self_test_timeout_s": 0.2})
+    with impatient.service() as service:
+        failed = call(service, "adapter_self_test")
+        assert failed["error_type"] == "adapter_timeout", failed
+        assert failed["timeout_s"] == 0.2, failed
+
+
+def test_the_output_goes_on_only_with_a_value_set_since_the_last_range(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    bench = adapter_bench(tmp_path, monkeypatch, scenario={"errors": {"SOUR:VOLT 2": [[-222, "Data out of range"]]}})
+    ramp = {"quantity": "voltage", "start": 0, "target": 1, "duration_ms": 50}
+
+    def refused(service: Any) -> None:
+        sent_before = len(bench.lines())
+        result = call(service, "adapter_output", on=True)
+        assert result["ok"] is False, result
+        assert result["error_type"] == "adapter_value_not_set", result
+        assert result["side_effect_status"] == "not_started" and result["remediation"], result
+        assert len(bench.lines()) == sent_before
+
+    with bench.service() as service:
+        refused(service)
+        assert bench.log() == []
+        assert call(service, "adapter_status")["ok"] is True
+        refused(service)
+        for name, arguments in (("adapter_set_value", {"quantity": "voltage", "value": 1}), ("adapter_ramp", ramp)):
+            assert call(service, name, **arguments)["ok"] is True, name
+            assert call(service, "adapter_output", on=True)["ok"] is True, name
+            assert call(service, "adapter_output", on=False)["ok"] is True, name
+            # The value set is still the one the session chose, until the range changes.
+            assert call(service, "adapter_output", on=True)["ok"] is True, name
+            assert call(service, "adapter_select_range", range="LOW")["ok"] is True, name
+            refused(service)
+        # A value the instrument reported an error for may be half set.
+        assert call(service, "adapter_set_value", quantity="voltage", value=1)["ok"] is True
+        assert call(service, "adapter_set_value", quantity="voltage", value=2)["ok"] is False
+        refused(service)
+        # Nor does a value outlive its session.
+        assert call(service, "adapter_set_value", quantity="voltage", value=1)["ok"] is True
+        assert release(service)["ok"] is True
+        refused(service)
 
 
 def test_driving_needs_the_grant_and_reading_does_not(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
