@@ -252,6 +252,20 @@ not hide which bus failed. A plan refused before execution reports
 `validation_error` instead, naming the step index, the offending field, the
 route and the action; and `steps` is empty, because none ran.
 
+**Whether the host kept up.** Every step entry, nested ones included, carries
+`elapsed_ms`, the time the step took. An entry also carries `late_start_ms` when
+the step started more than 100 ms after it was due; an entry without it started
+on time. A step is due when the work of the step before it is done: a write when
+its bytes are sent, a `delay` when its `duration_ms` is over, any other step
+when it has its answer. What counts as late is the time the host then spent on
+logging the sent bytes, on the step's report, on the run's progress record, on a
+`delay` that ran over, and on the check of the audit trail before the new step's
+first call. The plan's first step follows nothing and never carries the field.
+If an expectation failed in a step with `late_start_ms`, the host paused before
+the step began listening, and the board may well have answered in time. Time a
+write spends before its bytes go out is in that write's own `elapsed_ms`, and in
+`log_wait_ms` on its result if it waited for the disk.
+
 **Whether the hardware was ever reached.** Session results carry the contact
 marker (`first_contact_at`, `first_contact_by`) recorded at the one point in a
 backend where contact is provable; backend results carry `target_contacted`.

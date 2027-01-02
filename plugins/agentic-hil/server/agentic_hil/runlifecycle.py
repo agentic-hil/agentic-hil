@@ -48,7 +48,7 @@ from agentic_hil.config import (
 from agentic_hil.knowledge import remediation_fields, run_remediation_fields
 from agentic_hil.process import spawn_detached_process
 from agentic_hil.redact import filesystem_error_detail
-from agentic_hil.report import CANONICAL_REPORT_KEY, last_report_path, overall_success
+from agentic_hil.report import CANONICAL_REPORT_KEY, last_report_path, overall_success, plan_step_record
 from agentic_hil.types import AgenticHILConfig, JsonObject
 
 RUN_RECORD_VERSION = 1
@@ -280,12 +280,15 @@ def write_run_record(config: AgenticHILConfig, handle: str, record: JsonObject) 
     What the write is not is uncontended. A rename over a file somebody has open
     is refused on Windows, and the readers here are status polls that arrive
     whenever they arrive, so the write asks again rather than treating another
-    process's curiosity as a reason the run cannot say what it is doing."""
+    process's curiosity as a reason the run cannot say what it is doing.
+
+    Between a plan's steps it does not wait for the disk either (#1230)."""
     path = record_path(config, handle)
     text = json.dumps(record, indent=2) + "\n"
     for attempt in range(RECORD_WRITE_ATTEMPTS):
         try:
-            atomic_write_text(path, text)
+            with plan_step_record():
+                atomic_write_text(path, text)
             return
         except (OSError, ConfigError):
             if attempt == RECORD_WRITE_ATTEMPTS - 1:

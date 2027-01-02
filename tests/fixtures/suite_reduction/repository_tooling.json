@@ -4449,6 +4449,15 @@
       }
     },
     {
+      "module": "tests/test_com_log_sync.py",
+      "tests_before": null,
+      "tests_after": null,
+      "seconds_before": null,
+      "seconds_after": null,
+      "status_before": "absent",
+      "status_after": "absent"
+    },
+    {
       "module": "tests/test_com_stdio_bridge.py",
       "tests_before": 10,
       "tests_after": 10,

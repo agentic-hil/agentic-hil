@@ -81,12 +81,15 @@ import queue
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import zlib
 from collections.abc import Iterator
 from contextlib import suppress
 from dataclasses import dataclass
+from datetime import datetime
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
@@ -97,6 +100,7 @@ from .conftest import (
     BENCH_ONLY,
     COMMAND_TIMEOUT_S,
     OVER_BOTH_LINES,
+    PROBE_PORT,
     Bench,
     BoardImages,
     bench_over,
@@ -210,6 +214,36 @@ TEMPERATURE_PLAN = [
     {"action": "uart_close"},
 ]
 STEP_ROW = r"^\| (\d+) \| {port} \| (uart_\w+) \| (pass|fail) \| (\d+) \|$"
+
+# An exchange about every 200 ms for one minute (#1230). The delay leaves 20 ms
+# of the period for the exchange itself, which is an estimate.
+EXCHANGE_PERIOD_MS = 200
+STEP_GAP_LIMIT_MS = 300
+PACED_PLAN = [
+    {"action": "uart_open"},
+    {
+        "action": "repeat",
+        "duration_s": 60,
+        "steps": [
+            {"action": "uart_write", "text": "PING\r\n"},
+            {"action": "uart_expect", "text": "PONG", "timeout_s": 5},
+            {"action": "delay", "duration_ms": 180},
+        ],
+    },
+    {"action": "uart_close"},
+]
+# The second process: it writes and syncs one megabyte over and over. It ends by
+# itself after the time it is given, so it cannot outlive a run that was killed.
+DISK_LOAD = """
+import os, sys, time
+block = os.urandom(1 << 20)
+ends_at = time.monotonic() + float(sys.argv[2])
+with open(sys.argv[1], "wb", buffering=0) as target:
+    while time.monotonic() < ends_at:
+        target.seek(0)
+        target.write(block)
+        os.fsync(target.fileno())
+"""
 
 
 def actions(plan: list[dict]) -> list[str]:
@@ -618,10 +652,17 @@ class Peer:
         return Tally(int(found["bytes"]), found["crc32"])
 
 
+def on_port(port: str, step: dict) -> dict:
+    """The step with the bench's port in it. A `repeat` takes none itself; the steps inside it do."""
+    if step["action"] == "repeat":
+        return {**step, "steps": [on_port(port, inner) for inner in step["steps"]]}
+    return {"port_id": port, **step}
+
+
 def run_plan(bench: Bench, port: str, name: str, steps: list[dict], *arguments: str, version: int = 3) -> subprocess.CompletedProcess[str]:
     """A plan written into the project under its own name, run by `test-reactor`, and removed again."""
     plan = bench.project / f"{name}.yaml"
-    document = {"version": version, "name": name, "steps": [{"port_id": port, **step} for step in steps]}
+    document = {"version": version, "name": name, "steps": [on_port(port, step) for step in steps]}
     plan.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
     try:
         return bench.run("test-reactor", "--test-config", plan.name, *arguments)
@@ -637,6 +678,14 @@ def last_report(bench: Bench) -> dict:
 
 def log_entries(path: Path) -> list[dict]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def filesystem_type(path: Path) -> str:
+    """The type of the filesystem that holds ``path``, out of Linux's own table of mounts."""
+    mounts = [line.split() for line in Path("/proc/self/mounts").read_text(encoding="utf-8").splitlines()]
+    holding = [(Path(mount[1]), mount[2]) for mount in mounts if path.resolve().is_relative_to(mount[1])]
+    # The deepest mount point holds it, and of two at one point the later one.
+    return max(reversed(holding), key=lambda mount: len(mount[0].parts))[1]
 
 
 def written(bench: Bench, report: dict) -> bytes:
@@ -1171,6 +1220,46 @@ def test_a_plan_whose_claim_the_peer_does_not_meet_is_headed_failed(bench: Bench
 
     assert written(bench, report) == b"VERSION\r\n"
     halted_by_recovery(report, port, peer)
+
+
+@pytest.mark.parametrize("bench", [PROBE_PORT], indirect=True)
+def test_an_exchange_every_200_ms_keeps_its_pace_beside_a_process_that_keeps_the_disk_busy(
+    bench: Bench, peer: Peer, port: str, tmp_path: Path,
+) -> None:
+    """One minute of exchanges while a second process syncs to the disk that holds the log and the ledger (#1230).
+
+    No step starts more than 300 ms late by the report's own account, and the
+    log's `tx` entries are never further apart than the period and those
+    300 ms. The log is asked as well because a stall inside a step is not a
+    late start. Over the probe's own line only: what is measured is the host,
+    not the line.
+    """
+    directories = (bench.project, bench.state_root, tmp_path)
+    assert len({directory.stat().st_dev for directory in directories}) == 1, "the load would run on another disk than the log and the ledger"
+    if sys.platform.startswith("linux"):
+        held_by = filesystem_type(bench.project)
+        assert held_by not in {"tmpfs", "ramfs"}, f"the log lies on {held_by}, where an fsync costs nothing, so this run would prove nothing"
+    peer.start_responder(PING_PONG)
+    load = subprocess.Popen([sys.executable, "-c", DISK_LOAD, str(tmp_path / "disk-load"), str(COMMAND_TIMEOUT_S)])
+    try:
+        ran = run_plan(bench, port, "peer-paced-exchange", PACED_PLAN, version=4)
+        load_ended = load.poll()
+    finally:
+        load.kill()
+        load.wait(timeout=SHUTDOWN_TIMEOUT_S)
+
+    assert ran.returncode == 0, ran.stdout + ran.stderr
+    assert load_ended is None, f"the disk load ended before the plan did, with exit code {load_ended}"
+    report = last_report(bench)
+    assert report["ok"] is True and report["name"] == "peer-paced-exchange", report["summary"]
+    records = [*report["steps"], *(record for iteration in report["steps"][1]["iterations"] for record in iteration["steps"])]
+    late = [record for record in records if record.get("late_start_ms", 0) > STEP_GAP_LIMIT_MS]
+    assert not late, late
+
+    entries = log_entries(bench.project / report["steps"][0]["result"]["session"]["log_path"])
+    sent_at = [datetime.fromisoformat(entry["time"].replace("Z", "+00:00")) for entry in entries if entry.get("direction") == "tx"]
+    widest_ms = max((later - earlier).total_seconds() * 1000 for earlier, later in pairwise(sent_at))
+    assert widest_ms <= EXCHANGE_PERIOD_MS + STEP_GAP_LIMIT_MS, f"two writes lie {widest_ms:.0f} ms apart"
 
 
 # ---------------------------------------------------------------------------
