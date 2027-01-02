@@ -1216,9 +1216,11 @@ def valid_authoritative_config(path: Path) -> tuple[bool, str]:
     unexpected = sorted(set(project_permissions) - set(PROJECT_PERMISSION_FLAGS))
     if unexpected:
         return False, f"top-level permissions carries keys this release does not define: {unexpected}"
-    for section, absent in (("devices", "devices"), ("adapters", "adapters"), ("debugger", "debugger")):
+    for section in ("devices", "debugger"):
         if section in data:
-            return False, f"config still uses the removed {absent} block"
+            return False, f"config still uses the removed {section} block"
+    if "adapters" in data:
+        return False, "install declared an SCPI adapter, which only the owner does"
     debuggers = data.get("debuggers")
     if not isinstance(debuggers, dict) or not debuggers:
         return False, "debuggers missing"

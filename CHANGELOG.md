@@ -10,6 +10,15 @@ The format is based on Keep a Changelog, and this project follows Semantic Versi
 
 - Add a native probe-rs 0.32.x backend for serial-pinned probe discovery, target
   probing, verified ELF, Intel HEX and BIN flashing, and run reset. (#1220)
+- Add SCPI adapters: signal sources that stimulate an input of the board, driven
+  through a local program that speaks SCPI on stdin and stdout. An `adapters:`
+  section declares the program, the expected identity, the limits, the range and
+  fault names and the `allow_drive` grant. Ten `adapter_*` tools set a value, run
+  a ramp, simulate faults and measure, over MCP, `agentic-hil adapter`, the pytest
+  plugin and test plans in the new format version 9. Every session ends with the
+  output confirmed off or says that it is not. See `docs/scpi-adapters.md`. Tested
+  with a scripted stand-in program; the run against a real instrument program is
+  pending. (#1229)
 
 ### Fixed
 

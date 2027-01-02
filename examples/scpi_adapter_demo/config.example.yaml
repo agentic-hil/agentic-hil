@@ -1,0 +1,27 @@
+# Copy this file to the authoritative configuration location and replace its host
+# values, the identity, the limits and the listed names with those of your
+# instrument. docs/scpi-adapters.md explains every key.
+version: 3
+workspace_root: "/absolute/path/to/scpi_adapter_demo"
+state_root: "/absolute/path/to/operator-state"
+adapters:
+  source:
+    # The program that speaks SCPI on stdin and stdout, outside the workspace.
+    executable: "/absolute/path/to/scpi-program"
+    args: []
+    # The name this instrument is locked under. Never its serial number.
+    resource_id: bench-source
+    # What the instrument answers to *IDN?. Another unit is refused.
+    identity:
+      manufacturer: "ACME"
+      model: "SIG-1"
+      serial_number: "REPLACE-WITH-SERIAL"
+    # What the input of your board withstands, in volts and amperes.
+    limits:
+      voltage: {min: 0, max: 3.3}
+      current: {min: 0, max: 0.02}
+    ranges: [LOW, HIGH]
+    faults: [OPEN]
+    permissions:
+      # testconfig.yaml drives the output. Set this to true once the limits are right.
+      allow_drive: false

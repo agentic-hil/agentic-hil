@@ -43,4 +43,14 @@ The gate is in the tool rather than in the agent's host because a probe, a port 
 - `agentic-hil com-ports` prints serials in clear, because it is the inventory an owner copies a supply's `serial_number` from into the configuration. Redact its output by hand before publishing it. The MCP tool `com_ports_list` masks them like every other tool.
 - The authoritative configuration is the one file that keeps the serials in clear.
 
+## SCPI adapter serials
+
+The `identity.serial_number` of each `adapters` entry, and every serial an instrument reports in its `*IDN?` answer, is masked in the same places and by the same rules as a supply's. A `resource_id` that contains the serial is refused at load, because lock names are printed.
+
+## SCPI adapters: how a session ends
+
+- A session that may drive the instrument ends with the output switched off, and only the instrument's own answer to `OUTP?` counts as proof. Then the program's stdin is closed, and a program that does not exit in time is killed.
+- An output that is not confirmed off is reported as `output_off_confirmed: false`, and the adapter is quarantined on the terms above: the incident ends with the call, or with the run it happened in. No board is reset for it, because a reset says nothing about a signal source.
+- A process that is killed runs no cleanup. When the server itself is ended by SIGTERM, or the shared bench ends a job after its grace period, nothing in this package switches the output off. The adapter program then sees its stdin close and has to switch the output off itself ([SCPI adapters](scpi-adapters.md#what-an-adapter-program-has-to-support)).
+
 The complete threat model and design rationale: [docs/security-design.md](security-design.md). What each permission opens, and which ones a generated configuration writes false: [the authoritative configuration](configuration.md).

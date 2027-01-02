@@ -79,6 +79,12 @@ DEFMT_SOURCE: JsonObject = {
 SUPPLY_ID: JsonObject = {**NONEMPTY_STRING, "description": "A `power_supplies` entry of the authoritative configuration, else `unknown_device`."}
 SUPPLY_CHANNEL: JsonObject = {"type": "integer", "minimum": 1, "description": "Output channel, numbered from 1. Required on a supply with more than one channel."}
 
+# What the SCPI adapter tools share. None of them takes free SCPI text: a name
+# is held to the configured lists, and everything else is a number.
+ADAPTER_ID: JsonObject = {**NONEMPTY_STRING, "description": "An `adapters` entry of the authoritative configuration, else `unknown_device`."}
+ADAPTER_QUANTITY: JsonObject = {"type": "string", "enum": ["voltage", "current"], "description": "voltage in V or current in A. One without configured `limits` is `not_supported`."}
+ADAPTER_MILLISECONDS: JsonObject = {"type": "integer", "minimum": 1, "maximum": 600000}
+
 
 # One entry of a run's declaration. `id` names the *config entry*; the lock this
 # resolves to is derived from the hardware behind it, so two entries describing
@@ -91,8 +97,8 @@ DEVICE_SELECTOR: JsonObject = {
     "properties": {
         "kind": {
             "type": "string",
-            "enum": ["debugger", "uart", "can", "power_supply"],
-            "description": "debugger (a `debuggers` entry), uart (`com_ports`), can (`can_buses`) or power_supply (`power_supplies`). The board under test is not a kind.",
+            "enum": ["debugger", "uart", "can", "power_supply", "adapter"],
+            "description": "debugger (a `debuggers` entry), uart (`com_ports`), can (`can_buses`), power_supply (`power_supplies`) or adapter (`adapters`). The board under test is not a kind.",
         },
         # Optional only for a debugger, and then it means the debugger this
         # server is bound to, or the only one configured: with several and no
@@ -100,7 +106,7 @@ DEVICE_SELECTOR: JsonObject = {
         "id": {
             **NONEMPTY_STRING,
             "description": (
-                "The config entry's name, else `unknown_device`. Required for uart, can and power_supply; a debugger may "
+                "Config entry name, else `unknown_device`. Required for uart, can, power_supply and adapter; a debugger may "
                 "omit it, meaning the one this server is bound to or the only one, else `invalid_argument`."
             ),
         },
@@ -149,6 +155,16 @@ MCP_TOOLS: list[JsonObject] = [
     {"name": "power_supply_set", "description": "Set the voltage, the current or both on one supply channel. Needs `allow_set`. Refused before contact when the configuration sets no limit for the channel, or a value is above its effective limit (`power_supply_limit_exceeded`). Arms the supply's protection at the limits first, writes, and reads every value back exactly (`power_supply_readback_mismatch`). Does not switch the output.", "inputSchema": object_schema({"supply_id": SUPPLY_ID, "channel": SUPPLY_CHANNEL, "voltage_v": {"type": "number", "minimum": 0, "description": "Voltage set point in V, a multiple of the type's resolution and at most the effective limit. Never rounded."}, "current_a": {"type": "number", "minimum": 0, "description": "Current set point in A, a multiple of the type's resolution and at most the effective limit. Never rounded."}}, required=["supply_id"])},
     {"name": "power_supply_output", "description": "Switch one supply channel's output on or off and read the state back. Needs `allow_output`. Before switching on, the stored set points are held to the effective limits and the protection is armed at them. A type that cannot read its output state is refused before contact (`not_supported`). Switching to the state already held changes nothing.", "inputSchema": object_schema({"supply_id": SUPPLY_ID, "channel": SUPPLY_CHANNEL, "on": {"type": "boolean", "description": "true switches the output on, false switches it off."}}, required=["supply_id", "on"])},
     {"name": "power_supply_cycle", "description": "Power-cycle the board on one supply channel: output off, wait `off_s`, output on, each state read back. Needs `allow_output`. The stored set points are held to the effective limits and the protection is armed at them first. A type that cannot read its output state is refused before contact (`not_supported`). Every call cycles the board again.", "inputSchema": object_schema({"supply_id": SUPPLY_ID, "channel": SUPPLY_CHANNEL, "off_s": {"type": "number", "minimum": 0.5, "maximum": 30, "description": "Seconds the output stays off, 0.5 to 30."}}, required=["supply_id", "off_s"])},
+    {"name": "adapter_status", "description": "Read a configured SCPI adapter, a signal source behind a local program: its identity and whether its output is on. Needs no grant, changes nothing. The program starts on first use and keeps its state across `adapter_*` calls until `adapter_output` with `release`, bench_run_stop or server exit. Another unit than the configured one fails `adapter_identity_mismatch`.", "inputSchema": object_schema({"adapter_id": ADAPTER_ID}, required=["adapter_id"])},
+    {"name": "adapter_measure", "description": "Read the voltage or the current at the adapter's terminal, as `value` with its `unit`. Needs no grant and changes nothing. A quantity without limits in the adapter's configuration answers `not_supported` before contact. Anything in the instrument's error queue fails the call (`adapter_instrument_error`).", "inputSchema": object_schema({"adapter_id": ADAPTER_ID, "quantity": ADAPTER_QUANTITY}, required=["adapter_id", "quantity"])},
+    {"name": "adapter_select_range", "description": "Select one of the ranges the adapter's configuration lists. Needs `allow_drive`, else `permission_denied`. A name outside the list answers `not_supported` before contact. Does not switch the output. An error the instrument reports fails the call with its code and text (`adapter_instrument_error`).", "inputSchema": object_schema({"adapter_id": ADAPTER_ID, "range": {**NONEMPTY_STRING, "description": "A name from `ranges` in the adapter's entry, written as it is there."}}, required=["adapter_id", "range"])},
+    {"name": "adapter_output", "description": "Switch the adapter's output on or off and read the state back; a state other than the one asked for fails `adapter_output_unconfirmed`. Needs `allow_drive`. `on: false` with `release: true` needs no grant and ends the session: output off and confirmed, program closed. bench_run_stop and server exit end it the same way.", "inputSchema": object_schema({"adapter_id": ADAPTER_ID, "on": {"type": "boolean", "description": "true switches the output on, false switches it off."}, "release": {"type": "boolean", "default": False, "description": "Only with `on: false`: also end the session and close the program. Without a session it answers ok with `was_active` false."}}, required=["adapter_id", "on"])},
+    {"name": "adapter_set_value", "description": "Set the voltage or the current the adapter drives into the board's input. Needs `allow_drive`. A value outside the configured `limits` is refused before contact (`adapter_limit_exceeded`), a quantity without limits is `not_supported`. Does not switch the output. Read the terminal back with adapter_measure.", "inputSchema": object_schema({"adapter_id": ADAPTER_ID, "quantity": ADAPTER_QUANTITY, "value": {"type": "number", "description": "Value in V or A, within the configured limits. Never rounded."}}, required=["adapter_id", "quantity", "value"])},
+    {"name": "adapter_ramp", "description": "Run the voltage or the current from `start` to `target` in `duration_ms`. Needs `allow_drive`. Both ends are held to the configured `limits` before contact (`adapter_limit_exceeded`). Does not switch the output. A program may answer at the start or at the end of the ramp, so the call can take as long as the ramp.", "inputSchema": object_schema({"adapter_id": ADAPTER_ID, "quantity": ADAPTER_QUANTITY, "start": {"type": "number", "description": "First value in V or A, within the configured limits."}, "target": {"type": "number", "description": "Last value in V or A, within the configured limits."}, "duration_ms": {**ADAPTER_MILLISECONDS, "description": "Length of the ramp in milliseconds, 1 to 600000."}}, required=["adapter_id", "quantity", "start", "target", "duration_ms"])},
+    {"name": "adapter_inject_fault", "description": "Simulate one of the faults the adapter's configuration lists, a broken wire for example, until adapter_clear_fault. Needs `allow_drive`. A name outside the list answers `not_supported` before contact.", "inputSchema": object_schema({"adapter_id": ADAPTER_ID, "fault": {**NONEMPTY_STRING, "description": "A name from `faults` in the adapter's entry, written as it is there."}}, required=["adapter_id", "fault"])},
+    {"name": "adapter_clear_fault", "description": "End the fault that adapter_inject_fault or adapter_intermittent started. Needs `allow_drive`. An adapter whose configuration lists no faults answers `not_supported` before contact.", "inputSchema": object_schema({"adapter_id": ADAPTER_ID}, required=["adapter_id"])},
+    {"name": "adapter_intermittent", "description": "Let the fault come and go, like a loose contact, until adapter_clear_fault. Needs `allow_drive`. The mandatory `seed` is handed to the instrument, so a run can be repeated with the same one. An adapter whose configuration lists no faults answers `not_supported` before contact.", "inputSchema": object_schema({"adapter_id": ADAPTER_ID, "period_ms": {**ADAPTER_MILLISECONDS, "description": "Length of one period in milliseconds, 1 to 600000."}, "duty": {"type": "number", "minimum": 0, "maximum": 1, "description": "Share of the period, 0 to 1, as the instrument's documentation defines it."}, "seed": {"type": "integer", "minimum": 0, "maximum": 4294967295, "description": "Seed of the pattern, 0 to 4294967295. There is no default: record it with the result."}}, required=["adapter_id", "period_ms", "duty", "seed"])},
+    {"name": "adapter_self_test", "description": "Run the instrument's own self-test (`*TST?`). Needs `allow_drive`, because a self-test may drive the terminal. Any code other than 0 fails `adapter_self_test_failed` and is returned as `self_test_code`.", "inputSchema": object_schema({"adapter_id": ADAPTER_ID}, required=["adapter_id"])},
     {
         "name": "bench_run_start",
         "description": (
@@ -676,6 +692,21 @@ TOOL_ANNOTATIONS: dict[str, JsonObject] = {
     "power_supply_output": {"title": "Switch a power supply output", "readOnlyHint": False, "destructiveHint": True, "idempotentHint": True, "openWorldHint": False},
     # Every call takes the board's power away and gives it back again.
     "power_supply_cycle": {"title": "Power-cycle a board", "readOnlyHint": False, "destructiveHint": True, "idempotentHint": False, "openWorldHint": False},
+    # Both only ask the instrument, and need no grant.
+    "adapter_status": {"title": "Read a SCPI adapter", "readOnlyHint": True, "openWorldHint": False},
+    "adapter_measure": {"title": "Measure at a SCPI adapter", "readOnlyHint": True, "openWorldHint": False},
+    # The rest change the signal at an input of the board, and what the firmware
+    # makes of it is not knowable from here, as with com_write. The ones that
+    # name a state leave the same state when repeated. A ramp, an intermittent
+    # fault and a self-test run again.
+    "adapter_select_range": {"title": "Select a SCPI adapter range", "readOnlyHint": False, "destructiveHint": True, "idempotentHint": True, "openWorldHint": False},
+    "adapter_output": {"title": "Switch a SCPI adapter output", "readOnlyHint": False, "destructiveHint": True, "idempotentHint": True, "openWorldHint": False},
+    "adapter_set_value": {"title": "Set a SCPI adapter value", "readOnlyHint": False, "destructiveHint": True, "idempotentHint": True, "openWorldHint": False},
+    "adapter_ramp": {"title": "Ramp a SCPI adapter value", "readOnlyHint": False, "destructiveHint": True, "idempotentHint": False, "openWorldHint": False},
+    "adapter_inject_fault": {"title": "Inject a signal fault", "readOnlyHint": False, "destructiveHint": True, "idempotentHint": True, "openWorldHint": False},
+    "adapter_clear_fault": {"title": "Clear a signal fault", "readOnlyHint": False, "destructiveHint": True, "idempotentHint": True, "openWorldHint": False},
+    "adapter_intermittent": {"title": "Start an intermittent signal fault", "readOnlyHint": False, "destructiveHint": True, "idempotentHint": False, "openWorldHint": False},
+    "adapter_self_test": {"title": "Run a SCPI adapter self-test", "readOnlyHint": False, "destructiveHint": True, "idempotentHint": False, "openWorldHint": False},
     # Takes the machine-wide locks for every declared device and holds them
     # until bench_run_stop. It destroys nothing. It is not idempotent either: a
     # second call while a run is open is refused with `run_already_active`

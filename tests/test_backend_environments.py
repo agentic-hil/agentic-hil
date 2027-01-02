@@ -7,14 +7,19 @@ import os
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
+import yaml
 from conftest import write_config
+from power_supply_fakes import FakeDebugger
+from scpi_adapter_support import ADAPTER, adapter_entry
 from support import scaled_time_bound
 
-from agentic_hil import can, canbroker, gdbmi, process
+from agentic_hil import can, canbroker, gdbmi, process, scpi_adapter
 from agentic_hil.backends import common, esptool, gdbdebug, stlink_server
 from agentic_hil.config import load_config
+from agentic_hil.tools import AgenticHILToolService
 
 CREDENTIALS = {
     "AGENTIC_HIL_BENCH_TOKEN": "fixture-bench-token",
@@ -50,6 +55,7 @@ ESPTOOL_OVERRIDES = {
         pytest.param("can-broker", "The detached CAN broker must retain Python runtime settings, AGENTIC_HIL_CONFIG and XDG_RUNTIME_DIR and exclude unrelated credentials.", id="can-broker"),
         pytest.param("stlink-taskkill", "The Windows ST-Link cleanup child must receive only platform settings and exclude unrelated credentials.", id="stlink-taskkill"),
         pytest.param("process-taskkill-and-retry", "Both Windows process cleanup attempts must receive only platform settings and exclude unrelated credentials.", id="process-taskkill-and-retry"),
+        pytest.param("scpi-adapter", "The SCPI adapter program must retain its runtime settings and exclude unrelated credentials.", id="scpi-adapter"),
     ],
 )
 def test_launch_double_checks_effective_environment_and_parent_is_unchanged(
@@ -72,7 +78,12 @@ def test_launch_double_checks_effective_environment_and_parent_is_unchanged(
         "    channel: fixture-bus\n"
         f'    executable: "{executable.as_posix()}"\n'
     )
-    config = load_config(str(write_config(tmp_path, can_buses_yaml=bus_yaml)))
+    settings: dict[str, Any] = {"can_buses_yaml": bus_yaml}
+    if boundary == "scpi-adapter":
+        entry = adapter_entry(tmp_path / "scenario.json", tmp_path / "events.jsonl")
+        # Written verbatim as its own top-level section, which config version 2 is the first to take.
+        settings = {"config_version": 2, "power_supplies_yaml": yaml.safe_dump({"adapters": {ADAPTER: entry}}, sort_keys=False)}
+    config = load_config(str(write_config(tmp_path, **settings)))
     parent = {**PLATFORM, **TOOLCHAIN, **broker_settings, **operator_esptool, **CREDENTIALS}
     for name, value in parent.items():
         monkeypatch.setenv(name, value)
@@ -84,7 +95,7 @@ def test_launch_double_checks_effective_environment_and_parent_is_unchanged(
         allowed = set(required)
         if boundary in {"shared-command", "debug-server", "gdb-mi", "stlink-server"}:
             required.update(TOOLCHAIN)
-        elif boundary in {"esptool", "can-bridge", "can-broker"}:
+        elif boundary in {"esptool", "can-bridge", "can-broker", "scpi-adapter"}:
             required.update(LOADER)
             allowed.update(TOOLCHAIN)
         if boundary == "can-broker":
@@ -163,6 +174,14 @@ def test_launch_double_checks_effective_environment_and_parent_is_unchanged(
     elif boundary == "can-broker":
         monkeypatch.setattr(canbroker, "spawn_detached_process", exit_child)
         canbroker._spawn_broker(config, "fixture-bus", "fixture-bus-key", tmp_path)
+    elif boundary == "scpi-adapter":
+        monkeypatch.setattr(scpi_adapter, "spawn_managed_process", refuse_child)
+        service = AgenticHILToolService(config, backend=FakeDebugger())
+        try:
+            result = service.call("adapter_status", {"adapter_id": ADAPTER})
+        finally:
+            service.close()
+        assert result["error_type"] == "adapter_start_failed"
     elif boundary == "stlink-taskkill":
         monkeypatch.setattr(stlink_server, "os", SimpleNamespace(name="nt"))
         monkeypatch.setattr(stlink_server, "subprocess", SimpleNamespace(run=exit_child, DEVNULL=subprocess.DEVNULL))

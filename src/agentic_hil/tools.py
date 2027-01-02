@@ -138,6 +138,7 @@ from agentic_hil.report import (
     write_report,
 )
 from agentic_hil.runlifecycle import request_run_stop, run_status
+from agentic_hil.scpi_adapter import ADAPTER_READ_TOOLS, ADAPTER_TOOLS, UNCONFIRMED_REASON, AdapterService
 from agentic_hil.types import AgenticHILConfig, DebuggerPermissions, JsonObject, fold_hardware_id
 from agentic_hil.upgrade import SERVER_UPGRADE, server_upgrade, upgrade_through_plugin_update
 
@@ -319,6 +320,7 @@ class AgenticHILToolService:
             com_sessions=lambda: {port_id: list(getattr(session.lease, "resources", ())) for port_id, session in getattr(self.com_ports, "sessions", {}).items()},
             debug_session=lambda: list(self._debug_lease.resources) if self._debug_lease is not None else [],
         )
+        self.adapters = AdapterService(self.config, self.coordinator)
         self._debug_artifact: JsonObject | None = None
         # The last ELF this service put on the target, kept so a backend with no
         # debug session of its own can still resolve a symbol against the image
@@ -1138,6 +1140,7 @@ class AgenticHILToolService:
             "power_supply_set": lambda: self.power_supplies.set(args),
             "power_supply_output": lambda: self.power_supplies.output(args),
             "power_supply_cycle": lambda: self.power_supplies.cycle(args),
+            **dict.fromkeys(ADAPTER_TOOLS, lambda: self.adapters.call(name, args)),
             "bench_run_start": lambda: self.bench_run_start(args),
             "bench_run_stop": lambda: self.bench_run_stop(),
             "bench_run_status": lambda: self.bench_run_status(),
@@ -1226,7 +1229,10 @@ class AgenticHILToolService:
             # incident is read below.
             self.coordinator.settle_external_recovery()
             blocked_before = self.coordinator.blocked
-            if blocked_before and name in audited_hardware_tools() and name not in containment_tools():
+            # Switching an adapter's output off contains, like stopping a session:
+            # no gate below may keep a signal on the board.
+            containment = name in containment_tools() or (name == "adapter_output" and args.get("on") is False)
+            if blocked_before and name in audited_hardware_tools() and not containment:
                 try:
                     recovered = self._attempt_machine_recovery()
                 except Exception as error:
@@ -1267,7 +1273,7 @@ class AgenticHILToolService:
                     refusal["quarantine_id"] = self.coordinator.quarantine_id
                     refusal.update(remediation_fields("resource_quarantined"))
                     return refusal
-            if name in audit_gated_tools():
+            if name in audit_gated_tools() and not containment:
                 try:
                     ensure_audit_ready(self.config)
                 except (ConfigError, OSError) as error:
@@ -1453,6 +1459,7 @@ class AgenticHILToolService:
         self.com_ports.reconfigure(config)
         self.can_buses.reconfigure(config)
         self.power_supplies.reconfigure(config)
+        self.adapters.reconfigure(config)
 
     def hardware_lease_status(self) -> JsonObject:
         # A record this version cannot trust is answered with its own refusal,
@@ -1680,16 +1687,22 @@ class AgenticHILToolService:
     def bench_run_stop(self) -> JsonObject:
         """Release the run and its devices, then report any incident that still holds them."""
         declared = [item for item in (self.coordinator.run_status().get("declared_devices") or []) if isinstance(item, str)]
+        # An adapter's output goes off while the run still holds the adapter.
+        endings = self.adapters.end_run(self.coordinator.declared_resources or ())
+        ended = {"adapter_endings": endings} if endings else {}
         try:
             stopped = self.coordinator.end_run()
         except CoordinationError as error:
-            return {"tool": "bench_run_stop", "side_effect_committed": False, **error.result}
+            return {"tool": "bench_run_stop", "side_effect_committed": False, **error.result, **ended}
         recovery = self._recover_if_run_left_an_incident(True, declared)
-        return stopped if recovery is None else {**stopped, "recovery": recovery}
+        return {**stopped, **ended, **({} if recovery is None else {"recovery": recovery})}
 
     def _recover_if_run_left_an_incident(self, ended: bool, declared: list[str]) -> JsonObject | None:
         """Attempt machine recovery when interactive run teardown leaves an incident."""
         if not ended or not self.coordinator.blocked:
+            return None
+        if {reason for lease in self.coordinator.leases.values() for reason in lease.cleanup_reasons()} == {UNCONFIRMED_REASON}:
+            # Resetting a board says nothing about the output of a signal source.
             return None
         return self.recover_after_failed_run(declared)
 
@@ -1702,7 +1715,7 @@ class AgenticHILToolService:
         return {**described, **self.coordinator.leases_still_open(len(released) if isinstance(released, list) else 0, self._session_lease_ids())}
 
     def _session_lease_ids(self) -> frozenset[str]:
-        """The leases a live COM, CAN or debug session holds, by id.
+        """The leases a live COM, CAN, adapter or debug session holds, by id.
 
         Stopping a session gives back its lease and no other, so these are the
         leases a caller frees by stopping one, and the only ones an ended
@@ -1711,6 +1724,7 @@ class AgenticHILToolService:
         back."""
         leases: list[object] = [session.lease for session in self.com_ports.sessions.values()]
         leases.extend(session.lease for session in self.can_buses.sessions.values())
+        leases.extend(self.adapters.session_leases())
         if self._debug_lease is not None:
             leases.append(self._debug_lease)
         return frozenset(lease.lease_id for lease in leases if isinstance(lease, HardwareLease))
@@ -2585,7 +2599,9 @@ class AgenticHILToolService:
     def _close_unlocked(self) -> None:
         errors: list[tuple[str, BaseException]] = []
         interrupt: BaseException | None = None
-        resources: list[tuple[str, DebuggerBackend | ArtifactManager | ComPortService | CanBusService]] = [
+        resources: list[tuple[str, AdapterService | DebuggerBackend | ArtifactManager | ComPortService | CanBusService]] = [
+            # First: nothing that goes wrong below may leave a signal on the board.
+            ("adapters", self.adapters),
             ("backend", self.backend),
             ("artifacts", self.artifacts),
             ("com_ports", self.com_ports),
@@ -2707,6 +2723,7 @@ def audited_hardware_tools() -> set[str]:
         "debug_set_breakpoint", "debug_continue", "debug_symbol_info", "debug_symbol_value", "debug_dump_symbol_ihex",
         "com_session_start", "com_write", "com_read", "can_session_start", "can_send", "can_read",
         "power_supply_status", "power_supply_set", "power_supply_output", "power_supply_cycle",
+        *ADAPTER_TOOLS,
         PROJECT_CONFIG_ADOPT, PROJECT_CONFIG_CREATE,
     }
 
@@ -2740,7 +2757,7 @@ IMPLICIT_RUN_LABEL = "implicit:"
 # among them, and for the reason contracts.py gives at length: it connects, and
 # an SWD attach halts a running core, so it is an effect on the target and its
 # own failure path treats it as one.
-_READ_ONLY_HARDWARE_TOOLS = frozenset({"debugger_probes_list", "com_read", "can_read", "debug_symbol_info", "debug_symbol_value", "power_supply_status"})
+_READ_ONLY_HARDWARE_TOOLS = frozenset({"debugger_probes_list", "com_read", "can_read", "debug_symbol_info", "debug_symbol_value", "power_supply_status", *ADAPTER_READ_TOOLS})
 # Session starts are deliberately outside the implicit run. The hold one takes
 # outlives the call that opened it (that is what a session is), so a
 # single-action run around a session start would end, and release, while the
@@ -2896,6 +2913,8 @@ def listing_hidden_names(config: AgenticHILConfig) -> frozenset[str]:
         hidden |= _LISTING_CAN_TOOLS
     if not config.power_supplies:
         hidden |= _LISTING_POWER_SUPPLY_TOOLS
+    if not config.adapters:
+        hidden.update(ADAPTER_TOOLS)
     session_row = listing_session_row(config)
     if not session_row:
         hidden |= _LISTING_DEBUG_SESSION_TOOLS
@@ -2959,11 +2978,15 @@ def listing_board_tool(tool: JsonObject, board: tuple[str, str]) -> JsonObject:
 
 
 def implicit_run_tools() -> set[str]:
-    """Effects that need a single-action run when called without one already open."""
+    """Effects that need a single-action run when called without one already open.
+
+    The adapter tools open or use a session, and a run that ended with the call
+    would switch the output off again behind every one of them."""
     session_scoped_debug = debugger_effect_tools() - debugger_one_shot_tools()
     return audited_hardware_tools() - _READ_ONLY_HARDWARE_TOOLS - _SESSION_START_TOOLS - session_scoped_debug - {
         PROJECT_CONFIG_ADOPT,
         PROJECT_CONFIG_CREATE,
+        *ADAPTER_TOOLS,
     }
 
 

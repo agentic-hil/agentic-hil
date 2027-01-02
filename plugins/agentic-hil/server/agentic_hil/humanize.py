@@ -547,11 +547,13 @@ _CLI_COMMANDS = {
 }
 
 # Every other tool this project's remediation names, and none of them is
-# rewritten. Three reasons, and each name here has one of them:
+# rewritten. Four reasons, and each name here has one of them:
 #
 # * the hardware and session tools, the report readers and `bench_run_*`: an
 #   agent's vocabulary with no command line behind it at all. A step naming one
 #   is telling an agent what to do next, and there is nothing else to call it.
+# * the `adapter_*` tools: `agentic-hil adapter --call` takes them under the
+#   same names.
 # * `project_config_set`, `project_config_describe` and
 #   `project_config_reload_description`: the command line has `grant`, `revoke`
 #   and `config-reload`, and not one of them is the same move. `grant` writes
@@ -568,6 +570,16 @@ _CLI_COMMANDS = {
 # The guard over this file reads both collections together: a tool the catalogue
 # starts recommending has to be put in one of them, so nobody has to notice.
 _TOOLS_KEEPING_THEIR_NAME = frozenset({
+    "adapter_clear_fault",
+    "adapter_inject_fault",
+    "adapter_intermittent",
+    "adapter_measure",
+    "adapter_output",
+    "adapter_ramp",
+    "adapter_select_range",
+    "adapter_self_test",
+    "adapter_set_value",
+    "adapter_status",
     "bench_run_start",
     "bench_run_status",
     "bench_run_stop",

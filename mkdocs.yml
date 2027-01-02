@@ -17,6 +17,7 @@ nav:
       - Measured upstream changes: use-cases/upstream-changes.md
   - Configuration: configuration.md
   - Bench power supplies: power-supplies.md
+  - SCPI adapters: scpi-adapters.md
   - MCP hosts: mcp-hosts.md
   - MCP tools: mcp-tools.md
   - Tool definition score: tool-definition-score.md

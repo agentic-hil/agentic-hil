@@ -44,7 +44,7 @@ from agentic_hil.coordination import (
     standing_foreign_incidents,
 )
 from agentic_hil.debugger import DebuggerBackend, create_debugger_backend
-from agentic_hil.devices import CanDevice, DebuggerDevice, PowerSupplyDevice, UartDevice
+from agentic_hil.devices import AdapterDevice, CanDevice, DebuggerDevice, PowerSupplyDevice, UartDevice
 from agentic_hil.httpapi import INVENTORY_MAX_AGE_S, Caller, DeviceActivity, JobService, JobServiceError, ServerSettings
 from agentic_hil.httpread import public_job_record, public_queue_entry
 from agentic_hil.power_supply import supply_secrets
@@ -79,7 +79,7 @@ _PORTS = "com_ports"
 _LEDGER_FIELDS = frozenset({"time", "job_id", "tool", "event", "direction", "ok", "error_type", "side_effect_committed", "principal"})
 # The fields that name a device by its logical name, and those that carry the
 # digest of the image or artifact an effect put on a board.
-_LEDGER_DEVICE_FIELDS = ("debugger_id", "port_id", "bus_id", "supply_id")
+_LEDGER_DEVICE_FIELDS = ("debugger_id", "port_id", "bus_id", "supply_id", "adapter_id")
 _LEDGER_DIGEST_FIELDS = ("image_sha256", "artifact_sha256", "sha256")
 # The ledger's own bookkeeping beside each log: its chain digest and its append lock.
 _LEDGER_SIDECARS = (".digest", ".lock")
@@ -636,6 +636,11 @@ def _configured_devices(config: AgenticHILConfig) -> list[_Device]:
         keys = UartDevice(config_id=supply.com_port, port=supply_port).lock_keys if supply_port is not None else ()
         devices.append(_Device(name, PowerSupplyDevice.kind, keys, {
             "supply_type": supply.type, "com_port": supply.com_port, "powers": list(supply.powers),
+        }))
+    for name, adapter in config.adapters.items():
+        devices.append(_Device(name, AdapterDevice.kind, AdapterDevice(config_id=name, adapter=adapter).lock_keys, {
+            "quantities": sorted(adapter.limits), "ranges": list(adapter.ranges), "faults": list(adapter.faults),
+            "permissions": {"allow_drive": adapter.permissions.allow_drive},
         }))
     return devices
 

@@ -43,6 +43,7 @@ from agentic_hil.types import (
     LEGACY_CONFIG_VERSION,
     READ_FREE_CONFIG_VERSION,
     SUPPORTED_CONFIG_VERSIONS,
+    AdapterConfig,
     AgenticHILConfig,
     ArtifactsConfig,
     CanBusConfig,
@@ -223,6 +224,7 @@ class ValidatedDocument:
     com_ports: dict[str, ComPortConfig]
     can_buses: dict[str, CanBusConfig]
     power_supplies: dict[str, PowerSupplyConfig]
+    adapters: dict[str, AdapterConfig]
     server: ServerConfig | None = None
 
 
@@ -243,13 +245,14 @@ def validate_config_document(raw: Any, config_path: str) -> ValidatedDocument:
         raise ConfigError("config_invalid", "Agentic HIL configuration root must be a mapping.", {"path": config_path})
     # A supply's serials are registered before any refusal below can repeat one,
     # so every later output point can strip them, a refusal of this very
-    # document included. Imported here: power_supply imports this module.
+    # document included. Imported here: both modules import this one.
     from agentic_hil.power_supply import (
         power_supply_config,
         register_config_secrets,
         reject_legacy_power_supplies,
         validate_supply_ports,
     )
+    from agentic_hil.scpi_adapter import adapter_config, reject_legacy_adapters, validate_adapter_resources
 
     register_config_secrets(raw)
     reject_bridge_args(raw, config_path)
@@ -258,6 +261,7 @@ def validate_config_document(raw: Any, config_path: str) -> ValidatedDocument:
     reject_empty_allowed_roots(raw, config_path)
     config_version = configured_version(raw, config_path)
     reject_legacy_power_supplies(raw, config_path, config_version)
+    reject_legacy_adapters(raw, config_path, config_version)
     reject_read_permissions(raw, config_path, config_version)
     validate_config_schema(raw, config_path)
     server = server_config(raw.get("server"), config_path)
@@ -287,6 +291,9 @@ def validate_config_document(raw: Any, config_path: str) -> ValidatedDocument:
     # not carry a serial in its resource_id, and that refusal names the field
     # without its value.
     validate_supply_ports(power_supplies, debuggers, com_ports, can_buses, config_path)
+    # Here for the same reason: an adapter's resource_id may not carry its serial.
+    adapters = {name: adapter_config(name, value, config_path) for name, value in mapping(raw.get("adapters"), "adapters").items()}
+    validate_adapter_resources(adapters, {"debuggers": debuggers, "com_ports": com_ports, "can_buses": can_buses}, config_path)
     # An esptool debugger is identified by the `com_ports` entry it names, so the
     # port is attached to it here, once both sections are parsed and before any
     # check below reads its identity off it.
@@ -310,6 +317,7 @@ def validate_config_document(raw: Any, config_path: str) -> ValidatedDocument:
         com_ports=com_ports,
         can_buses=can_buses,
         power_supplies=power_supplies,
+        adapters=adapters,
         server=server,
     )
 
@@ -472,6 +480,7 @@ def assembled_config(raw: Any, document: ValidatedDocument, resolved_config_path
         com_ports=document.com_ports,
         can_buses=document.can_buses,
         power_supplies=document.power_supplies,
+        adapters=document.adapters,
         validation=validation_config(validation_raw),
         reports=reports_config(reports_raw),
         logs=logs_config(logs_raw),
@@ -1110,6 +1119,10 @@ def pin_configured_executables(config: AgenticHILConfig, *, probe_rs_pinned: boo
         )
         for name, bus in config.can_buses.items()
     }
+    adapters = {
+        name: replace(entry, executable=str(configured_executable(config, entry.executable, f"adapters.{name}.executable", required=True)))
+        for name, entry in config.adapters.items()
+    }
     # Every named debugger MUST be pinned and validated: a named entry could
     # otherwise point a backend at an unvalidated executable. An entry whose
     # toolchain does not resolve is not a load failure: a generated
@@ -1129,6 +1142,7 @@ def pin_configured_executables(config: AgenticHILConfig, *, probe_rs_pinned: boo
         debugger=None if config.debugger_id is None else debuggers[config.debugger_id],
         debug=replace(config.debug, gdb_executable=gdb_executable, gdb_executable_autodetected=gdb_autodetected),
         can_buses=can_buses,
+        adapters=adapters,
     )
 
 
@@ -2199,6 +2213,8 @@ def carry_over_permissions(document: JsonObject, existing: AgenticHILConfig) -> 
         # Never generated: a supply is declared by hand, so a regenerated document
         # carries none, and each one is named here instead of vanishing.
         "power_supplies": dict(existing.power_supplies),
+        # Declared by hand like a supply.
+        "adapters": dict(existing.adapters),
     }
     for section, flags in GENERATED_WRITE_PERMISSIONS.items():
         entries = document.get(section)
@@ -4119,8 +4135,8 @@ REMOVED_SECTIONS: dict[str, tuple[str, JsonObject]] = {
             "allow_com_write": "com_ports.<name>.permissions.allow_write",
             "allow_can_read": "can_buses.<name>.permissions.allow_read",
             "allow_can_write": "can_buses.<name>.permissions.allow_write",
-            "allow_adapter_read": "no replacement; test adapters are not supported in this release",
-            "allow_adapter_write": "no replacement; test adapters are not supported in this release",
+            "allow_adapter_read": "no replacement; a declared adapters.<name> entry may always be read",
+            "allow_adapter_write": "adapters.<name>.permissions.allow_drive",
         },
     ),
     "debugger": (
@@ -4134,10 +4150,6 @@ REMOVED_SECTIONS: dict[str, tuple[str, JsonObject]] = {
             "devices.<name>.uart": "com_ports.<name> (test steps and tool calls name the port directly)",
             "devices.<name>.target": "debuggers.<name>.target",
         },
-    ),
-    "adapters": (
-        "Test adapters are not supported in this release; the adapters block was removed.",
-        {"adapters": "no replacement yet"},
     ),
 }
 

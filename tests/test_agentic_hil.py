@@ -11938,8 +11938,11 @@ def test_load_config_reports_non_utf8_file_as_config_error(tmp_path: Path) -> No
 
 def test_mcp_tool_registry_is_consistent(tmp_path: Path) -> None:
     assert [tool["name"] for tool in MCP_TOOLS] == MCP_TOOL_NAMES
-    assert len(MCP_TOOL_NAMES) == 48
-    assert len(set(MCP_TOOL_NAMES)) == 48
+    # 48 tools and the ten of the SCPI adapters (#1229), which arrive together or not at all.
+    registered_adapter_tools = ADAPTER_TOOLS & set(MCP_TOOL_NAMES)
+    assert registered_adapter_tools in (frozenset(), ADAPTER_TOOLS), sorted(registered_adapter_tools)
+    assert len(MCP_TOOL_NAMES) == 48 + len(registered_adapter_tools)
+    assert len(set(MCP_TOOL_NAMES)) == len(MCP_TOOL_NAMES)
     assert all(not name.startswith("agentic_hil_") for name in MCP_TOOL_NAMES)
     # The install eval asserts the live tools/list against this snapshot, so a
     # tool added or removed here has to reach it or every eval run fails on a
@@ -11962,6 +11965,22 @@ def test_mcp_tool_registry_is_consistent(tmp_path: Path) -> None:
 # listed and nothing else.
 CAN_TOOLS = frozenset({"can_buses_list", "can_session_start", "can_session_stop", "can_send", "can_read"})
 POWER_SUPPLY_TOOLS = frozenset({"power_supply_status", "power_supply_set", "power_supply_output", "power_supply_cycle"})
+# The ten tools of the SCPI adapters (#1229). No configuration in this module
+# has an adapter, so none of its listings may hold one, registered or not.
+ADAPTER_TOOLS = frozenset(
+    {
+        "adapter_status",
+        "adapter_measure",
+        "adapter_select_range",
+        "adapter_output",
+        "adapter_set_value",
+        "adapter_ramp",
+        "adapter_inject_fault",
+        "adapter_clear_fault",
+        "adapter_intermittent",
+        "adapter_self_test",
+    }
+)
 SESSION_DEBUG_TOOLS = frozenset(
     {
         "debug_start_session",
@@ -12057,7 +12076,7 @@ def test_tools_list_holds_only_the_tools_the_configuration_can_use(
     monkeypatch.setattr("agentic_hil.backends.common.find_st_link_gdb_server", lambda cli: None)
     assert hidden <= set(MCP_TOOL_NAMES), sorted(hidden - set(MCP_TOOL_NAMES))
     listed = listed_from_file(write_config(tmp_path, **write_options))
-    if [tool["name"] for tool in listed] != [name for name in MCP_TOOL_NAMES if name not in hidden]:
+    if [tool["name"] for tool in listed] != [name for name in MCP_TOOL_NAMES if name not in hidden | ADAPTER_TOOLS]:
         raise AssertionError("tools/list lists tools the configuration cannot use")
     catalogue = {tool["name"]: tool for tool in MCP_TOOLS}
     for tool in listed:
@@ -12160,20 +12179,44 @@ def test_the_board_naming_test_fails_on_a_change_beyond_the_board_descriptions(
         test_tools_list_names_the_configured_board_and_mcu_in_the_board_tools(tmp_path / plant)
 
 
+# What the device selector of bench_run_start said when the two sizes below were recorded, before it
+# took the kind adapter (#1229). Only these three texts are put back, so any other growth still counts.
+RECORDED_SELECTOR_KINDS = ["debugger", "uart", "can", "power_supply"]
+RECORDED_SELECTOR_KIND_TEXT = (
+    "debugger (a `debuggers` entry), uart (`com_ports`), can (`can_buses`) or power_supply (`power_supplies`). The board under test is not a kind."
+)
+RECORDED_SELECTOR_ID_TEXT = (
+    "The config entry's name, else `unknown_device`. Required for uart, can and power_supply; a debugger may "
+    "omit it, meaning the one this server is bound to or the only one, else `invalid_argument`."
+)
+
+
+def without_the_scpi_adapters(tools: list[dict]) -> list[dict]:
+    """A `tools/list` result as it was before the SCPI adapters: none of their tools, and the recorded device selector."""
+    kept = json.loads(json.dumps([tool for tool in tools if tool["name"] not in ADAPTER_TOOLS]))
+    for tool in kept:
+        if tool["name"] == "bench_run_start":
+            selector = tool["inputSchema"]["properties"]["devices"]["items"]["properties"]
+            selector["kind"].update(enum=RECORDED_SELECTOR_KINDS, description=RECORDED_SELECTOR_KIND_TEXT)
+            selector["id"].update(description=RECORDED_SELECTOR_ID_TEXT)
+    return kept
+
+
 def test_tools_list_size_is_measured_against_the_unconfigured_baseline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("AGENTIC_HIL_CONFIG", raising=False)
     empty = tmp_path / "empty"
     empty.mkdir()
     unconfigured = UnprovisionedToolService(empty)
     try:
-        baseline = tools_list(unconfigured)
+        baseline = without_the_scpi_adapters(tools_list(unconfigured))
     finally:
         unconfigured.close()
     if (len(baseline), tools_list_size(baseline)) != (48, 50372):
         raise AssertionError(
             f"without a configuration tools/list holds {len(baseline)} tools in {tools_list_size(baseline)} bytes, not 48 tools in 50372 bytes"
         )
-    configured = listed_from_file(name_the_board(write_config(tmp_path / "bench", com_ports_yaml=ONE_PORT_YAML), "nucleo-f446re", "stm32f446re"))
+    board = name_the_board(write_config(tmp_path / "bench", com_ports_yaml=ONE_PORT_YAML), "nucleo-f446re", "stm32f446re")
+    configured = without_the_scpi_adapters(listed_from_file(board))
     if (len(configured), tools_list_size(configured)) != (39, 39071):
         raise AssertionError(
             f"one OpenOCD debugger and one COM port list {len(configured)} tools in {tools_list_size(configured)} bytes, not 39 tools in 39071 bytes"

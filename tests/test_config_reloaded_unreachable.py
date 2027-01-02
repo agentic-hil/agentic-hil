@@ -292,6 +292,12 @@ RECONFIGURE_CALL_SITES: dict[tuple[str, str, str], str] = {
     ("src/agentic_hil/tools.py", "_swap_config", "self.power_supplies"): "the power supply service, which keeps no session and writes no stop reason",
     ("src/agentic_hil/stdio.py", "utf8_reply_stream", BARE_CALL): "a text stream pinning its own codec, nothing to do with the config swap",
 }
+# The SCPI adapters (#1229) take the swap beside the supplies, and the site is
+# required from the moment their tools are registered.
+if "adapter_status" in {tool["name"] for tool in MCP_TOOLS}:
+    RECONFIGURE_CALL_SITES["src/agentic_hil/tools.py", "_swap_config", "self.adapters"] = (
+        "the SCPI adapter service, which writes no stop reason"
+    )
 
 
 def function_in(path: Path, name: str) -> ast.FunctionDef:

@@ -40,6 +40,7 @@ ELF and BIN, and `reset_target` supports `run` (application) and `halt`
 | Serial | `com_ports_list`, `com_session_start`, `com_session_stop`, `com_write`, `com_read` | named ports only, buffered background reader |
 | CAN | `can_buses_list`, `can_session_start`, `can_session_stop`, `can_send`, `can_read` | PEAK, SocketCAN, or a process bridge; buses with `shares:` use a named participant on every session call and run declaration |
 | Power supplies | `power_supply_status`, `power_supply_set`, `power_supply_output`, `power_supply_cycle` | the bench supply that feeds the board, declared under `power_supplies`: read it, set its voltage and current, switch its output, power-cycle the board for a cold boot. Every write is bounded by limits only the owner writes in the authoritative configuration, preceded by the supply's own protection armed at those limits, and read back exactly; `power_supply_set` needs `allow_set`, output and cycle need `allow_output`, and a call that changes the supply locks every debugger the supply powers as well, and is refused, naming the session, while this server's own COM or debug session holds one of those boards. The supply's port is its own: `com_session_start` and a flash capture on it are refused. [Bench power supplies](power-supplies.md) has the rules |
+| SCPI adapters | `adapter_status`, `adapter_measure`, `adapter_select_range`, `adapter_output`, `adapter_set_value`, `adapter_ramp`, `adapter_inject_fault`, `adapter_clear_fault`, `adapter_intermittent`, `adapter_self_test` | a signal source that stimulates an input of the board, declared under `adapters` and driven through a local program that speaks SCPI. The first two only read; the others need `allow_drive`. Limits and listed names are checked before anything is sent, and the instrument's error queue is read after every command. The program keeps running between calls until `adapter_output` with `release: true`, `bench_run_stop` or the end of the server, and each of these switches the output off first. The tool `adapter_status` is not the `adapter_status` field of a CAN session result. [SCPI adapters](scpi-adapters.md) has the rules |
 | Diagnostics | `get_last_report`, `classify_last_error` | structured error classification with likely causes |
 | Project setup | `project_config_create` | generates this workspace's configuration from attached hardware when it has none; initial creation optionally accepts a listed `probe_id` to select an attached probe and its matching COM port when available, and rejects that selector for an existing configuration. It accepts no configuration content or workspace path, and writes every permission `true` except `allow_raw_debugger_commands` and `allow_mass_erase`, which are false so that flashing works, so the bench is workable from the file it produces. Regenerating an existing one carries that file's permissions onto the entries still in it, gives an entry discovered for the first time those same defaults, and reads a probe under the same locks and audit trail as every other hardware call |
 | Project config | `project_config_describe`, `project_config_set`, `project_config_adopt_hardware`, `project_config_reload_description` | field-wise changes to an existing configuration, gated by `allow_config_description_write` (what the bench is) and `allow_config_permissions_write` (every permission key: the `permissions:` blocks plus `artifacts.allow_upload` and `debug.allow_all_symbols`). `describe` needs no permission and says which keys are open in this state; `set` takes named keys with scalar values; `adopt_hardware` reads the attached probe and fills in the identity keys that are still unset, through `set`; `reload_description` makes a changed description the one this running server answers out of, re-reading no permission at all and needing no grant because it writes nothing |
@@ -51,7 +52,7 @@ ELF and BIN, and `reset_target` supports `run` (application) and `halt`
 
 A typical loop: build firmware → `bench_run_start` naming the probe and the port → `flash_firmware` with `reset_after_flash: true` when a fresh boot is required → `com_session_start` → stimulate via `com_write`/`can_send` → assert on `com_read`/`can_read` → `bench_run_stop` → on failure, `classify_last_error`. On an ESP32 through esptool the debugger and the port are one device, the board's USB-UART bridge, so they are one lock and take turns: a flash or a reset while a COM session is open on that port is refused with `device_busy` and `held_by_com_session`, and `com_session_stop` comes before the next flash. A sequence worth keeping is written as a plan instead and run with `test_reactor_run`, which is the same loop stated once in a file that diffs like code.
 
-Devices are named as `{"kind": "debugger" | "uart" | "can" | "power_supply", "id": "<config entry>"}`. The lock is keyed on the hardware behind the entry, so two entries describing one physical unit (a probe and its virtual COM port under a shared `resource_id`) collapse to one lock. The DUT is not a device: it is what the devices drive.
+Devices are named as `{"kind": "debugger" | "uart" | "can" | "power_supply" | "adapter", "id": "<config entry>"}`. The lock is keyed on the hardware behind the entry, so two entries describing one physical unit (a probe and its virtual COM port under a shared `resource_id`) collapse to one lock. The DUT is not a device: it is what the devices drive.
 
 Every result is structured JSON (`ok`, `error_type`, `summary`, `likely_causes`, `report_path`, `log_path`), and each hardware action is validated against the authoritative configuration, executed with a timeout, and logged to `.agentic-hil/logs/`. Which calls a host should treat as read-only or destructive is published per tool in the MCP `annotations` object; see [Tool Annotations](mcp-hosts.md#tool-annotations).
 
@@ -61,8 +62,9 @@ Agent-facing routing (which tool answers which request, and what to do with a re
 
 With no configuration, `tools/list` names every tool in the table above. With
 a configuration it names only the tools that configuration can use, and hides
-the rest. The CAN tools are hidden when `can_buses` is empty, and the power
-supply tools when `power_supplies` is empty. The debug session tools
+the rest. The CAN tools are hidden when `can_buses` is empty, the power
+supply tools when `power_supplies` is empty, and the adapter tools when
+`adapters` is empty. The debug session tools
 are hidden unless a debugger is bound, its backend opens debug sessions,
 probing is allowed and raw debugger commands are not. The three symbol tools
 are hidden with them, except where the bound probe reads symbols without a
@@ -83,5 +85,5 @@ asked for `tools/list` is not told. A running server sees a configuration
 change when the first configuration is created (`project_config_create`) and
 when `project_config_reload_description` re-reads `target`, `debuggers`,
 `com_ports` and `can_buses`; the notice follows only when that change leaves
-the list different. Permissions and `power_supplies` take effect only when the
-server restarts.
+the list different. Permissions, `power_supplies` and `adapters` take effect only
+when the server restarts.

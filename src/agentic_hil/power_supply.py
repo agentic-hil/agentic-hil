@@ -98,6 +98,10 @@ DEFAULT_POWER_SUPPLY_TIMEOUT_S = 1.0
 
 POWER_SUPPLY_PERMISSION_FLAGS = ("allow_set", "allow_output")
 
+# The shortest serial an `adapters` entry may name, and the shortest one kept in
+# the registry below for an adapter.
+ADAPTER_SERIAL_MIN_LENGTH = 4
+
 _QUANTITY_UNITS = {"voltage": "V", "current": "A"}
 _CHANNEL_KEY = re.compile(r"[1-9][0-9]*")
 
@@ -132,14 +136,20 @@ def secret_text(value: object) -> str | None:
 
 
 def config_secret_fields(raw_document: object) -> dict[str, str]:
-    """The supply serials a raw document names, keyed by the dotted key holding each.
+    """The supply and adapter serials a raw document names, keyed by the dotted key holding each.
 
-    Each supply's `idn_serial`, and the `serial_number` of the `com_ports` entry
-    its `com_port` names. Read off the raw document with no validation at all,
-    because this runs before the document has been checked."""
+    Each supply's `idn_serial`, the `serial_number` of the `com_ports` entry its
+    `com_port` names, and the `serial_number` of each SCPI adapter's `identity`.
+    Read off the raw document with no validation at all, because this runs before
+    the document has been checked."""
     found: dict[str, str] = {}
     if not isinstance(raw_document, Mapping):
         return found
+    for name, entry in _raw_adapters(raw_document).items():
+        identity = entry.get("identity") if isinstance(entry, Mapping) else None
+        serial = adapter_serial(identity.get("serial_number")) if isinstance(identity, Mapping) else None
+        if serial is not None:
+            found[f"adapters.{name}.identity.serial_number"] = serial
     supplies = raw_document.get("power_supplies")
     ports = raw_document.get("com_ports")
     if not isinstance(supplies, Mapping):
@@ -159,6 +169,20 @@ def config_secret_fields(raw_document: object) -> dict[str, str]:
     return found
 
 
+def adapter_serial(value: object) -> str | None:
+    """A serial of an SCPI adapter's instrument that identifies one unit, or None.
+
+    IEEE 488.2 answers `0` where an instrument has no serial. Text that short
+    names no unit, and masking it would take every zero out of every output."""
+    text = secret_text(value)
+    return text if text is not None and len(text) >= ADAPTER_SERIAL_MIN_LENGTH else None
+
+
+def _raw_adapters(raw_document: Mapping[str, Any]) -> Mapping[str, Any]:
+    adapters = raw_document.get("adapters")
+    return adapters if isinstance(adapters, Mapping) else {}
+
+
 def supply_port_names(raw_document: object) -> set[str]:
     """The `com_ports` entries a raw document's supplies name."""
     if not isinstance(raw_document, Mapping):
@@ -172,10 +196,15 @@ def supply_port_names(raw_document: object) -> set[str]:
 def secret_bearing_fields(raw_document: object) -> frozenset[str]:
     """The dotted keys whose value a schema refusal of this document may not repeat.
 
-    Each supply's `idn_serial`, and the `serial_number` and `resource_id` of every
-    port a supply names. The refusal still names the field; only its value stays
-    out, which also covers an unquoted numeric serial that no text match finds."""
+    Each supply's `idn_serial`, the `serial_number` and `resource_id` of every
+    port a supply names, and the serial and `resource_id` of every SCPI adapter.
+    The refusal still names the field; only its value stays out, which also covers
+    an unquoted numeric serial that no text match finds."""
     fields: set[str] = set()
+    if isinstance(raw_document, Mapping):
+        for name in _raw_adapters(raw_document):
+            fields.add(f"adapters.{name}.identity.serial_number")
+            fields.add(f"adapters.{name}.resource_id")
     if isinstance(raw_document, Mapping) and isinstance(raw_document.get("power_supplies"), Mapping):
         fields.update(f"power_supplies.{name}.idn_serial" for name in raw_document["power_supplies"])
     for port in supply_port_names(raw_document):
@@ -193,7 +222,7 @@ def register_secrets(values: Iterable[object]) -> None:
 
 
 def register_config_secrets(raw_document: object) -> None:
-    """Register the supply serials of a raw document before anything can refuse it."""
+    """Register the supply and adapter serials of a raw document before anything can refuse it."""
     register_secrets(config_secret_fields(raw_document).values())
 
 
@@ -231,15 +260,19 @@ def register_idn_serial(serial: object) -> None:
 
 
 def supply_secrets(config: AgenticHILConfig | None) -> frozenset[str]:
-    """Every supply serial an output must not carry in clear.
+    """Every supply and adapter serial an output must not carry in clear.
 
-    The `serial_number` of each supply's port and each `idn_serial` of `config`,
-    and every serial this process has registered: those of each configuration it
-    loaded, those the host inventory reported for a supply's USB identity, and
-    those a unit reported in its `*IDN?` answer. Every value is stripped, and a
-    blank one is no secret."""
+    The `serial_number` of each supply's port, each `idn_serial` and each SCPI
+    adapter's serial of `config`, and every serial this process has registered:
+    those of each configuration it loaded, those the host inventory reported for
+    a supply's USB identity, and those a unit reported in its `*IDN?` answer.
+    Every value is stripped, and a blank one is no secret."""
     found = set(registered_config_secrets())
     if config is not None:
+        for adapter in (getattr(config, "adapters", None) or {}).values():
+            serial = adapter_serial(adapter.identity.serial_number)
+            if serial is not None:
+                found.add(serial)
         supplies = getattr(config, "power_supplies", None) or {}
         com_ports = getattr(config, "com_ports", None) or {}
         for value in supply_config_secrets(supplies, com_ports).values():
@@ -1470,6 +1503,7 @@ def power_supply_readback_mismatch_refusal(tool: str, supply_id: str, channel: i
 
 
 __all__ = [
+    "ADAPTER_SERIAL_MIN_LENGTH",
     "CYCLE_OFF_MAX_S",
     "CYCLE_OFF_MIN_S",
     "DEFAULT_POWER_SUPPLY_TIMEOUT_S",
@@ -1480,6 +1514,7 @@ __all__ = [
     "POWER_SUPPLY_TYPES",
     "POWER_SUPPLY_WRITE_TOOLS",
     "PowerSupplyService",
+    "adapter_serial",
     "channel_json",
     "config_secret_fields",
     "effective_limits",

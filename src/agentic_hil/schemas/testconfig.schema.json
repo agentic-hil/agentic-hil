@@ -7,7 +7,7 @@
   "required": ["version", "steps"],
   "$comment": "Additions this schema marks `x-since-version` belong to that plan format version and later. A plan is held to what its own `version:` contains, so a version 2 plan reaching for a version 3 action or key is refused by name rather than quietly accepted here and rejected by an older install elsewhere.",
   "properties": {
-    "version": { "enum": [2, 3, 4, 5, 6, 7, 8], "description": "Format version. Version 1 addressed a `device:` naming a modelled unit that no longer exists. Version 2 routes each step by the section it drives (`debugger` / `port_id` / `bus_id`). Version 3 adds `device:` as the one routing key for every step, the `comparator:` object on feedback actions (a serial line's on `uart_read`, a bus's on `can_read`), `uart_write`, `uart_read` and `delay`, and makes explicit close steps optional. Version 4 adds the `repeat` block step, which runs a nested subset of steps by count or by wall time. Version 5 adds the `read_symbol` action and the numeric `comparator:` it carries, which is the first claim in this format about a value in target memory rather than about text a device sent. Version 6 adds the named `participant:` selector to CAN steps on buses configured with `shares:`. Version 7 adds the `defmt:` source to `uart_open` and the `defmt_expect` action for matching decoded frames. Version 8 adds the `wait_present_s:` window to `uart_open`." },
+    "version": { "enum": [2, 3, 4, 5, 6, 7, 8, 9], "description": "Format version. Version 1 addressed a `device:` naming a modelled unit that no longer exists. Version 2 routes each step by the section it drives (`debugger` / `port_id` / `bus_id`). Version 3 adds `device:` as the one routing key for every step, the `comparator:` object on feedback actions (a serial line's on `uart_read`, a bus's on `can_read`), `uart_write`, `uart_read` and `delay`, and makes explicit close steps optional. Version 4 adds the `repeat` block step, which runs a nested subset of steps by count or by wall time. Version 5 adds the `read_symbol` action and the numeric `comparator:` it carries, which is the first claim in this format about a value in target memory rather than about text a device sent. Version 6 adds the named `participant:` selector to CAN steps on buses configured with `shares:`. Version 7 adds the `defmt:` source to `uart_open` and the `defmt_expect` action for matching decoded frames. Version 8 adds the `wait_present_s:` window to `uart_open`. Version 9 adds the ten `adapter_*` actions for signal sources behind an `adapters` entry, and their routing key `adapter_id`." },
     "name": { "type": "string", "minLength": 1 },
     "steps": { "$ref": "#/$defs/steps" }
   },
@@ -37,7 +37,17 @@
           { "$ref": "#/$defs/debugStop" },
           { "$ref": "#/$defs/delay" },
           { "$ref": "#/$defs/repeat" },
-          { "$ref": "#/$defs/defmtExpect" }
+          { "$ref": "#/$defs/defmtExpect" },
+          { "$ref": "#/$defs/adapterStatus" },
+          { "$ref": "#/$defs/adapterMeasure" },
+          { "$ref": "#/$defs/adapterSelectRange" },
+          { "$ref": "#/$defs/adapterOutput" },
+          { "$ref": "#/$defs/adapterSetValue" },
+          { "$ref": "#/$defs/adapterRamp" },
+          { "$ref": "#/$defs/adapterInjectFault" },
+          { "$ref": "#/$defs/adapterClearFault" },
+          { "$ref": "#/$defs/adapterIntermittent" },
+          { "$ref": "#/$defs/adapterSelfTest" }
         ]
       }
     },
@@ -90,10 +100,12 @@
         }
       ]
     },
-    "device": { "type": "string", "pattern": "^[A-Za-z0-9_.-]+$", "x-since-version": 3, "description": "Name of the configured entry this step drives: a `debuggers`, `com_ports` or `can_buses` entry. The one routing key of format version 3: the configuration knows which section a name belongs to, so the step does not have to spell it. The version 2 keys below stay valid as readable aliases; a step writes one or the other, never both." },
+    "device": { "type": "string", "pattern": "^[A-Za-z0-9_.-]+$", "x-since-version": 3, "description": "Name of the configured entry this step drives: a `debuggers`, `com_ports`, `can_buses` or `adapters` entry. The one routing key of format version 3: the configuration knows which section a name belongs to, so the step does not have to spell it. The version 2 keys below stay valid as readable aliases; a step writes one or the other, never both." },
     "debugger": { "type": "string", "pattern": "^[A-Za-z0-9_.-]+$", "description": "Name of a debuggers.<name> entry. Optional when the project configures exactly one debugger; required when it configures several." },
     "portId": { "type": "string", "pattern": "^[A-Za-z0-9_.-]+$", "description": "Name of a com_ports.<name> entry." },
     "busId": { "type": "string", "pattern": "^[A-Za-z0-9_.-]+$", "description": "Name of a can_buses.<name> entry." },
+    "adapterId": { "type": "string", "pattern": "^[A-Za-z0-9_.-]+$", "description": "Name of an adapters.<name> entry." },
+    "adapterQuantity": { "type": "string", "enum": ["voltage", "current"], "description": "Which quantity the step is about, voltage in volts or current in amperes. One the entry has no `limits` for is refused before the run starts." },
     "participant": { "type": "string", "minLength": 1, "pattern": "^[A-Za-z0-9_.-]+$", "x-since-version": 6, "description": "Name of a configured shares.<participant> view on this CAN bus. Required for steps on a bus configured with shares:." },
     "path": { "type": "string", "minLength": 1, "description": "A file this step reads or writes. A relative path resolves against `workspace_root`, and no permission relaxes containment: a traversal segment, or a path that resolves outside the workspace by any route including a link, is refused before the run starts rather than on a board that is already halted." },
     "symbol": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*$", "description": "The name of a symbol in the flashed image, in the one spelling every symbol tool here accepts. A plan may name only a symbol the bench allows: `debug.allowed_symbols` is the operator's statement about what may be read off this board, and a step naming anything outside it is refused before the run starts unless the configuration sets `debug.allow_all_symbols`." },
@@ -483,13 +495,15 @@
         { "required": ["device"] },
         { "required": ["debugger"] },
         { "required": ["port_id"] },
-        { "required": ["bus_id"] }
+        { "required": ["bus_id"] },
+        { "required": ["adapter_id"] }
       ],
       "properties": {
         "device": { "$ref": "#/$defs/device" },
         "debugger": { "$ref": "#/$defs/debugger" },
         "port_id": { "$ref": "#/$defs/portId" },
         "bus_id": { "$ref": "#/$defs/busId" },
+        "adapter_id": { "$ref": "#/$defs/adapterId", "x-since-version": 9 },
         "action": { "const": "delay" },
         "duration_ms": { "type": "integer", "minimum": 1, "maximum": 600000, "description": "How long to wait, in milliseconds. Capped at ten minutes: a plan that must wait longer than that is waiting for something it should be reading instead, and an unbounded wait is how a bench ends up held by a run nobody is watching." }
       }
@@ -506,6 +520,150 @@
         "count": { "type": "integer", "minimum": 1, "description": "How many times the nested subset runs. Reaching this count is a green exit. At least one of `count` and `duration_s` is required, because a plan may not loop unbounded; with both, the first bound reached ends the loop." },
         "duration_s": { "type": "number", "exclusiveMinimum": 0, "description": "How long the loop keeps starting new iterations, in seconds. Checked between iterations only, so a cycle is never cut in half and the loop always runs at least once; the elapsed time is therefore a floor rather than a deadline. Reaching it is a green exit. At least one of `count` and `duration_s` is required; with both, the first bound reached ends the loop." },
         "steps": { "$ref": "#/$defs/steps" }
+      }
+    },
+    "adapterStatus": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["action"],
+      "x-since-version": 9,
+      "description": "Read a configured SCPI adapter, exactly as the `adapter_status` tool does: its identity and whether its output is on. Like every adapter step it starts the adapter's program if it is not running yet. No step opens or closes that session: it lasts until the run's cleanup, which switches the output off, confirms it and closes the program, whether the plan passed, failed or was stopped.",
+      "anyOf": [{ "required": ["device"] }, { "required": ["adapter_id"] }],
+      "properties": {
+        "device": { "$ref": "#/$defs/device" },
+        "adapter_id": { "$ref": "#/$defs/adapterId" },
+        "action": { "const": "adapter_status" }
+      }
+    },
+    "adapterMeasure": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["action", "quantity"],
+      "x-since-version": 9,
+      "description": "Read the voltage or the current at the adapter's terminal, exactly as the `adapter_measure` tool does. The value is recorded in the run's result; the step makes no claim about it.",
+      "anyOf": [{ "required": ["device"] }, { "required": ["adapter_id"] }],
+      "properties": {
+        "device": { "$ref": "#/$defs/device" },
+        "adapter_id": { "$ref": "#/$defs/adapterId" },
+        "action": { "const": "adapter_measure" },
+        "quantity": { "$ref": "#/$defs/adapterQuantity" }
+      }
+    },
+    "adapterSelectRange": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["action", "range"],
+      "x-since-version": 9,
+      "description": "Select one of the adapter's configured ranges, exactly as the `adapter_select_range` tool does. Requires `permissions.allow_drive` on the adapter, like every adapter step that changes the signal; a plan without the grant is refused before the run starts.",
+      "anyOf": [{ "required": ["device"] }, { "required": ["adapter_id"] }],
+      "properties": {
+        "device": { "$ref": "#/$defs/device" },
+        "adapter_id": { "$ref": "#/$defs/adapterId" },
+        "action": { "const": "adapter_select_range" },
+        "range": { "type": "string", "minLength": 1, "description": "A name from `ranges` in the adapter's entry. Any other name is refused before the run starts." }
+      }
+    },
+    "adapterOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["action", "on"],
+      "x-since-version": 9,
+      "description": "Switch the adapter's output on or off and read the state back, exactly as the `adapter_output` tool does. A state other than the one asked for fails the step. A plan does not have to switch the output off at its end, because the run's cleanup does.",
+      "anyOf": [{ "required": ["device"] }, { "required": ["adapter_id"] }],
+      "properties": {
+        "device": { "$ref": "#/$defs/device" },
+        "adapter_id": { "$ref": "#/$defs/adapterId" },
+        "action": { "const": "adapter_output" },
+        "on": { "type": "boolean", "description": "`true` switches the output on, `false` switches it off. Write the key in quotes, `\"on\": true`: YAML reads a bare `on` as a boolean, and such a plan is refused as invalid YAML." },
+        "release": { "type": "boolean", "default": false, "description": "Only with `on: false`: also end the adapter's session and close its program. A later step on the adapter starts the program again." }
+      }
+    },
+    "adapterSetValue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["action", "quantity", "value"],
+      "x-since-version": 9,
+      "description": "Set the voltage or the current the adapter drives into the board's input, exactly as the `adapter_set_value` tool does. A value outside the entry's `limits` is refused before the run starts.",
+      "anyOf": [{ "required": ["device"] }, { "required": ["adapter_id"] }],
+      "properties": {
+        "device": { "$ref": "#/$defs/device" },
+        "adapter_id": { "$ref": "#/$defs/adapterId" },
+        "action": { "const": "adapter_set_value" },
+        "quantity": { "$ref": "#/$defs/adapterQuantity" },
+        "value": { "type": "number", "description": "The value in volts or amperes. Never rounded." }
+      }
+    },
+    "adapterRamp": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["action", "quantity", "start", "target", "duration_ms"],
+      "x-since-version": 9,
+      "description": "Run the voltage or the current from `start` to `target`, exactly as the `adapter_ramp` tool does. Both ends are held to the entry's `limits` before the run starts. A program may answer at the start or at the end of the ramp, so a plan that needs the ramp finished puts a `delay` after this step.",
+      "anyOf": [{ "required": ["device"] }, { "required": ["adapter_id"] }],
+      "properties": {
+        "device": { "$ref": "#/$defs/device" },
+        "adapter_id": { "$ref": "#/$defs/adapterId" },
+        "action": { "const": "adapter_ramp" },
+        "quantity": { "$ref": "#/$defs/adapterQuantity" },
+        "start": { "type": "number", "description": "The first value, in volts or amperes." },
+        "target": { "type": "number", "description": "The last value, in volts or amperes." },
+        "duration_ms": { "type": "integer", "minimum": 1, "maximum": 600000, "description": "How long the ramp takes, in milliseconds." }
+      }
+    },
+    "adapterInjectFault": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["action", "fault"],
+      "x-since-version": 9,
+      "description": "Simulate one of the adapter's configured faults, a broken wire for example, exactly as the `adapter_inject_fault` tool does. It lasts until an `adapter_clear_fault` step.",
+      "anyOf": [{ "required": ["device"] }, { "required": ["adapter_id"] }],
+      "properties": {
+        "device": { "$ref": "#/$defs/device" },
+        "adapter_id": { "$ref": "#/$defs/adapterId" },
+        "action": { "const": "adapter_inject_fault" },
+        "fault": { "type": "string", "minLength": 1, "description": "A name from `faults` in the adapter's entry. Any other name is refused before the run starts." }
+      }
+    },
+    "adapterClearFault": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["action"],
+      "x-since-version": 9,
+      "description": "End the fault an earlier step started, exactly as the `adapter_clear_fault` tool does.",
+      "anyOf": [{ "required": ["device"] }, { "required": ["adapter_id"] }],
+      "properties": {
+        "device": { "$ref": "#/$defs/device" },
+        "adapter_id": { "$ref": "#/$defs/adapterId" },
+        "action": { "const": "adapter_clear_fault" }
+      }
+    },
+    "adapterIntermittent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["action", "period_ms", "duty", "seed"],
+      "x-since-version": 9,
+      "description": "Let the fault come and go, like a loose contact, exactly as the `adapter_intermittent` tool does. It lasts until an `adapter_clear_fault` step.",
+      "anyOf": [{ "required": ["device"] }, { "required": ["adapter_id"] }],
+      "properties": {
+        "device": { "$ref": "#/$defs/device" },
+        "adapter_id": { "$ref": "#/$defs/adapterId" },
+        "action": { "const": "adapter_intermittent" },
+        "period_ms": { "type": "integer", "minimum": 1, "maximum": 600000, "description": "The length of one period, in milliseconds." },
+        "duty": { "type": "number", "minimum": 0, "maximum": 1, "description": "The share of the period, 0 to 1, as the instrument's documentation defines it." },
+        "seed": { "type": "integer", "minimum": 0, "maximum": 4294967295, "description": "The seed of the pattern. It has no default, so a plan always says which pattern it ran." }
+      }
+    },
+    "adapterSelfTest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["action"],
+      "x-since-version": 9,
+      "description": "Run the instrument's own self-test, exactly as the `adapter_self_test` tool does. Any code other than 0 fails the step.",
+      "anyOf": [{ "required": ["device"] }, { "required": ["adapter_id"] }],
+      "properties": {
+        "device": { "$ref": "#/$defs/device" },
+        "adapter_id": { "$ref": "#/$defs/adapterId" },
+        "action": { "const": "adapter_self_test" }
       }
     }
   }

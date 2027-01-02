@@ -11319,6 +11319,51 @@
       }
     },
     {
+      "module": "tests/test_scpi_adapter_config.py",
+      "tests_before": null,
+      "tests_after": null,
+      "seconds_before": null,
+      "seconds_after": null,
+      "status_before": "absent",
+      "status_after": "absent"
+    },
+    {
+      "module": "tests/test_scpi_adapter_failures.py",
+      "tests_before": null,
+      "tests_after": null,
+      "seconds_before": null,
+      "seconds_after": null,
+      "status_before": "absent",
+      "status_after": "absent"
+    },
+    {
+      "module": "tests/test_scpi_adapter_lifecycle.py",
+      "tests_before": null,
+      "tests_after": null,
+      "seconds_before": null,
+      "seconds_after": null,
+      "status_before": "absent",
+      "status_after": "absent"
+    },
+    {
+      "module": "tests/test_scpi_adapter_surfaces.py",
+      "tests_before": null,
+      "tests_after": null,
+      "seconds_before": null,
+      "seconds_after": null,
+      "status_before": "absent",
+      "status_after": "absent"
+    },
+    {
+      "module": "tests/test_scpi_adapter_tools.py",
+      "tests_before": null,
+      "tests_after": null,
+      "seconds_before": null,
+      "seconds_after": null,
+      "status_before": "absent",
+      "status_after": "absent"
+    },
+    {
       "module": "tests/test_serial_port_identity.py",
       "tests_before": 35,
       "tests_after": 35,
