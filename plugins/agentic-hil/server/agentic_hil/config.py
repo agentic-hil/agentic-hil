@@ -16,6 +16,7 @@ import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from functools import cache
@@ -3078,6 +3079,68 @@ def _windows_replace(source: Path, destination: Path) -> None:
             delay = min(delay * 2, 0.1)
 
 
+_FSYNC_SKIPPED: ContextVar[bool] = ContextVar("fsync_skipped", default=False)
+
+
+@contextmanager
+def without_fsync() -> Iterator[None]:
+    """In this block, `atomic_write_bytes` and `safe_append_text` do not wait for the disk (#1230).
+
+    The path checks, the locks and the atomic rename stay. What is written
+    outlives this process, but a power loss can still take it. So whoever
+    enters this block syncs the files afterwards (`open_for_sync`), or writes
+    something a power loss may take."""
+    token = _FSYNC_SKIPPED.set(True)
+    try:
+        yield
+    finally:
+        _FSYNC_SKIPPED.reset(token)
+
+
+def _fsync(descriptor: int) -> None:
+    if not _FSYNC_SKIPPED.get():
+        os.fsync(descriptor)
+
+
+def open_for_sync(file_path: str | Path) -> int:
+    """Open an existing file for the fsync its writer skipped. The caller closes the descriptor.
+
+    Checked like the append that wrote it, and under none of its locks: the
+    fsync may take seconds, and the next append must not wait for it. Read-only
+    on POSIX, so a file that no longer takes lines fails at the append and not
+    here. Windows flushes only a handle that may write."""
+    path = _validated_absolute_file_path(file_path)
+    refuse_redirected_parent(path)
+    if os.name != "nt":
+        parent_descriptor = _open_directory_fd(path.parent)
+        try:
+            flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+            try:
+                descriptor = os.open(path.name, flags, dir_fd=parent_descriptor)
+            except OSError as error:
+                _raise_unsafe_path_error(error, path)
+                raise
+        finally:
+            os.close(parent_descriptor)
+    else:
+        directory_handles = _windows_hold_directory_chain(path.parent)
+        try:
+            descriptor = _windows_open_regular_file(safe_file_path(path), write=True)
+        finally:
+            _close_windows_handles(directory_handles)
+    try:
+        _validate_open_file(descriptor, path)
+    except BaseException:
+        os.close(descriptor)
+        raise
+    return descriptor
+
+
+def open_directory_for_sync(directory: str | Path) -> int:
+    """Open a directory for the fsync that puts a rename in it on the disk. POSIX only; the caller closes the descriptor."""
+    return _open_directory_fd(Path(directory))
+
+
 def atomic_write_bytes(
     file_path: str | Path,
     data: bytes,
@@ -3120,9 +3183,9 @@ def atomic_write_bytes(
                     descriptor = -1
                     handle.write(data)
                     handle.flush()
-                    os.fsync(handle.fileno())
+                    _fsync(handle.fileno())
                 os.replace(temporary_name, path.name, src_dir_fd=parent_descriptor, dst_dir_fd=parent_descriptor)
-                os.fsync(parent_descriptor)
+                _fsync(parent_descriptor)
             finally:
                 if descriptor >= 0:
                     os.close(descriptor)
@@ -3140,7 +3203,7 @@ def atomic_write_bytes(
                 with os.fdopen(descriptor, "wb") as handle:
                     handle.write(data)
                     handle.flush()
-                    os.fsync(handle.fileno())
+                    _fsync(handle.fileno())
                 _windows_replace(temporary_path, path)
             finally:
                 if temporary_path.exists():
@@ -3190,7 +3253,7 @@ def safe_append_text(file_path: str | Path, text: str, *, encoding: str = "utf-8
 
                 fcntl.flock(descriptor, fcntl.LOCK_EX)
                 _write_all(descriptor, data)
-                os.fsync(descriptor)
+                _fsync(descriptor)
             finally:
                 os.close(descriptor)
             return
@@ -3218,7 +3281,7 @@ def safe_append_text(file_path: str | Path, text: str, *, encoding: str = "utf-8
                     if not os.path.samestat(opened, current):
                         raise ConfigError("unsafe_configured_path", "Append target changed while it was being opened.", {"path": str(path)})
                     _write_all(descriptor, data)
-                    os.fsync(descriptor)
+                    _fsync(descriptor)
                 finally:
                     os.close(descriptor)
                     os.lseek(lock_descriptor, 0, os.SEEK_SET)

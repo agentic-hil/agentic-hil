@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import codecs
 import errno
+import json
 import math
 import os
 import re
@@ -15,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from agentic_hil import bench, defmt
-from agentic_hil.config import ADOPT_HARDWARE_COMMAND, ConfigError, display_path, safe_append_text
+from agentic_hil.config import ADOPT_HARDWARE_COMMAND, ConfigError, display_path, safe_append_text, without_fsync
 from agentic_hil.coordination import (
     CoordinationError,
     DetachedHardwareLease,
@@ -45,7 +46,9 @@ from agentic_hil.report import (
     mark_audit_failure,
     mark_side_effect,
     no_contact_refusal,
+    open_log_for_sync,
     overall_success,
+    plan_step_cost,
     recommit_report_with_status,
     report_write_failed,
     safe_filename,
@@ -788,6 +791,12 @@ def serial_port_busy(
 # ends, so this bounds how late an ended drain is noticed, never how late
 # input is logged.
 RECEIVED_LOG_WAIT_S = 0.05
+# How much log text of one session may be written and not yet synced, in bytes.
+# At this bound a write waits before it sends and the reader waits before it
+# logs, and the drain leaves the port unread once that much input waits for the
+# log. So neither the memory for it nor what a power loss can take grows with a
+# disk that falls behind. A design bound, not a measurement.
+UNSYNCED_LOG_LIMIT_BYTES = 4 * 1024 * 1024
 
 
 # How many records one read of a decoding session hands out. A board in a log
@@ -949,10 +958,27 @@ class ComPortSession:
         # arrival order. Filled under `lock` in the same step that buffers it,
         # emptied by `log_received` under `audit_lock`.
         self.received: list[bytes] = []
+        self.received_bytes = 0
         self.received_ready = threading.Event()
         self.read_failure: JsonObject | None = None
         self.reader: threading.Thread | None = None
         self.audit_broken = False
+        # What is written to the log and not yet known to be on the disk
+        # (#1230). Changed only under `audit_lock`; `log_synced` is a condition
+        # on that lock, so waiting on it lets everybody else at the log.
+        self.log_synced = threading.Condition(self.audit_lock)
+        self.sync_running = False
+        self.unsynced_bytes = 0
+        # Size and time of each write whose entry is among them.
+        self.unsynced_writes: list[tuple[int, str]] = []
+        # Set while the ledger, or on Windows its digest, is among them.
+        self.unsynced_ledger: AgenticHILConfig | None = None
+        # The first sync that failed, and the writes it left unconfirmed.
+        self.sync_error: Exception | None = None
+        self.unconfirmed_writes: JsonObject | None = None
+        # Time spent waiting at `UNSYNCED_LOG_LIMIT_BYTES`, added up over the
+        # writes and the reader.
+        self.log_wait_s = 0.0
         # Set once the handle is closed and the reader joined, so a stop that is
         # retried for the lease alone does not close and log the port again.
         self.handle_closed = False
@@ -971,15 +997,15 @@ class ComPortSession:
         already keeps each line whole; what was missing is which line goes
         first, which is what a reader of the log actually follows.
 
-        The timestamp is taken inside this same section, by `append_jsonl`, so
-        the line order and the timestamps are one order rather than two, and a
-        log read top to bottom says what a log sorted by its own `time` field
-        says.
+        The timestamp is taken inside this same section, so the line order and
+        the timestamps are one order rather than two, and a log read top to
+        bottom says what a log sorted by its own `time` field says.
 
-        Returns exactly what `append_jsonl` returns and raises exactly what it
-        raises: the lock decides when a line is written, never whether, so the
-        audit-failure handling at every call site (quarantine, and the
-        `mark_audit_failure` the caller puts on its result) is untouched.
+        The entry is in its files when this returns, so it outlives this
+        process, but it is not yet on the disk: the fsync runs beside the
+        session and nobody waits for it (#1230). Returns what `append_jsonl`
+        returns and raises what it raises, for the write itself. A sync that
+        fails later is answered by `_sync_log`.
 
         ``config`` marks an agent-initiated hardware effect, whose line is
         mirrored into the trusted canonical ledger as well as the workspace
@@ -988,9 +1014,113 @@ class ComPortSession:
         """
         with self.audit_lock:
             event = {**event, **self.job_fields}
-            if config is None:
-                return append_jsonl(self.log_path, event)
-            return append_jsonl_audited(config, self.log_path, event)
+            event.setdefault("time", utc_now_iso())
+            if config is not None:
+                # Before the append: the ledger is written first, so it can
+                # hold an entry that the workspace log then refused.
+                self.unsynced_ledger = config
+            with without_fsync():
+                if config is None:
+                    audit_error = append_jsonl(self.log_path, event)
+                else:
+                    audit_error = append_jsonl_audited(config, self.log_path, event)
+            if audit_error is not None or self.sync_error is not None:
+                return audit_error
+            self.unsynced_bytes += len(json.dumps(event)) + 1
+            if event.get("direction") == "tx":
+                self.unsynced_writes.append((event["bytes"], event["time"]))
+            if self.sync_running:
+                return None
+            self.sync_running = True
+            # Not a daemon, although the reader that may start it is one: a
+            # process that ends without closing the session still waits for it.
+            sync = threading.Thread(target=self._sync_log, name="com-log-sync", daemon=False)
+            try:
+                sync.start()
+            except RuntimeError:
+                # No thread to be had, as during interpreter shutdown.
+                return self._sync_log()
+            return None
+
+    def _sync_log(self) -> Exception | None:
+        """Sync until everything written is on the disk, or until a sync fails.
+
+        A failed fsync is not repeated. The kernel may have dropped the pages it
+        could not write, and the next fsync would then succeed without them. The
+        session is audit-broken instead: it sends nothing more, and
+        `unconfirmed_writes` names the writes that were already answered."""
+        while True:
+            error = self._sync_written()
+            with self.audit_lock:
+                if error is None and self.unsynced_bytes:
+                    continue
+                self.sync_running = False
+                self.log_synced.notify_all()
+                if error is not None:
+                    if self.unconfirmed_writes is not None:
+                        self.lease.quarantine("com_write_audit_broken", error, audit_broken=True)
+                    else:
+                        self.lease.quarantine("com_reader_audit_broken", error, audit_broken=True)
+                return error
+
+    def _sync_written(self, *, closing: bool = False) -> Exception | None:
+        """Sync what is written by now. The files are opened under `audit_lock` and synced outside it."""
+        descriptors: list[int] = []
+        try:
+            with self.audit_lock:
+                covered_bytes, covered_writes = self.unsynced_bytes, len(self.unsynced_writes)
+                descriptors = open_log_for_sync(self.log_path, self.unsynced_ledger, closing=closing)
+                if closing or os.name != "nt":
+                    self.unsynced_ledger = None
+            for descriptor in descriptors:
+                os.fsync(descriptor)
+        except Exception as error:
+            with self.audit_lock:
+                # In one step: a write that takes the lock next must already be
+                # refused, because nothing would count it as unconfirmed.
+                self.sync_error = error
+                self.audit_broken = True
+                if self.unsynced_writes:
+                    sizes = [size for size, _ in self.unsynced_writes]
+                    self.unconfirmed_writes = {"count": len(sizes), "bytes": sum(sizes), "first_time": self.unsynced_writes[0][1]}
+            return error
+        finally:
+            for descriptor in descriptors:
+                os.close(descriptor)
+        with self.audit_lock:
+            self.unsynced_bytes -= covered_bytes
+            del self.unsynced_writes[:covered_writes]
+            self.log_synced.notify_all()
+        return None
+
+    def finish_log(self) -> Exception | None:
+        """Wait until everything written is on the disk, however long that takes, and return what prevented it."""
+        with self.audit_lock:
+            while self.sync_running:
+                self.log_synced.wait(RECEIVED_LOG_WAIT_S)
+            if self.sync_error is None and (self.unsynced_bytes or self.unsynced_ledger is not None):
+                self._sync_written(closing=True)
+            return self.sync_error
+
+    def wait_for_log(self) -> float:
+        """At the bound on unsynced log text, wait for the disk. Returns the seconds waited.
+
+        A session that is closing does not wait, because its stop has to log
+        the last input and then syncs everything, and neither does one whose
+        sync failed, because nothing would end the wait."""
+        waited_s = 0.0
+        with self.audit_lock:
+            while self.active and self.sync_error is None and self.unsynced_bytes >= UNSYNCED_LOG_LIMIT_BYTES:
+                began = time.monotonic()
+                self.log_synced.wait(RECEIVED_LOG_WAIT_S)
+                slice_s = time.monotonic() - began
+                waited_s += slice_s
+                self.log_wait_s += slice_s
+        return waited_s
+
+    def unconfirmed_fields(self) -> JsonObject:
+        """What an answer says about writes that were answered and may be missing from the log: nothing if there are none."""
+        return {} if self.unconfirmed_writes is None else {"unconfirmed_writes": self.unconfirmed_writes}
 
     def start_reader(self) -> None:
         if self.reader is not None:
@@ -1008,14 +1138,14 @@ class ComPortSession:
         """Log what the drain receives, for as long as it runs (#578).
 
         Reading the port and writing its log used to be one loop, so the port
-        went unread for as long as each log line took, and every line ends in
-        an fsync. On a loaded host that stall is long enough for a board that
-        transmits without pause to fill the port's receive buffer, and what the
-        line delivered then was lost before it reached the session, where
-        `overflow_bytes` could not count it. The drain now runs on a thread of
-        its own that never waits for the log, and this thread writes what it
+        went unread for as long as each log line took. On a loaded host that
+        stall is long enough for a board that transmits without pause to fill
+        the port's receive buffer, and what the line delivered then was lost
+        before it reached the session, where `overflow_bytes` could not count
+        it. The drain now runs on a thread of its own, which the log holds up
+        only at `UNSYNCED_LOG_LIMIT_BYTES`, and this thread writes what it
         received, as one entry per batch: a batch that grows while an entry is
-        written costs one more entry, not one more fsync per read.
+        written costs one more entry, not one more per read.
 
         This thread stays the session's one reader handle. It joins the drain
         and records the last of its input before it returns, so a caller that
@@ -1043,14 +1173,19 @@ class ComPortSession:
     def _drain_loop(self) -> None:
         """Read the port into the session buffer until the session ends.
 
-        Never touches the log, so nothing but the port itself paces it. Each
-        read is buffered and queued for `log_received` in one step under
-        `lock`, which is also where `overflow_bytes` counts what the buffer
-        cap drops: input can leave the buffer through a read or through that
-        cap, and either way it is on the log.
+        Never touches the log, so the port itself paces it, except at the bound:
+        once `UNSYNCED_LOG_LIMIT_BYTES` of input wait for the log, the port is
+        left unread until the log has taken them. Each read is buffered and
+        queued for `log_received` in one step under `lock`, which is also where
+        `overflow_bytes` counts what the buffer cap drops: input can leave the
+        buffer through a read or through that cap, and either way it is on the
+        log.
         """
         try:
             while self.active:
+                if self.received_bytes >= UNSYNCED_LOG_LIMIT_BYTES:
+                    time.sleep(0.01)
+                    continue
                 with self.io_lock:
                     if not self.active:
                         break
@@ -1069,6 +1204,7 @@ class ComPortSession:
                                 self.overflow_bytes += overflow
                                 self.buffer_epoch += 1
                             self.received.append(chunk)
+                            self.received_bytes += len(chunk)
                         self.received_ready.set()
                 if not data:
                     time.sleep(0.01)
@@ -1090,12 +1226,17 @@ class ComPortSession:
         Taken under `audit_lock` from before the queue is emptied until after
         the entry is written, so input already received is on the log ahead of
         any write that takes the lock after it: the write path calls this
-        before it sends. Returns False once the entry could not be written; the
-        session's audit is broken then, and the session stops.
+        before it sends. Input that meets the bound on unsynced log text stays
+        queued until the disk has caught up. Returns False once the entry could
+        not be written; the session's audit is broken then, and the session
+        stops.
         """
         with self.audit_lock:
+            if self.received:
+                self.wait_for_log()
             with self.lock:
                 chunks, self.received = self.received, []
+                self.received_bytes = 0
             if not chunks:
                 return True
             data = b"".join(chunks)
@@ -1364,7 +1505,8 @@ class ComPortService:
 
         try:
             log_path = str(Path(logs_directory(self.config)) / f"com-{timestamp_for_filename()}-{safe_filename(port_id, 'port')}.jsonl")
-            safe_append_text(log_path, "")
+            with without_fsync():
+                safe_append_text(log_path, "")
         except (ConfigError, OSError) as error:
             return audit_unavailable("com_session_start", error)
         try:
@@ -1525,7 +1667,14 @@ class ComPortService:
         # itself: the reader puts received bytes in the session buffer before it
         # reaches its append, so a `com_read` during that window hands out
         # everything that arrived.
+        step = plan_step_cost()
         with session.audit_lock:
+            waited_s = session.wait_for_log()
+            waited: JsonObject = {"log_wait_ms": math.ceil(waited_s * 1000)} if waited_s > 0 else {}
+            # Asked again under the lock: since the check above, and while this
+            # waited, a sync can have failed or the session can have closed.
+            if session.audit_broken or not session.active:
+                return self._active_session(port_id, tool)
             # Input the drain received before this write and the log has not
             # yet recorded goes on the log first: it arrived first (#578).
             if not session.log_received():
@@ -1547,7 +1696,7 @@ class ComPortService:
                 audit_error = session.append_audit({"event": "error", **result}, self.config)
                 # The advice goes to the caller, not into the log entry: the log
                 # records what happened on the line.
-                result.update(remediation_fields("serial_write_failed"))
+                result.update({**waited, **remediation_fields("serial_write_failed")})
                 if audit_error is not None:
                     session.audit_broken = True
                     session.lease.quarantine("com_write_audit_broken", audit_error, audit_broken=True)
@@ -1556,7 +1705,10 @@ class ComPortService:
                     raise
                 return result
             sent_data = data[:sent]
+            sent_at = 0.0 if step is None else step.clock()
             audit_error = session.append_audit({"direction": "tx", "bytes": len(sent_data), "hex": sent_data.hex(), "text": decode_bytes(sent_data, session.port_config.encoding)}, self.config)
+            if step is not None:
+                step.after_send_s = step.clock() - sent_at
         if sent < len(data):
             # Confirmed short, not unknown: every attempt returned normally,
             # nothing raised, and the counts, pyserial's own return values or
@@ -1586,6 +1738,7 @@ class ComPortService:
                 "side_effect_status": "committed",
                 "retry_safe": False,
                 "likely_causes": likely_causes("serial_write_incomplete"),
+                **waited,
                 **remediation_fields("serial_write_incomplete"),
             }
             session.lease.record_cleanup_event("serial_write_incomplete", RuntimeError(result["summary"]))
@@ -1594,7 +1747,7 @@ class ComPortService:
                 session.lease.quarantine("com_write_audit_broken", audit_error, audit_broken=True)
                 return mark_audit_failure(result, audit_error)
             return result
-        result = {"ok": True, "tool": tool, "port_id": port_id, "bytes_written": sent, "data": data_result(sent_data, session.port_config.encoding), "log_path": display_path(self.config, session.log_path), "summary": "Stimulus written to COM port."}
+        result = {"ok": True, "tool": tool, "port_id": port_id, "bytes_written": sent, "data": data_result(sent_data, session.port_config.encoding), "log_path": display_path(self.config, session.log_path), **waited, "summary": "Stimulus written to COM port."}
         if audit_error is not None:
             session.audit_broken = True
             session.lease.quarantine("com_write_audit_broken", audit_error, audit_broken=True)
@@ -2119,7 +2272,7 @@ class ComPortService:
         if session is None or self.coordinator.incident_stands or session.audit_broken or session.lease.state != "active" or not self._session_is_active(session):
             result: JsonObject = {"ok": False, "tool": tool, "port_id": port_id, "error_type": "session_not_active", "summary": "COM port session is not active. Start it with com_session_start first."}
             if session is not None and (self.coordinator.incident_stands or session.audit_broken or session.lease.state != "active"):
-                result.update({"error_type": "resource_quarantined", "summary": "COM port requires cleanup or audit recovery before further actions.", "cleanup_required": True, "quarantined": True, **remediation_fields("resource_quarantined")})
+                result.update({"error_type": "resource_quarantined", "summary": "COM port requires cleanup or audit recovery before further actions.", "cleanup_required": True, "quarantined": True, **session.unconfirmed_fields(), **remediation_fields("resource_quarantined")})
             else:
                 result.update(remediation_fields("session_not_active"))
             if session is not None and session.reader_error:
@@ -2146,6 +2299,9 @@ class ComPortService:
             result["defmt"] = session.defmt.describe()
         if session.reader_error:
             result["reader_error"] = session.reader_error
+        if session.log_wait_s > 0:
+            result["log_wait_ms"] = math.ceil(session.log_wait_s * 1000)
+        result.update(session.unconfirmed_fields())
         return result
 
     def _change_defmt_mode(self, session: ComPortSession, stream: object) -> JsonObject | None:
@@ -2266,6 +2422,10 @@ class ComPortService:
         # After the reader has been joined above, so the stop entry is the last
         # line rather than one racing whatever the reader had left to write.
         audit_error = session.append_audit({"event": "stop", "reason": reason}, self.config)
+        # No stop is answered before the whole log is on the disk, however long
+        # that takes. A sync that fails here is a stop entry that failed.
+        sync_error = session.finish_log()
+        audit_error = sync_error if audit_error is None else audit_error
         if audit_error is not None or session.audit_broken:
             session.audit_broken = True
             session.lease.quarantine("com_audit_broken", audit_error, audit_broken=True)
@@ -2301,6 +2461,7 @@ class ComPortService:
         operator's `recover` signs it while this server runs, and the session
         is dropped; the answer still says the close is unconfirmed and
         quarantined."""
+        failure = {**failure, **session.unconfirmed_fields()}
         if not (session.handle_closed and session.audit_broken and self.coordinator.hand_over_to_incident(session.lease)):
             return self._write_report(failure)
         self.sessions.pop(session.port_id, None)

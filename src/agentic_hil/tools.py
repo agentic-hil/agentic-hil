@@ -1265,6 +1265,11 @@ class AgenticHILToolService:
                         refusal["auto_recovery_attempted"] = True
                     refusal["cleanup_reasons"] = sorted({reason for lease in self.coordinator.leases.values() for reason in lease.cleanup_reasons()})
                     refusal["quarantine_id"] = self.coordinator.quarantine_id
+                    # The session this call was for is not asked any more, so
+                    # what its answered writes lost is said here (#1230).
+                    session = getattr(self.com_ports, "sessions", {}).get(args.get("port_id"))
+                    if session is not None:
+                        refusal.update(session.unconfirmed_fields())
                     refusal.update(remediation_fields("resource_quarantined"))
                     return refusal
             if name in audit_gated_tools():

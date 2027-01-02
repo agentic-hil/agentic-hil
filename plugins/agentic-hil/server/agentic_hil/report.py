@@ -15,6 +15,8 @@ from agentic_hil.config import (
     ConfigError,
     atomic_write_text,
     display_path,
+    open_directory_for_sync,
+    open_for_sync,
     project_state_directory,
     resolve_work_path,
     safe_append_text,
@@ -25,6 +27,7 @@ from agentic_hil.config import (
     safe_read_bytes,
     safe_read_text,
     safe_write_text,
+    without_fsync,
 )
 from agentic_hil.configstate import config_stale, config_status
 from agentic_hil.gdbmi import read_intel_hex_file
@@ -52,6 +55,81 @@ def job_report_context(job_id: str, submitted_by: str, principal: str) -> Iterat
 def with_job_fields(value: JsonObject) -> JsonObject:
     """Runtime claims override payload fields before redaction and audit hashing."""
     return {**value, **(_JOB_FIELDS.get() or {})}
+
+
+class PlanStepCost:
+    """Seconds one plan step's calls spent on the record instead of on the step's work (#1230).
+
+    The reactor owns it, resets it before each step and reads it afterwards.
+    `clock` is the reactor's, so what is measured here adds up with its own times."""
+
+    def __init__(self, clock: Callable[[], float]) -> None:
+        self.clock = clock
+        self.reset()
+
+    def reset(self) -> None:
+        # The audit probe before the step's first call. None until that call
+        # has probed, or has reported without probing.
+        self.probe_s: float | None = None
+        # From the end of a COM send to the end of its `tx` entry.
+        self.after_send_s = 0.0
+        # The last report the step wrote.
+        self.report_s = 0.0
+
+
+_PLAN_STEP: ContextVar[PlanStepCost | None] = ContextVar("plan_step_cost", default=None)
+
+
+@contextmanager
+def plan_steps(cost: PlanStepCost) -> Iterator[None]:
+    """Mark that this thread is running a plan's steps, and where their calls note what they cost."""
+    token = _PLAN_STEP.set(cost)
+    try:
+        yield
+    finally:
+        _PLAN_STEP.reset(token)
+
+
+def plan_step_cost() -> PlanStepCost | None:
+    return _PLAN_STEP.get()
+
+
+@contextmanager
+def plan_step_record() -> Iterator[PlanStepCost | None]:
+    """Write something that no plan step may wait on the disk for.
+
+    While a plan's steps run, what is written in this block skips its fsync. The
+    audit probe, the report of each call and the run's progress are written
+    here: each is replaced by the next one, and the run's final report and
+    terminal record come after the last step and are synced. Outside a plan's
+    steps the block changes nothing."""
+    step = _PLAN_STEP.get()
+    if step is None:
+        yield None
+        return
+    with without_fsync():
+        yield step
+
+
+@contextmanager
+def _audit_probe() -> Iterator[None]:
+    with plan_step_record() as step:
+        started = 0.0 if step is None else step.clock()
+        yield
+        if step is not None and step.probe_s is None:
+            step.probe_s = step.clock() - started
+
+
+@contextmanager
+def _call_report() -> Iterator[None]:
+    with plan_step_record() as step:
+        started = 0.0 if step is None else step.clock()
+        yield
+        if step is not None:
+            step.report_s = step.clock() - started
+            if step.probe_s is None:
+                # This was the first call, and it ran without a probe.
+                step.probe_s = 0.0
 
 
 def utc_now_iso() -> str:
@@ -111,6 +189,29 @@ def _canonical_sidecar_path(canonical_path: Path) -> Path:
 
 def _canonical_lock_path(config: AgenticHILConfig, canonical_path: Path) -> str:
     return str(audit_logs_directory(config) / (canonical_path.name + ".lock"))
+
+
+def open_log_for_sync(log_path: str, config: AgenticHILConfig | None, *, closing: bool) -> list[int]:
+    """Open what `append_jsonl` wrote without fsync, in the order to sync it. The caller closes every descriptor.
+
+    With `config` the canonical copy comes first, as it is written first. Its
+    digest is left out on Windows until the log is `closing`: every append
+    replaces it, and Windows refuses a rename onto a file that is open."""
+    descriptors: list[int] = []
+    try:
+        if config is not None:
+            canonical = canonical_audit_log_path(config, log_path)
+            descriptors.append(open_for_sync(canonical))
+            if closing or os.name != "nt":
+                descriptors.append(open_for_sync(_canonical_sidecar_path(canonical)))
+            if os.name != "nt":
+                descriptors.append(open_directory_for_sync(canonical.parent))
+        descriptors.append(open_for_sync(log_path))
+    except BaseException:
+        for descriptor in descriptors:
+            os.close(descriptor)
+        raise
+    return descriptors
 
 
 def _read_canonical_sidecar(canonical_path: Path) -> JsonObject:
@@ -426,6 +527,7 @@ def redact_probe_rs_report(config: AgenticHILConfig, report: JsonObject) -> Json
     return redact_values(report, secrets)
 
 
+@_call_report()
 def write_report(config: AgenticHILConfig, report: JsonObject) -> JsonObject:
     # A supply serial never reaches a report on disk, whichever field of the run
     # carried it: every copy written below is made from this masked one.
@@ -991,6 +1093,7 @@ def classify_failure_report(config: AgenticHILConfig, likely_causes: Callable[[s
     return attach_canonical_audit_evidence(config, result)
 
 
+@_audit_probe()
 def ensure_audit_ready(config: AgenticHILConfig) -> None:
     for directory in (reports_directory(config), logs_directory(config)):
         probe = Path(directory) / f".audit-probe-{os.getpid()}"

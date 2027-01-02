@@ -63,7 +63,7 @@ from agentic_hil.knowledge import PLAN_FEATURE_VERSION_KEY as PLAN_FEATURE_VERSI
 from agentic_hil.knowledge import TEST_CONFIG_SCHEMA_RESOURCE as TEST_CONFIG_SCHEMA_RESOURCE
 from agentic_hil.power_supply import supply_secrets
 from agentic_hil.redact import redact_stream_text, redact_values
-from agentic_hil.report import audit_errors, dump_preview, overall_success
+from agentic_hil.report import PlanStepCost, audit_errors, dump_preview, overall_success, plan_steps
 from agentic_hil.tools import (
     AgenticHILToolService,
     configured_opens_debug_sessions,
@@ -197,6 +197,10 @@ DELAY_MAX_MS = 600_000
 # answered. The total is unchanged, because the slices are counted against the
 # step's own deadline rather than added up.
 DELAY_STOP_POLL_MS = 250
+# How late a step may start before its record says so, in milliseconds. Above
+# what the work between two steps takes on a host that keeps up, and well below
+# the windows boards are usually given to answer in (#1230).
+LATE_START_BOUND_MS = 100
 # What a run that was asked to end reports as. Its own name, because a stop is
 # neither a pass nor a failure of the firmware: borrowing an existing error type
 # would send a reader looking for a board that misbehaved, and reporting success
@@ -3642,6 +3646,11 @@ class TestReactor:
         # its subset. Rebuilt at the top level rather than added to, so a block's
         # iteration cannot outlive the block.
         self._progress: JsonObject = {}
+        # What the running step's calls spent on the record, and when the step
+        # after the last one was due: the moment that one's work was done. None
+        # before the plan's first step (#1230).
+        self._step_cost = PlanStepCost(lambda: time.monotonic())
+        self._step_due: float | None = None
         # Services built for a probe other than the base service's bound one are
         # owned here and closed by close(); the base service is the caller's.
         self._owned_services: list[AgenticHILToolService] = []
@@ -3774,6 +3783,8 @@ class TestReactor:
             # `finally` so a step that failed, raised or was stopped is timed
             # like one that passed: how long the failing step took is the row a
             # reader looks at first.
+            due = self._step_due
+            self._step_cost.reset()
             started = time.monotonic()
             try:
                 if step.action == REPEAT_ACTION:
@@ -3794,7 +3805,7 @@ class TestReactor:
                     # ask before.
                     return StepOutcome(index, None)
             finally:
-                record["elapsed_ms"] = int(round((time.monotonic() - started) * 1000))
+                self._time_step(step, record, started, due)
             if self._readbacks is not None:
                 if step.action == "dump_memory":
                     preview = dump_preview(record["result"], self.config.work_dir)
@@ -3803,6 +3814,33 @@ class TestReactor:
                 elif step.action == "uart_expect" and self._uart_match is not None:
                     self._readbacks[position] = self._uart_match
         return None
+
+    def _time_step(self, step: TestStep, record: JsonObject, started: float, due: float | None) -> None:
+        """Write a finished step's duration and, past the bound, how late it started; then set when the next is due.
+
+        A step is due when the work of the one before it is done. What that step
+        still spent after its work is the host's time and not the plan's: the
+        `tx` entry after a send, the last report, a wait that ran over. So is
+        the audit probe before this step's own first call. Without this, a board
+        that answered in time during such a pause looks like one that did not
+        (#1230)."""
+        ended = time.monotonic()
+        record["elapsed_ms"] = int(round((ended - started) * 1000))
+        cost = self._step_cost
+        # A block calls nothing itself: the costs still noted here, and the time
+        # the next step is due, are those of the last step inside it.
+        block = step.action == REPEAT_ACTION
+        if due is not None:
+            probe_s = 0.0 if block else cost.probe_s or 0.0
+            late_ms = int(round((started - due + probe_s) * 1000))
+            if late_ms > LATE_START_BOUND_MS:
+                record["late_start_ms"] = late_ms
+        if block:
+            return
+        overrun_s = 0.0
+        if step.action == "delay":
+            overrun_s = max(0.0, ended - started - int(step.arguments["duration_ms"]) / 1000.0)
+        self._step_due = ended - cost.after_send_s - cost.report_s - overrun_s
 
     def _advance(self, index: int, step: TestStep, *, top_level: bool) -> None:
         """Say which step is about to run, for whoever is watching this run."""
@@ -3981,8 +4019,10 @@ class TestReactor:
         completed: list[JsonObject] = []
         aborted: StepOutcome | None = None
         primary_error: BaseException | None = None
+        self._step_due = None
         try:
-            aborted = self.execute_steps(test_config.steps, completed, top_level=True)
+            with plan_steps(self._step_cost):
+                aborted = self.execute_steps(test_config.steps, completed, top_level=True)
         except BaseException as error:
             primary_error = error
         finally:
