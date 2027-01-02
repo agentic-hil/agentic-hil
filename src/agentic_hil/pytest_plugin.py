@@ -144,8 +144,8 @@ def agentic_hil(_agentic_hil_service: AgenticHILToolService) -> Iterator[Agentic
     """A ready AgenticHILToolService; call tools by name exactly like an MCP agent would.
 
     The service (config, debugger backend) is shared across the session, but
-    Debug, COM, and CAN sessions opened during a test are stopped afterwards so
-    state cannot leak between tests.
+    Debug, COM, CAN and SCPI adapter sessions opened during a test are stopped
+    afterwards so state cannot leak between tests.
     """
     try:
         yield _agentic_hil_service
@@ -160,6 +160,17 @@ def agentic_hil(_agentic_hil_service: AgenticHILToolService) -> Iterator[Agentic
             except BaseException as error:
                 errors.append(f"debug: {type(error).__name__}: {error}")
                 if isinstance(error, (KeyboardInterrupt, SystemExit)):
+                    interrupt = error
+        # Through the tool, so an output that is not confirmed off fails the test and
+        # the incident is settled as after any other call.
+        for adapter_id in list(_agentic_hil_service.adapters.sessions):
+            try:
+                ended = _agentic_hil_service.call("adapter_output", {"adapter_id": adapter_id, "on": False, "release": True})
+                if not overall_success(ended):
+                    errors.append(f"adapter {adapter_id}: {ended.get('summary', ended.get('error_type'))}")
+            except BaseException as error:
+                errors.append(f"adapter {adapter_id}: {type(error).__name__}: {error}")
+                if interrupt is None and isinstance(error, (KeyboardInterrupt, SystemExit)):
                     interrupt = error
         for name, resource in [("COM", _agentic_hil_service.com_ports), ("CAN", _agentic_hil_service.can_buses)]:
             try:

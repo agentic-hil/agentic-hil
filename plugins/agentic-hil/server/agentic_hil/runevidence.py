@@ -144,12 +144,12 @@ LOCK_KEY_FIELDS = frozenset({"declared_devices", "lock_key", "lock_keys", "resou
 # The design's device grouping, keyed by the reactor's own device kinds so the
 # two cannot drift: a kind added to the reactor and not named here is left out
 # of the summary rather than guessed into the wrong group.
-DEVICE_GROUPS: dict[str, str] = {"debugger": "debuggers", "uart": "com_ports", "can": "can_buses"}
+DEVICE_GROUPS: dict[str, str] = {"debugger": "debuggers", "uart": "com_ports", "can": "can_buses", "adapter": "adapters"}
 
-# The same three groups as a person reads them. Spelled out rather than derived
+# The same groups as a person reads them. Spelled out rather than derived
 # from the key, because "Can buses" is what deriving it produces and this table
 # is the one a reviewer meets first.
-DEVICE_LABELS: dict[str, str] = {"debuggers": "Debuggers", "com_ports": "COM ports", "can_buses": "CAN buses"}
+DEVICE_LABELS: dict[str, str] = {"debuggers": "Debuggers", "com_ports": "COM ports", "can_buses": "CAN buses", "adapters": "SCPI adapters"}
 
 # An absolute path inside a sentence. Three shapes: a Windows drive path, a UNC
 # path, and a POSIX path of at least two segments. The last one is deliberately

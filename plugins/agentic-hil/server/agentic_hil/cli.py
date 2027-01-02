@@ -127,6 +127,7 @@ from agentic_hil.report import (
 )
 from agentic_hil.runevidence import write_run_evidence
 from agentic_hil.runlifecycle import request_run_stop, run_status
+from agentic_hil.scpi_adapter import ADAPTER_TOOLS
 from agentic_hil.stdio import run_stdio_server
 from agentic_hil.test_reactor import (
     DEFAULT_TEST_CONFIG_PATH,
@@ -465,6 +466,26 @@ def require_an_incident_id_unless_retiring(parser: argparse.ArgumentParser, pars
         parser.error("the following arguments are required: --quarantine-id")
 
 
+def read_adapter_calls(parser: argparse.ArgumentParser, parsed: argparse.Namespace) -> None:
+    """Read each `--call` of `agentic-hil adapter` before anything is loaded: one
+    of the adapter tools and a JSON object with its arguments. All of them name
+    one adapter, because one session serves them all."""
+    calls: list[tuple[str, JsonObject]] = []
+    for tool, text in parsed.call:
+        if tool not in ADAPTER_TOOLS:
+            parser.error(f"argument --call: '{tool}' is not an adapter tool (choose from {', '.join(ADAPTER_TOOLS)})")
+        try:
+            arguments = json.loads(text)
+        except ValueError as error:
+            parser.error(f"argument --call: the arguments of {tool} are not JSON: {error}")
+        if not isinstance(arguments, dict) or not isinstance(arguments.get("adapter_id"), str):
+            parser.error(f"argument --call: {tool} takes a JSON object that names its adapter as `adapter_id`")
+        calls.append((tool, arguments))
+    if len({arguments["adapter_id"] for _, arguments in calls}) > 1:
+        parser.error("argument --call: every call has to name the same `adapter_id`, because one session serves them all")
+    parsed.call = calls
+
+
 # A bench user's name: a letter or digit, then up to 63 letters, digits, '.', '_', '@' or '-' (#1058).
 _BENCH_USER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@-]{0,63}")
 
@@ -599,6 +620,20 @@ def build_parser() -> argparse.ArgumentParser:
     com_stdio_parser.add_argument("--max-read-bytes", type=int, default=None)
     com_stdio_parser.add_argument("--read-wait-timeout-s", type=float, default=0.05)
     com_stdio_parser.add_argument("--eof-idle-timeout-s", type=float, default=0.5)
+
+    adapter_parser = subparsers.add_parser(
+        "adapter",
+        help="drive a configured SCPI adapter: make the given adapter_* calls one after another in one session, stop at the first that fails, and always end with the output switched off",
+        check_parsed=read_adapter_calls,
+    )
+    adapter_parser.add_argument(
+        "--call",
+        nargs=2,
+        action="append",
+        required=True,
+        metavar=("TOOL", "JSON"),
+        help="an adapter tool and its arguments as a JSON object, exactly as over MCP; repeat it for a sequence, which has to stay on one adapter_id",
+    )
 
     reactor_parser = subparsers.add_parser("test-reactor", help="run a validated hardware test sequence")
     reactor_parser.add_argument("--test-config", default=DEFAULT_TEST_CONFIG_PATH)
@@ -753,6 +788,8 @@ def dispatch(args: argparse.Namespace) -> JsonObject | int | remote.WaitResult |
     if args.command == "com-stdio":
         config = load_cli_authoritative_config(args.config)
         return run_com_stdio(config, args.port, max_read_bytes=args.max_read_bytes, read_wait_timeout_s=args.read_wait_timeout_s, eof_idle_timeout_s=args.eof_idle_timeout_s)
+    if args.command == "adapter":
+        return run_adapter_calls(args.call)
     if args.command == "test-reactor":
         if args.detach:
             if args.junit_xml is not None:
@@ -4289,6 +4326,38 @@ def debugger_probes() -> JsonObject:
     if quarantine_id is not None:
         aggregate["quarantine_id"] = quarantine_id
     return aggregate
+
+
+def run_adapter_calls(calls: list[tuple[str, JsonObject]]) -> JsonObject:
+    """Make the calls in order on one adapter session, up to the first that fails, and end the session whatever
+    became of them.
+    """
+    adapter_id = calls[0][1]["adapter_id"]
+    service = AgenticHILToolService(load_cli_authoritative_config(None), frontend="operator-cli")
+    results: list[JsonObject] = []
+    try:
+        try:
+            for tool, arguments in calls:
+                results.append(service.call(tool, arguments))
+                if not overall_success(results[-1]):
+                    break
+        finally:
+            ending = service.call("adapter_output", {"adapter_id": adapter_id, "on": False, "release": True})
+    finally:
+        service.close()
+    called, ended = overall_success(results[-1]), overall_success(ending)
+    if called:
+        summary = f"Made {len(results)} call(s) on adapter '{adapter_id}'."
+    else:
+        summary = f"Call {len(results)} of {len(calls)} on adapter '{adapter_id}', `{calls[len(results) - 1][0]}`, failed, and no later call was made."
+    return {
+        "ok": called and ended,
+        "tool": "adapter_calls",
+        "adapter_id": adapter_id,
+        "summary": f"{summary} {'The session was ended.' if ended else 'Ending the session failed; read `ending`.'}",
+        "results": results,
+        "ending": ending,
+    }
 
 
 def load_cli_authoritative_config(config_path: str | None = None) -> AgenticHILConfig:

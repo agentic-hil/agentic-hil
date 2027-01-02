@@ -79,6 +79,7 @@ from test_mcp_result_text import assert_table
 from agentic_hil import humanize
 from agentic_hil.backends import common, esptool, gdbdebug, openocd, pyocd, stlink
 from agentic_hil.config import DEBUGGER_TYPES, load_config
+from agentic_hil.contracts import MCP_TOOL_NAMES
 from agentic_hil.knowledge import (
     ERROR_CATALOGUE,
     ERROR_URI_PREFIX,
@@ -115,9 +116,37 @@ PROBE_RS_ERRORS = frozenset({
     "timeout",
     "verify_failed",
 })
+SCPI_ADAPTER_SCOPE = "adapter"
+SCPI_ADAPTER_SOURCE = "scpi_adapter"
+# The types the SCPI adapters (#1229) add. Every one is written in their module and nowhere else.
+SCPI_ADAPTER_ERRORS = frozenset({
+    "adapter_identity_mismatch",
+    "adapter_instrument_error",
+    "adapter_limit_exceeded",
+    "adapter_no_measurement",
+    "adapter_output_on",
+    "adapter_output_unconfirmed",
+    "adapter_process_exited",
+    "adapter_reply_malformed",
+    "adapter_reply_oversized",
+    "adapter_self_test_failed",
+    "adapter_start_failed",
+    "adapter_stderr_output",
+    "adapter_timeout",
+    "adapter_value_not_set",
+})
+SCPI_ADAPTER_KEYS = SCPI_ADAPTER_ERRORS | {f"not_supported:{SCPI_ADAPTER_SCOPE}"}
+# What that module may compute a type from: the fault it caught, and the failed
+# result it passes on. Both carry a type written as a literal in the same module.
+SCPI_ADAPTER_COMPUTED = frozenset({"fault.error_type", "failed['error_type']"})
 
 # ---------------------------------------------------------------------------
 # Reading the package.
+
+
+def scpi_adapters_registered() -> bool:
+    """Whether the package has the adapter tools. Until then their module writes no type and has no entry."""
+    return "adapter_status" in MCP_TOOL_NAMES
 
 
 def module_names() -> tuple[str, ...]:
@@ -876,8 +905,18 @@ def pin_problems(inventory: Inventory) -> list[str]:
     unexpected_pairs = sorted(probe_rs_pairs - expected_probe_rs_pairs - shared_probe_rs_pairs, key=str)
     if missing_pairs or unexpected_pairs:
         problems.append(f"probe-rs producer scopes differ (missing: {missing_pairs}, unexpected: {unexpected_pairs})")
+    # The SCPI adapters are held the same way: their own types and their scoped
+    # refusal by name, and none of their producers in the two counts below.
+    scpi_adapter_pairs = {
+        pair for pair, sites in inventory.pairs.items()
+        if any(module == SCPI_ADAPTER_SOURCE for module, _function, _line in sites)
+    }
+    expected_adapter_pairs = {(error, None) for error in SCPI_ADAPTER_ERRORS} | {("not_supported", SCPI_ADAPTER_SCOPE)}
+    missing_adapter_pairs = sorted(expected_adapter_pairs - scpi_adapter_pairs, key=str) if scpi_adapters_registered() else []
+    if missing_adapter_pairs:
+        problems.append(f"the SCPI adapters do not write {missing_adapter_pairs}")
 
-    producers = {site for site in inventory.producers if site[1] != PROBE_RS_SOURCE}
+    producers = {site for site in inventory.producers if site[1] not in (PROBE_RS_SOURCE, SCPI_ADAPTER_SOURCE)}
     types = {error for error, _module, _function in producers}
     if len(types) != COLLECTED_TYPE_COUNT:
         problems.append(f"the scan collected {len(types)} types, and {COLLECTED_TYPE_COUNT} are pinned")
@@ -1320,7 +1359,10 @@ def test_each_exclusion_is_true(pair: Pair, reference: AgenticHILToolService, tm
 def test_every_computed_type_is_pinned_with_what_it_carries() -> None:
     # A fresh scan, and the two differences sorted, so the refusal names the
     # same sites in the same order whatever the hash seed of the run.
-    computed = scan().dynamic
+    computed = {
+        site for site in scan().dynamic
+        if not (site[0] == SCPI_ADAPTER_SOURCE and site[2] in SCPI_ADAPTER_COMPUTED)
+    }
     missing = sorted(set(PINNED_DYNAMIC) - computed)
     unpinned = sorted(computed - set(PINNED_DYNAMIC))
     if missing or unpinned:
@@ -2014,6 +2056,9 @@ def test_catalogue_matches_recorded_keys_order_and_unformatted_remedies() -> Non
     # During test authoring, compare the pre-backend catalogue exactly. Once
     # the backend is registered, all of its recorded rows are required too.
     probe_rs_registered = PROBE_RS_SCOPE in DEBUGGER_TYPES
+    # The rows of the SCPI adapters (#1229) are recorded the same way.
+    assert {row["key"] for row in rows} >= SCPI_ADAPTER_KEYS
+    adapters_registered = scpi_adapters_registered()
     expected = [
         (
             row["key"],
@@ -2025,7 +2070,8 @@ def test_catalogue_matches_recorded_keys_order_and_unformatted_remedies() -> Non
             ),
         )
         for row in rows
-        if probe_rs_registered or row["key"] not in new_keys
+        if (probe_rs_registered or row["key"] not in new_keys)
+        and (adapters_registered or row["key"] not in SCPI_ADAPTER_KEYS)
     ]
 
     problems = catalogue_problems(expected, ERROR_CATALOGUE)

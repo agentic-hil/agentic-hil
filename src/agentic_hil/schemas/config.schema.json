@@ -12,7 +12,7 @@
       "version": true, "workspace_root": true, "state_root": true,
       "permissions": true, "provenance": true, "target": true,
       "debuggers": true, "debug": true, "artifacts": true,
-      "com_ports": true, "can_buses": true, "power_supplies": true,
+      "com_ports": true, "can_buses": true, "power_supplies": true, "adapters": true,
       "validation": true, "reports": true, "logs": true, "recovery": true
     }
   },
@@ -87,6 +87,45 @@
         }
       },
       "default": {}
+    },
+    "adapter_permissions": {
+      "type": "object",
+      "description": "What this SCPI adapter may do beyond reading it. Scoped to this adapter alone. No generated configuration writes an adapter, so only the owner of this file grants it.",
+      "additionalProperties": false,
+      "properties": {
+        "allow_drive": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether a call may change what the signal source puts out: its range, output, values, ramps and faults, and its self-test. Reading it needs no grant."
+        }
+      },
+      "default": {}
+    },
+    "adapter_limit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "min",
+        "max"
+      ],
+      "properties": {
+        "min": {
+          "type": "number",
+          "description": "The lowest value a call may ask for. It may be negative and has to lie below max."
+        },
+        "max": {
+          "type": "number",
+          "description": "The highest value a call may ask for."
+        }
+      }
+    },
+    "adapter_names": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.+-]{0,31}$"
+      },
+      "default": []
     }
   },
   "required": [
@@ -841,6 +880,126 @@
           },
           "permissions": {
             "$ref": "#/$defs/power_supply_permissions"
+          }
+        }
+      },
+      "default": {}
+    },
+    "adapters": {
+      "type": "object",
+      "description": "Named SCPI adapters: signal sources that stimulate an input of the board under test, each driven through a local program that speaks SCPI on stdin and stdout. Read from version 2 on. The program, the identity, the limits, the listed names and the grant belong to the owner of this file: they are written here by hand, and a running server adopts a change only when it restarts.",
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9_.-]+$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "executable",
+          "resource_id",
+          "identity",
+          "limits"
+        ],
+        "properties": {
+          "executable": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The program to start, as an absolute path to a regular file outside the workspace. It is started on first use, and nothing from a tool call reaches its command line."
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": [],
+            "description": "The fixed arguments the program is started with, used unchanged."
+          },
+          "resource_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The name this instrument is locked under. It has to be unique in this file. It is printed wherever locks are, so it may not contain the serial number."
+          },
+          "identity": {
+            "type": "object",
+            "description": "What the instrument has to answer to *IDN?. Another unit is refused before any other command.",
+            "additionalProperties": false,
+            "required": [
+              "manufacturer",
+              "model",
+              "serial_number"
+            ],
+            "properties": {
+              "manufacturer": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The first field of the *IDN? answer."
+              },
+              "model": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The second field of the *IDN? answer."
+              },
+              "serial_number": {
+                "type": "string",
+                "minLength": 4,
+                "description": "The third field of the *IDN? answer, at least four characters. It is masked in every output."
+              }
+            }
+          },
+          "limits": {
+            "type": "object",
+            "description": "The owner's range for each quantity this adapter may use. A quantity without limits is not available, and a value outside them is refused before anything is sent.",
+            "additionalProperties": false,
+            "minProperties": 1,
+            "properties": {
+              "voltage": {
+                "$ref": "#/$defs/adapter_limit",
+                "description": "The range for the voltage, in volts."
+              },
+              "current": {
+                "$ref": "#/$defs/adapter_limit",
+                "description": "The range for the current, in amperes."
+              }
+            }
+          },
+          "ranges": {
+            "$ref": "#/$defs/adapter_names",
+            "description": "The range names a call may select, as the instrument knows them."
+          },
+          "faults": {
+            "$ref": "#/$defs/adapter_names",
+            "description": "The fault names a call may inject, as the instrument knows them. Without one, the fault tools are not supported."
+          },
+          "permissions": {
+            "$ref": "#/$defs/adapter_permissions"
+          },
+          "start_timeout_s": {
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 60,
+            "default": 10,
+            "description": "How long the program may take to answer its first query after the start, in seconds."
+          },
+          "reply_timeout_s": {
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 60,
+            "default": 5,
+            "description": "How long the program may take to answer a later query, in seconds. After a ramp its duration is added."
+          },
+          "shutdown_timeout_s": {
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 30,
+            "default": 5,
+            "description": "How long the program may take to exit once its stdin is closed, in seconds. Then it is killed."
+          },
+          "self_test_timeout_s": {
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 600,
+            "default": 30,
+            "description": "How long the program may take to answer `*TST?`, in seconds."
           }
         }
       },

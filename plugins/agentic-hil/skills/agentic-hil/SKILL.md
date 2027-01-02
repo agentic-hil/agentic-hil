@@ -30,6 +30,7 @@ directly.
 | Serial console, boot log, UART traffic | `com_ports_list`, `com_session_start`, `com_read`, `com_write`, `com_session_stop` |
 | CAN frames | `can_buses_list`, `can_read`, `can_send`, `can_session_start`, `can_session_stop` |
 | Bench power supply: read, set, switch, or power-cycle a board | `power_supply_status`, `power_supply_set`, `power_supply_output`, `power_supply_cycle` |
+| Signal source on an input of the board (SCPI adapter): set or ramp a voltage or current, simulate a broken wire, measure | `adapter_status`, `adapter_select_range`, `adapter_set_value`, `adapter_ramp`, `adapter_inject_fault`, `adapter_intermittent`, `adapter_clear_fault`, `adapter_measure`, `adapter_self_test`, `adapter_output` |
 | Hand a build artifact to the target workflow | `artifact_upload` |
 | What happened in the last run, why did it fail | `get_last_report`, `classify_last_error` |
 | A sequence of hardware calls that belong to one run | `bench_run_start`, `bench_run_stop`, `bench_run_status` |
@@ -40,11 +41,17 @@ directly.
 | Update Agentic HIL itself to the newest release | If the Claude Code plugin started this server, ask the operator to update the plugin itself. Otherwise, use `server_upgrade`. |
 
 Declare a multi-step sequence before its first call: `bench_run_start` with
-`devices: [{"kind": "debugger"|"uart"|"can"|"power_supply", "id": "<config entry>"}]`
+`devices: [{"kind": "debugger"|"uart"|"can"|"power_supply"|"adapter", "id": "<config entry>"}]`
 holds those devices until `bench_run_stop`. Without it each call holds its
 device only for its own duration, and between flash and read the board is free
 for anything else on the machine. Inside a run only the declared devices may be
 touched.
+
+With an SCPI adapter, select the range, then set the value, then switch the output on.
+It keeps driving the board between calls, and stays locked. When you
+are done with it, call `adapter_output` with `on: false` and `release: true`, or end
+the run. If the result does not say `output_off_confirmed: true`, tell the operator
+to check the instrument before anybody touches the wiring.
 
 Do not substitute `openocd`, `pyocd`, `esptool`, `picotool`, `probe-rs`, `st-flash`, `st-util`, `JLinkExe`,
 `gdb`, `screen`, `minicom`, `picocom`, `cansend`, or `candump` for these tools, and do

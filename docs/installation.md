@@ -317,6 +317,7 @@ agentic-hil mcp-config --output .mcp.json
 agentic-hil mcp-stdio
 agentic-hil test-reactor --test-config .agentic-hil/testconfig.yaml
 agentic-hil com-stdio --port dut_uart
+agentic-hil adapter --call adapter_status '{"adapter_id": "source"}'
 agentic-hil schema --output agentic-hil-config.schema.json
 agentic-hil test-schema --output testconfig.schema.json
 agentic-hil skill-install --agent opencode

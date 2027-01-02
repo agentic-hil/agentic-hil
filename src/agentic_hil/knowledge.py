@@ -69,7 +69,7 @@ TEST_CONFIG_SCHEMA_RESOURCE = "schemas/testconfig.schema.json"
 # The schema records the first version that supports each step or field.
 PLAN_FEATURE_VERSION_KEY = "x-since-version"
 # Keep the generic routing key and the version 2 aliases in sync with the reactor.
-PLAN_ROUTE_KEYS: tuple[str, ...] = ("device", "debugger", "port_id", "bus_id")
+PLAN_ROUTE_KEYS: tuple[str, ...] = ("device", "debugger", "port_id", "bus_id", "adapter_id")
 
 # Regeneration rewrites the config. Grant and revoke change only the named keys.
 CONFIG_REOPEN_COMMAND = "agentic-hil init --force"
@@ -830,6 +830,14 @@ QUARANTINE_REASON_GUIDES: dict[str, QuarantineReasonGuide] = {
         physical_check="Switch the output off on the supply itself, bring the set point within the limit by hand, then sign.",
     ),
     "power_supply_report_audit_broken": _audit_guide("A power supply call completed but its report could not be persisted."),
+    # -- SCPI adapters (#1229) ---------------------------------------------------
+    "adapter_output_unconfirmed": QuarantineReasonGuide(
+        attempted="A session with an SCPI adapter that may be driven ended, and the instrument did not confirm that its output is off.",
+        confirmed="`OUTP OFF` was sent unless the program was gone or another unit had answered, and the program has ended.",
+        unknown="Whether the output is still on, and with it whether the last voltage, current or fault still reaches the board.",
+        physical_check="Look at the instrument itself and switch its output off there, confirm the board no longer sees the signal, then sign.",
+    ),
+    "adapter_report_audit_broken": _audit_guide("An SCPI adapter call completed but its report could not be persisted."),
     # -- CAN buses --------------------------------------------------------------
     "can_open_interrupted": QuarantineReasonGuide(
         attempted="can_session_start was interrupted while opening the adapter.",
@@ -1470,6 +1478,9 @@ CONFIG_KEY_RULES: tuple[ConfigKeyRule, ...] = (
     # above names its fields: `project_config_set` refuses an agent those keys on
     # that entry and adoption carries nothing into it (`power_supply_ports`).
     ConfigKeyRule("power_supplies", named=True, under_permissions=True, right=CONFIG_PERMISSIONS_RIGHT),
+    # An SCPI adapter's one grant, for the same reason: its program, arguments,
+    # identity, limits and listed names are the owner's.
+    ConfigKeyRule("adapters", named=True, under_permissions=True, right=CONFIG_PERMISSIONS_RIGHT),
     # And the two grants the schema puts directly on a fixed section instead of
     # inside a `permissions` block. A generation writes both true like every
     # other permission, so leaving them out of the key model left two things a
@@ -1482,7 +1493,7 @@ CONFIG_KEY_RULES: tuple[ConfigKeyRule, ...] = (
 )
 
 # Sections whose entries are named by the operator and may be added.
-CONFIG_NAMED_SECTIONS = ("debuggers", "com_ports", "can_buses", "power_supplies")
+CONFIG_NAMED_SECTIONS = ("debuggers", "com_ports", "can_buses", "power_supplies", "adapters")
 
 
 @dataclass(frozen=True)
@@ -1688,6 +1699,13 @@ _SECTION_PURPOSE: dict[str, str] = {
         "voltage and current limits, the serial and both grants (`allow_set`, `allow_output`) belong to the owner of "
         "this file: they are written here by hand, `project_config_set` can only take a grant away, and a running "
         "server adopts a changed supply, a lowered limit included, only when it restarts. Read from `version: 2` on."
+    ),
+    "adapters": (
+        "The SCPI adapters: signal sources that stimulate an input of the board, each driven through a local program "
+        "over stdin and stdout. Each entry names the program as `executable` and `args`, the instrument as `identity`, "
+        "the `limits` per quantity and the `ranges` and `faults` a call may name. All of it, and the grant "
+        "(`allow_drive`), belongs to the owner of this file: it is written here by hand, `project_config_set` can only "
+        "take the grant away, and a running server adopts a change only when it restarts. Read from `version: 2` on."
     ),
     "validation": "How strictly a firmware artifact is checked before it is accepted.",
     "reports": "Where structured reports are written, relative to `state_root`.",
@@ -2092,7 +2110,7 @@ A single call needs no declaration. A *sequence* does: without one, `flash_firmw
 | `bench_run_stop` | releases the run's devices; safe to call when no run is open |
 | `bench_run_status` | whether a run is open here, what it declared, and since when |
 
-`kind` is one of `debugger`, `uart`, `can`, `power_supply`. `id` is the name of the config entry; for `debugger` it may be omitted when the project configures exactly one. The DUT is not a kind: it is what the devices drive, not something that drives.
+`kind` is one of `debugger`, `uart`, `can`, `power_supply`, `adapter`. `id` is the name of the config entry; for `debugger` it may be omitted when the project configures exactly one. The DUT is not a kind: it is what the devices drive, not something that drives.
 
 A written test plan needs no declaration around it. `test_reactor_run` drives the same reactor `agentic-hil test-reactor` drives, and there the plan *is* the declaration: every device it names is taken before its first step and held past its last, and a step reaching for one the plan did not name is refused with `undeclared_device` exactly as a call inside a `bench_run_start` would be. Asked for while this session's own `bench_run_start` is open, a plan is refused as `run_already_active` naming `bench_run_stop` as the way out: a plan is a run of its own, and one run per owner is the rule.
 
@@ -2742,7 +2760,7 @@ Two keys are required: `version:` and `steps:`. `name:` is optional and defaults
 
 ## The steps
 
-Every step names its `action:` and the configured entry it drives. From version 3 on that entry is named with one key, `device:`, and the authoritative configuration is what knows whether the name belongs to its `debuggers`, `com_ports` or `can_buses` section. The version 2 keys `debugger:`, `port_id:` and `bus_id:` stay valid as readable aliases; a step writes one or the other, never both.
+Every step names its `action:` and the configured entry it drives. From version 3 on that entry is named with one key, `device:`, and the authoritative configuration is what knows whether the name belongs to its `debuggers`, `com_ports`, `can_buses` or `adapters` section. The version 2 keys `debugger:`, `port_id:` and `bus_id:`, and `adapter_id:` from version 9 on, stay valid as readable aliases; a step writes one or the other, never both.
 
 A step naming a device the configuration does not declare, or one the run did not lock, is refused before anything is touched. So is a step whose permission the device's entry does not grant: `{ERRORS_URI}/permission_denied` has what to do with that, and the answer is never to edit the configuration.
 

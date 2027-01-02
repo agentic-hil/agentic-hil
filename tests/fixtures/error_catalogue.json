@@ -1571,6 +1571,192 @@
     "cli_remediation": []
   },
   {
+    "key": "adapter_start_failed",
+    "meaning": "The program the `adapters` entry names in `executable` could not be started. No command was sent, so nothing on the instrument changed.",
+    "remediation": [
+      "Read the summary for what the operating system said, and check that `executable` exists on this host and may be run by the account the server runs under.",
+      "The owner corrects `executable` or `args` by hand in the authoritative configuration file and restarts the server."
+    ],
+    "do_not": [
+      "Do not start the program yourself to drive the instrument. The limits of this entry hold only for commands that go through the server."
+    ],
+    "cli_remediation": []
+  },
+  {
+    "key": "adapter_process_exited",
+    "meaning": "The adapter program ended while the server still expected an answer from it. `exit_code` is the code it ended with, and `stderr` holds what it wrote there, when it wrote anything. The session is over. `output_off_confirmed` is false when this server could not confirm that the instrument's output is off.",
+    "remediation": [
+      "Read `exit_code` and `stderr`. They are the program's own account of why it stopped.",
+      "When `output_off_confirmed` is false, have the owner check the output on the instrument itself before the bench is used again.",
+      "Once the cause is fixed, call `adapter_status`. It starts the program again and checks the instrument's identity first."
+    ],
+    "do_not": [
+      "Do not repeat a driving call in a loop. The last command may have reached the instrument before the program ended."
+    ],
+    "cli_remediation": []
+  },
+  {
+    "key": "adapter_timeout",
+    "meaning": "The adapter program did not send a complete line in time: `start_timeout_s` bounds the first answer after the start, `self_test_timeout_s` the answer to a self-test and `reply_timeout_s` every other one. A late line could be taken for the answer to another command, so the session was ended. `output_off_confirmed` is false when the output was told to switch off on the way, because no answer after the missing one can be trusted to confirm it.",
+    "remediation": [
+      "When `output_off_confirmed` is false, have the owner check the output on the instrument itself before the bench is used again.",
+      "Check that the instrument is powered and connected, and read `stderr` for what the program says about it.",
+      "If the program is only slow, the owner raises the timeout the summary names by hand in the authoritative configuration file and restarts the server."
+    ],
+    "do_not": [
+      "Do not repeat a driving call in a loop. The command that got no answer may have taken effect."
+    ],
+    "cli_remediation": []
+  },
+  {
+    "key": "adapter_reply_oversized",
+    "meaning": "The adapter program sent a line longer than 4096 bytes, which no answer of this protocol is. The line was not used and the session was ended.",
+    "remediation": [
+      "Check that the program writes only the instrument's answers to stdout, one line for each query. Progress and log text belong in a file of the program's own.",
+      "When `output_off_confirmed` is false, have the owner check the output on the instrument itself before the bench is used again."
+    ],
+    "do_not": [
+      "Do not take a value from the cut line. Where it ends is not where the answer ends."
+    ],
+    "cli_remediation": []
+  },
+  {
+    "key": "adapter_reply_malformed",
+    "meaning": "The adapter program sent a line that is not a valid answer to the command: a measurement that is not a number, an identity without its four fields, an output state other than 0 or 1, an error queue entry without a code, text that is not ASCII, an empty line, a line no query asked for, or an empty error queue in place of an answer. Which line answers which command is no longer known, so the session was ended.",
+    "remediation": [
+      "Read the summary for the command and the line that came back.",
+      "Check that the program answers queries only, with exactly one line each, and writes nothing else to stdout.",
+      "When `output_off_confirmed` is false, have the owner check the output on the instrument itself before the bench is used again."
+    ],
+    "do_not": [
+      "Do not read a value out of the malformed line. It is not known which command it belongs to."
+    ],
+    "cli_remediation": []
+  },
+  {
+    "key": "adapter_identity_mismatch",
+    "meaning": "The instrument behind the adapter program reported a manufacturer, model or serial number other than the `identity` the authoritative configuration names. Nothing was set or switched on it, and the program was ended. Serial numbers are masked in the result.",
+    "remediation": [
+      "Check which instrument is connected, and connect the unit the configuration names.",
+      "If the unit was replaced on purpose, the owner writes the new `identity` by hand in the authoritative configuration file and restarts the server, after checking that the limits still fit the new unit."
+    ],
+    "do_not": [
+      "Do not change `identity` to what was found so the call goes through, and do not drive this unit through another entry. The limits of this entry were set for the unit it names."
+    ],
+    "cli_remediation": []
+  },
+  {
+    "key": "adapter_output_unconfirmed",
+    "meaning": "The instrument was told to switch its output and did not confirm it: the output query answered the other state, or gave no usable answer. After a switch-off, or at the end of a session, the output may still be on. Inside a run the adapter is then refused with `resource_quarantined` until the run ends. `bench_run_stop` ends the run and fails with this error when the ending it made was not confirmed. The next session asks the instrument before it changes anything, and is refused with `adapter_output_on` while the output is on.",
+    "remediation": [
+      "Have the owner look at the output on the instrument itself and switch it off there if it is still on.",
+      "Read `instrument_errors` and `stderr` for what the instrument or the program said about the switch.",
+      "If a run is still open, end it with `bench_run_stop`; that gives the adapter back and proves nothing about the output. `adapter_status` then reads the output in a new session."
+    ],
+    "do_not": [
+      "Do not take the output for off because the command was sent. Only the answer to the output query says so.",
+      "Do not touch the wiring or drive the adapter again before the output is known to be off, whether or not the run has ended."
+    ],
+    "cli_remediation": []
+  },
+  {
+    "key": "adapter_output_on",
+    "meaning": "The adapter's output is on where the call needs it off. A self-test is not started while the output is on. A call that changes the signal is not sent when the output was on before this session switched it: an earlier session may have ended without its output confirmed off, or somebody switched it at the instrument. Nothing was changed.",
+    "remediation": [
+      "Check whether the board is meant to see the signal. If nobody put it there on purpose, tell the owner.",
+      "Switch the output off with `adapter_output` and `on: false`, which reads it back, then make the call again."
+    ],
+    "do_not": [
+      "Do not take the value at the terminal for one this session set. Another session or a person chose it."
+    ],
+    "cli_remediation": []
+  },
+  {
+    "key": "adapter_value_not_set",
+    "meaning": "The output was to be switched on, and no value has been set or ramped successfully in this session since it began or since the last range was selected. The instrument may still hold a value from before, which was never held to the limits of this entry. Nothing was sent.",
+    "remediation": [
+      "Set the value the board is to see with `adapter_set_value`, or start a ramp with `adapter_ramp`, then switch the output on.",
+      "Select the range first: `adapter_select_range` makes a value set before it count no longer."
+    ],
+    "do_not": [
+      "Do not pick a value only to get past this refusal. It reaches the board as soon as the output is on."
+    ],
+    "cli_remediation": []
+  },
+  {
+    "key": "adapter_no_measurement",
+    "meaning": "The instrument answered a measurement with one of the numbers SCPI reserves for having none, so the result carries no `value`. `reason` is `not_a_number` for 9.91E37 or NAN, `overflow` for 9.9E37 and `negative_overflow` for -9.9E37. `instrument_errors` holds what the instrument said about it, when it said anything. The session is still open.",
+    "remediation": [
+      "Read `instrument_errors` for the cause the instrument gives.",
+      "Check that the range fits the signal and that the output and the wiring are as the measurement needs them, then measure again."
+    ],
+    "do_not": [
+      "Do not report the number from the summary as a voltage or a current. It is a marker."
+    ],
+    "cli_remediation": []
+  },
+  {
+    "key": "adapter_instrument_error",
+    "meaning": "The instrument put one or more entries on its error queue. `instrument_errors` lists each with its `code` and `text`, in the order the instrument gave them. An entry read after the command belongs to that command, which may have taken effect in part or not at all. `refused_query` names a query the instrument refused to answer; an output state it asked for is then unknown, and `output_on` is null. An entry already waiting when the session was opened came from before it: the command was then not sent, unless it was the one that switches the output off.",
+    "remediation": [
+      "Look up each code of `instrument_errors` in the instrument's manual.",
+      "Call `adapter_status` before the next driving call. The queue has been read, so what it reports next is new.",
+      "A queue that still held entries after 32 readings ended the session. Have the owner check the instrument itself."
+    ],
+    "do_not": [
+      "Do not treat the command as done. The instrument said that something about it failed."
+    ],
+    "cli_remediation": []
+  },
+  {
+    "key": "adapter_self_test_failed",
+    "meaning": "The instrument ran its self-test and answered with a code other than 0. `self_test_code` is that code; what it stands for is in the instrument's manual.",
+    "remediation": [
+      "Report `self_test_code` and stop the part of the task that relies on this instrument.",
+      "The owner looks the code up in the manual and inspects the instrument."
+    ],
+    "do_not": [
+      "Do not go on driving the board from an instrument that failed its own test. What it puts out is not known to be what it was told."
+    ],
+    "cli_remediation": []
+  },
+  {
+    "key": "adapter_stderr_output",
+    "meaning": "The adapter program wrote text to stderr, and the call found nothing else wrong. `stderr` holds the text and `stderr_truncated` says whether it was cut. The command was sent and answered and the session is still open. The call fails all the same, because a program says there what its answers on stdout do not. Text written between two calls is reported by the next one.",
+    "remediation": [
+      "Read `stderr` and decide from it whether the result of the call can be used.",
+      "If the text is harmless progress output, change the program so that it writes it to a file of its own instead."
+    ],
+    "do_not": [
+      "Do not repeat a driving call only to get a result without the text. The command already ran."
+    ],
+    "cli_remediation": []
+  },
+  {
+    "key": "adapter_limit_exceeded",
+    "meaning": "A value is outside the limits the authoritative configuration sets for this adapter. `quantity` names what was asked for, `requested_value` the value and `limit` the bound it crosses. For a ramp the start and the target are both held to the limits. Nothing was sent to the instrument.",
+    "remediation": [
+      "Ask for a value within the limits.",
+      "If the task needs more than `limit`, report it and stop. Only the owner changes a limit, by hand in the authoritative configuration file, followed by a restart of the server."
+    ],
+    "do_not": [
+      "Do not change or remove the limit, and do not drive the instrument another way. The limit is the bound the board's owner chose for this bench."
+    ],
+    "cli_remediation": []
+  },
+  {
+    "key": "not_supported:adapter",
+    "meaning": "The `adapters` entry does not list what the call asked for. `capability` names it: a range, a fault, a quantity without limits, or `faults` when the entry lists no fault at all. Nothing was sent to the instrument. Calling again does not change that (`retry_safe: false`).",
+    "remediation": [
+      "Use a range, a fault or a quantity the entry lists.",
+      "If the instrument can do it and the task needs it, report it and stop. The owner adds the name by hand in the authoritative configuration file and restarts the server."
+    ],
+    "do_not": [
+      "Do not replace it with another fault or range and report it as the one asked for."
+    ],
+    "cli_remediation": []
+  },
+  {
     "key": "com_port_busy",
     "meaning": "The server holds the serial port's device lock, but the operating system refused the exclusive open. The holder is outside the server's lock domain. It may use another account's lock directory, an older installation's home directory, or a tool that takes no device lock. Same-domain holders are refused earlier as `device_busy`. The summary identifies the server's machine or account lock directory. `configured_device` is the device name that was tried. No handle was created and nothing was written.",
     "remediation": [

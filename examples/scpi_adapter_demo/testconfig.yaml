@@ -1,0 +1,17 @@
+# Drives the adapter of config.example.yaml through a ramp and a broken wire.
+# Steps for the board under test, such as uart_read, go between these.
+version: 9
+name: scpi-adapter-demo
+steps:
+  - {device: source, action: adapter_status}
+  - {device: source, action: adapter_select_range, range: LOW}
+  - {device: source, action: adapter_set_value, quantity: voltage, value: 0.5}
+  # The key is quoted: YAML reads a bare on as a boolean.
+  - {device: source, action: adapter_output, "on": true}
+  - {device: source, action: adapter_measure, quantity: voltage}
+  - {device: source, action: adapter_ramp, quantity: voltage, start: 0.5, target: 2.5, duration_ms: 500}
+  # A program may answer at the start of a ramp, so the plan waits for its end.
+  - {device: source, action: delay, duration_ms: 500}
+  - {device: source, action: adapter_inject_fault, fault: OPEN}
+  - {device: source, action: adapter_clear_fault}
+  # No step switches the output off: the end of the run does, whatever happened.

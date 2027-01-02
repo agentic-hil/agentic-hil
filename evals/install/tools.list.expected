@@ -1,3 +1,13 @@
+adapter_clear_fault
+adapter_inject_fault
+adapter_intermittent
+adapter_measure
+adapter_output
+adapter_ramp
+adapter_select_range
+adapter_self_test
+adapter_set_value
+adapter_status
 artifact_upload
 bench_run_start
 bench_run_status

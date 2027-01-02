@@ -72,7 +72,7 @@ import agentic_hil
 import agentic_hil.runlifecycle as runlifecycle
 from agentic_hil.bench import MAX_WAIT_S, BenchMutex
 from agentic_hil.config import bind_debugger, load_authoritative_config
-from agentic_hil.devices import debugger_device
+from agentic_hil.devices import DEVICE_KINDS, debugger_device
 from agentic_hil.knowledge import DEFAULT_TEST_CONFIG_PATH
 from agentic_hil.runlifecycle import (
     RUN_FINISHED,
@@ -117,6 +117,9 @@ ANNOTATIONS = {
 # descriptions by the checks below, defaults against the code that applies them.
 NONEMPTY = {"type": "string", "minLength": 1}
 EMPTY = {"type": "object", "properties": {}, "additionalProperties": False}
+# The SCPI adapter kind (#1229) joins the four once the device layer has it, and
+# is required in the selector from then on.
+DECLARABLE_KINDS = ["debugger", "uart", "can", "power_supply", *(["adapter"] if "adapter" in DEVICE_KINDS else [])]
 SCHEMAS = {
     RUN_START: {
         "type": "object",
@@ -128,7 +131,7 @@ SCHEMAS = {
                     "type": "object",
                     "additionalProperties": False,
                     "required": ["kind"],
-                    "properties": {"kind": {"type": "string", "enum": ["debugger", "uart", "can", "power_supply"]}, "id": NONEMPTY, "participant": NONEMPTY},
+                    "properties": {"kind": {"type": "string", "enum": DECLARABLE_KINDS}, "id": NONEMPTY, "participant": NONEMPTY},
                 },
             },
             "label": NONEMPTY,

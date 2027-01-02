@@ -33,12 +33,14 @@ from agentic_hil.config import (
 )
 from agentic_hil.contracts import validate_tool_arguments
 from agentic_hil.devices import (
+    AdapterDevice,
     CanDevice,
     DebuggerDevice,
     Device,
     DeviceError,
     DeviceSet,
     UartDevice,
+    adapter_device,
     can_device,
     debugger_device,
     uart_device,
@@ -738,7 +740,8 @@ class TestStep:
     device: str | None = None
     # The kind-specific keys v2 used, which stay valid as readable aliases: a
     # debugger action names a `debuggers` entry, a UART action names a
-    # `com_ports` entry, a CAN action names a `can_buses` entry. Each is the
+    # `com_ports` entry, a CAN action names a `can_buses` entry, and an adapter
+    # action names an `adapters` entry. Each is the
     # `route_field` of the device class that serves the action, so this list and
     # ROUTE_FIELDS cannot disagree. `debugger` may be None only while the project
     # configures exactly one probe. A step names its device once: an alias
@@ -746,6 +749,7 @@ class TestStep:
     debugger: str | None = None
     port_id: str | None = None
     bus_id: str | None = None
+    adapter_id: str | None = None
     # The subset a block step repeats, in order. Empty for every other action:
     # only `repeat` nests, and nesting is what makes a plan a tree of steps
     # rather than the flat list every version before 4 could write.
@@ -1605,9 +1609,10 @@ class StepDevice:
     # from, so neither can disagree with the method that actually runs.
     step_action_specs: ClassVar[dict[str, StepActionSpec]] = {}
     step_actions: ClassVar[dict[str, str]] = {}
-    # Where this kind falls when a run closes what it left open. Debug sessions
-    # close before serial lines and CAN buses: a still-attached debugger can keep
-    # writing to a line or a bus this plan is about to close.
+    # Where this kind falls when a run closes what it left open. Signal sources go
+    # first, so no board input is driven any longer than the plan lasts. Debug
+    # sessions close before serial lines and CAN buses: a still-attached debugger
+    # can keep writing to a line or a bus this plan is about to close.
     cleanup_order: ClassVar[int] = 1
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
@@ -3535,11 +3540,72 @@ class DebuggerRunner(StepDevice):
         }, breakpoint_result, continued, cleared)
 
 
+class AdapterRunner(StepDevice):
+    """A configured SCPI adapter, as a plan drives it.
+
+    Every action is the tool of the same name. The adapter's own session starts
+    with the first step that needs it, and this plan's cleanup ends it with the
+    output switched off, whatever became of the plan."""
+
+    kind: ClassVar[str] = "adapter"
+    device_class: ClassVar[type[Device]] = AdapterDevice
+    route_field: ClassVar[str] = "adapter_id"
+    configured_field: ClassVar[str] = "configured_adapters"
+    unknown_name_summary: ClassVar[str] = "Test step references an adapter that is not in the authoritative config."
+    config_section: ClassVar[str] = "adapters"
+    adoption_fills_entries: ClassVar[bool] = False
+    cleanup_order: ClassVar[int] = -1
+
+    @classmethod
+    def config_entries(cls, config: AgenticHILConfig) -> Mapping[str, Any]:
+        return config.adapters
+
+    @classmethod
+    def build_device(cls, config: AgenticHILConfig, config_id: str) -> Device:
+        return adapter_device(config, config_id)
+
+    @classmethod
+    def entry_fill_step(cls, config: AgenticHILConfig, name: str) -> str:
+        return (
+            f"Adoption has no adapter half, so write `{cls.config_section}.{name}`'s program, identity and limits yourself; "
+            "no command reads them off the board for you."
+        )
+
+    @classmethod
+    def preflight(cls, reactor: TestReactor, location: StepLocation, step: TestStep, state: PlanState) -> JsonObject | None:
+        """The refusal the tool would give without contact: the grant, a name the entry does not list, a limit."""
+        name = str(cls.step_config_id(reactor.config, step))
+        refusal = reactor.service.adapters.refusal_before_contact(step.action, cls.call_arguments(name, step))
+        if refusal is None:
+            return None
+        details = {key: value for key, value in refusal.items() if key not in {"ok", "tool", "field", "summary", "adapter_id"}}
+        return preflight_error(location, step, str(refusal.get("field", "action")), str(refusal["summary"]), details)
+
+    @step_action("adapter_status", schema="adapterStatus", tool="adapter_status")
+    @step_action("adapter_measure", schema="adapterMeasure", tool="adapter_measure")
+    @step_action("adapter_select_range", schema="adapterSelectRange", tool="adapter_select_range")
+    @step_action("adapter_output", schema="adapterOutput", tool="adapter_output")
+    @step_action("adapter_set_value", schema="adapterSetValue", tool="adapter_set_value")
+    @step_action("adapter_ramp", schema="adapterRamp", tool="adapter_ramp")
+    @step_action("adapter_inject_fault", schema="adapterInjectFault", tool="adapter_inject_fault")
+    @step_action("adapter_clear_fault", schema="adapterClearFault", tool="adapter_clear_fault")
+    @step_action("adapter_intermittent", schema="adapterIntermittent", tool="adapter_intermittent")
+    @step_action("adapter_self_test", schema="adapterSelfTest", tool="adapter_self_test")
+    def _adapter_call(self, step: TestStep) -> JsonObject:
+        return self.call_tool(step)
+
+    def cleanup(self) -> list[JsonObject]:
+        if not self.drove_device:
+            return []
+        result = self.cleanup_call("adapter_output", {"adapter_id": self.id, "on": False, "release": True})
+        return [self.cleanup_record("adapter_output", result)]
+
+
 # Every device kind a test plan can drive, and everything derived from them. A
 # kind appears here once; the action table, the routing keys and the schema
 # mapping all follow from what each class says about itself, so none of them can
 # disagree with the class that actually serves the action.
-STEP_DEVICE_CLASSES: tuple[type[StepDevice], ...] = (DebuggerRunner, UartRunner, CanRunner)
+STEP_DEVICE_CLASSES: tuple[type[StepDevice], ...] = (DebuggerRunner, UartRunner, CanRunner, AdapterRunner)
 # The actions the reactor runs itself, as action name -> schema `$defs` entry.
 # Same projection every device kind contributes, so the plan format's action
 # vocabulary stays one table however a given action happens to be served.

@@ -470,6 +470,39 @@ power_supplies:
 - **Its serials stay private.** A supply is told apart from another unit of the same model by its port's `serial_number` or, where the adapter publishes none, by the `idn_serial` the supply reports for itself, and one of the two is required. Neither appears in any refusal: a malformed value is refused by its field alone, and a `resource_id` that contains either serial is refused, because a lock key is printed wherever locks are.
 - **Regeneration lists it.** A regenerated file carries no supply, so `project_config_create` names each one under `dropped_entries` rather than losing it in silence.
 
+## SCPI adapters
+
+A signal source that stimulates an input of the board is declared under `adapters`, with the local program that speaks SCPI for it. The section is read from version 2 on; a version 1 file that declares an adapter is refused at load.
+
+```yaml
+adapters:
+  source:
+    executable: /opt/vendor/scpi-source
+    args: ["--unit", "1"]
+    resource_id: bench-source
+    identity: {manufacturer: "ACME", model: "SIG-1", serial_number: "<the serial the instrument reports>"}
+    limits:
+      voltage: {min: 0, max: 3.3}     # volts
+      current: {min: 0, max: 0.02}    # amperes
+    ranges: [LOW, HIGH]
+    faults: [OPEN]
+    permissions: {allow_drive: false}
+```
+
+| Key | Rule |
+|---|---|
+| `executable` | Required. An absolute path, held to the same rules as every configured executable: an existing single-link file outside the workspace, in no temporary or cache directory. |
+| `args` | Fixed arguments, used unchanged. Nothing from a tool call is added. |
+| `resource_id` | Required. The name the adapter is locked under, shared with no other entry. It may not contain the serial number. |
+| `identity` | Required. `manufacturer`, `model` and `serial_number` as the instrument answers them to `*IDN?`. The serial needs at least four characters. No two entries name the same instrument. |
+| `limits` | Required. `min` below `max` for `voltage`, `current` or both. A quantity without limits is not available. |
+| `ranges`, `faults` | The names a call may use: letters, digits and `_ . + -`, at most 32 characters. Without any fault, the fault tools are not supported. |
+| `permissions.allow_drive` | Whether a call may change the signal. False unless the file says otherwise. Reading needs no grant. |
+| `start_timeout_s`, `reply_timeout_s`, `shutdown_timeout_s` | 10, 5 and 5 seconds by default. The first two take 0.1 to 60, the last 0.1 to 30. |
+| `self_test_timeout_s` | The wait for the answer to `*TST?`. 30 seconds by default, 0.1 to 600. |
+
+The owner writes the section by hand: no generation writes an adapter, and a regeneration names each one under `dropped_entries`. `project_config_set` and `agentic-hil grant` reach `allow_drive` only. A restart adopts a change; `project_config_reload_description` never re-reads `adapters`. [SCPI adapters](scpi-adapters.md) describes the tools, how a session ends and what the program has to support.
+
 ## Artifact Roots
 
 `artifacts.allowed_roots` lists the directories under `workspace_root` that firmware may be flashed from and debug dumps written to, each including its subdirectories. There is exactly one spelling for the whole project:
@@ -649,7 +682,7 @@ It takes no arguments and re-reads exactly four sections (`target`, `debuggers`,
 
 **It re-reads no permission at all.** Not narrowed, not compared, not adopted, and there is no flag that changes that. The grants in force after a reload are byte-for-byte the ones parsed at startup, and a device this server has never seen arrives holding **nothing**: from `version: 2` on it can be probed and read, because reading needs no grant and exclusivity is what protects it, and flashing, reset, mass erase and COM/CAN writes are denied on it until an operator restarts the server onto the file that grants them. Renaming an entry is the same case: the new name is a device this server has not seen, so it arrives closed.
 
-What still needs a restart is refused by name rather than quietly skipped, because each of these is either a permission wearing a description key's clothes or a section that mixes the two: `permissions`, `version` (it decides whether reading needs a grant at all), `workspace_root`, `state_root`, `debug` (`allow_all_symbols` is a grant, `allowed_symbols` an allowlist), `artifacts` (`allow_upload` is a grant, `allowed_roots` decides what may be flashed), `validation`, `recovery` (it decides whether the machine may drive a physical reset on its own), `reports`, `logs` and `power_supplies` (the supplies, their limits and their grants belong to the file's owner). The result lists them with the reason.
+What still needs a restart is refused by name rather than quietly skipped, because each of these is either a permission wearing a description key's clothes or a section that mixes the two: `permissions`, `version` (it decides whether reading needs a grant at all), `workspace_root`, `state_root`, `debug` (`allow_all_symbols` is a grant, `allowed_symbols` an allowlist), `artifacts` (`allow_upload` is a grant, `allowed_roots` decides what may be flashed), `validation`, `recovery` (it decides whether the machine may drive a physical reset on its own), `reports`, `logs`, `power_supplies` (the supplies, their limits and their grants belong to the file's owner) and `adapters` (for the same reason). The result lists them with the reason.
 
 It is refused while a run, a COM/CAN session or a debug session holds this bench (`config_reload_in_open_run`), while an incident on it is unresolved (`resource_quarantined`), and when the file is missing, unreadable or does not load: the same three states `config_status` reports, with nothing changed on any of them. It writes nothing, so no grant gates it: a bench whose `allow_config_description_write` is false can still pick up a board somebody plugged in.
 

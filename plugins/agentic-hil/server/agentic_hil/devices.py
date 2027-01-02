@@ -35,6 +35,7 @@ from typing import ClassVar
 from agentic_hil.bench import BenchMutex, fold_resource_name, is_physical_resource
 from agentic_hil.knowledge import remediation_fields
 from agentic_hil.types import (
+    AdapterConfig,
     AgenticHILConfig,
     CanBusConfig,
     ComPortConfig,
@@ -48,7 +49,7 @@ from agentic_hil.types import (
     fold_hardware_id,
 )
 
-DEVICE_KINDS = ("debugger", "uart", "can", "power_supply")
+DEVICE_KINDS = ("debugger", "uart", "can", "power_supply", "adapter")
 
 # Named once so the refusal, the docs and the warning cannot drift apart. This is
 # the one identity in this module that is NOT hardware-derived; see
@@ -608,6 +609,42 @@ class PowerSupplyDevice(Device):
 
 
 @dataclass(frozen=True)
+class AdapterDevice(Device):
+    """A configured SCPI adapter, the signal source behind its local program.
+
+    Locked by the `resource_id` the loader requires of it. No port and no serial
+    could stand in: the program reaches the instrument its own way, and a serial
+    is not printed where locks are."""
+
+    kind: ClassVar[str] = "adapter"
+    scope_field: ClassVar[str | None] = "adapter_id"
+    tools: ClassVar[frozenset[str]] = frozenset(
+        {
+            "adapter_status",
+            "adapter_measure",
+            "adapter_select_range",
+            "adapter_output",
+            "adapter_set_value",
+            "adapter_ramp",
+            "adapter_inject_fault",
+            "adapter_clear_fault",
+            "adapter_intermittent",
+            "adapter_self_test",
+        }
+    )
+
+    adapter: AdapterConfig = field(repr=False)
+
+    @property
+    def lock_key(self) -> str:
+        return f"physical:{fold_hardware_id(self.adapter.resource_id)}"
+
+    @property
+    def identity_source(self) -> str:
+        return "resource_id"
+
+
+@dataclass(frozen=True)
 class DeviceSet:
     """The devices of one run, in the order they are taken.
 
@@ -756,6 +793,13 @@ def power_supply_device(config: AgenticHILConfig, supply_id: str) -> PowerSupply
     return PowerSupplyDevice(config_id=supply_id, supply=supply, port=config.com_ports[supply.com_port])
 
 
+def adapter_device(config: AgenticHILConfig, adapter_id: str) -> AdapterDevice:
+    adapter = config.adapters.get(adapter_id)
+    if adapter is None:
+        raise DeviceError(_unknown_device("adapter", adapter_id, sorted(config.adapters)))
+    return AdapterDevice(config_id=adapter_id, adapter=adapter)
+
+
 def _unknown_device(kind: str, name: str, configured: list[str]) -> JsonObject:
     return {
         "ok": False,
@@ -778,6 +822,7 @@ def config_devices(config: AgenticHILConfig) -> DeviceSet:
     devices: list[Device] = [DebuggerDevice(config_id=name, debugger=entry) for name, entry in config.debuggers.items()]
     devices += [UartDevice(config_id=name, port=entry) for name, entry in config.com_ports.items()]
     devices += [CanDevice(config_id=name, bus=entry) for name, entry in config.can_buses.items()]
+    devices += [AdapterDevice(config_id=name, adapter=entry) for name, entry in config.adapters.items()]
     return DeviceSet.of(devices)
 
 
@@ -804,9 +849,14 @@ def resolve_device(config: AgenticHILConfig, selector: object) -> Device:
         # The only kind whose id may be omitted, and only when the project
         # configures exactly one probe; debugger_device says so when it cannot.
         return debugger_device(config, str(name) if name is not None else None)
-    if kind in {"uart", "can", "power_supply"}:
+    if kind in {"uart", "can", "power_supply", "adapter"}:
         if name is None:
-            configured = {"uart": sorted(config.com_ports), "can": sorted(config.can_buses), "power_supply": sorted(config.power_supplies)}[kind]
+            configured = {
+                "uart": sorted(config.com_ports),
+                "can": sorted(config.can_buses),
+                "power_supply": sorted(config.power_supplies),
+                "adapter": sorted(config.adapters),
+            }[kind]
             raise DeviceError(
                 {
                     "ok": False,
@@ -820,6 +870,8 @@ def resolve_device(config: AgenticHILConfig, selector: object) -> Device:
             )
         if kind == "power_supply":
             return power_supply_device(config, str(name))
+        if kind == "adapter":
+            return adapter_device(config, str(name))
         if kind == "can" and str(name) in config.can_buses and config.can_buses[str(name)].shares and participant is None:
             raise DeviceError({"ok": False, "error_type": "can_participant_required", "summary": "A shared CAN bus run selector must name the participant view it declares.", "bus_id": str(name), "configured_participants": sorted(config.can_buses[str(name)].shares), "side_effect_committed": False, "retry_safe": False})
         return uart_device(config, str(name)) if kind == "uart" else can_device(config, str(name), str(selector["participant"]) if selector.get("participant") is not None else None)

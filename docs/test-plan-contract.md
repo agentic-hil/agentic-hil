@@ -23,7 +23,7 @@ The plan schema is
 [`src/agentic_hil/schemas/testconfig.schema.json`](https://github.com/agentic-hil/agentic-hil/blob/master/src/agentic_hil/schemas/testconfig.schema.json),
 and it is closed: `additionalProperties: false` at the root and on every step,
 so a key the schema does not name is a refusal rather than something ignored.
-A plan document has exactly three root keys: `version:` (2, 3, 4, 5, 6, 7 or 8), an optional
+A plan document has exactly three root keys: `version:` (2, 3, 4, 5, 6, 7, 8 or 9), an optional
 `name` (defaulting to the file's stem), and `steps`, between 1 and 128 of them.
 
 A step is a route field, an action, and that action's arguments. One step is
@@ -32,8 +32,8 @@ not: `repeat` is a block, and it is described below.
 **Route fields name a configured entry, never a machine.** A debugger step
 carries `debugger: <name of a debuggers entry>`, a serial step
 `port_id: <name of a com_ports entry>`, a CAN step `bus_id: <name of a can_buses
-entry>`. The value is a logical name matching `^[A-Za-z0-9_.-]+$` and nothing
-more: no port number, no device path, no probe serial, no adapter channel.
+entry>`, an SCPI adapter step `adapter_id: <name of an adapters entry>`. The
+value is a logical name matching `^[A-Za-z0-9_.-]+$` and nothing more: no port number, no device path, no probe serial, no adapter channel.
 `debugger` may be omitted while the project configures exactly one probe; with
 several it must be named, because picking a board for the author is how the
 wrong board gets flashed.
@@ -42,9 +42,13 @@ wrong board gets flashed.
 probe; `debug_start`, `run_until_breakpoint`, `dump_memory`, `read_symbol` and
 `debug_stop` for a debug session; `uart_open`, `uart_write`, `uart_read`,
 `uart_expect`, `defmt_expect` and `uart_close` on a serial line; `can_open`, `can_send`,
-`can_read` and `can_close` on a bus; and `delay`, declared once on the base
-class and served by every kind. Each action is declared on the method that
-implements it, so the authoritative list is the set of declarations; an action a
+`can_read` and `can_close` on a bus; from plan format v9 `adapter_status`,
+`adapter_measure`, `adapter_select_range`, `adapter_output`, `adapter_set_value`,
+`adapter_ramp`, `adapter_inject_fault`, `adapter_clear_fault`,
+`adapter_intermittent` and `adapter_self_test` on an
+[SCPI adapter](scpi-adapters.md), whose output the run's cleanup switches off; and
+`delay`, declared once on the base class and served by every kind. Each action is
+declared on the method that implements it, so the authoritative list is the set of declarations; an action a
 kind does not declare answers `not_supported` naming the kind. From plan format
 v3, `device:` is the one routing key for every step; the v2 route keys stay
 valid as aliases. Which of the debug actions need a `debug_start` before them is

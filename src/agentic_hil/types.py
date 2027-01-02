@@ -566,6 +566,53 @@ class PowerSupplyConfig:
 
 
 @dataclass(frozen=True)
+class AdapterIdentity:
+    """What the instrument behind an adapter program has to answer to ``*IDN?``."""
+
+    manufacturer: str
+    model: str
+    # Names one physical unit, so it is a secret like a supply's serial.
+    serial_number: str = field(repr=False)
+
+
+@dataclass(frozen=True)
+class AdapterLimit:
+    """The owner's range for one quantity, in volts or amperes. Exact decimals, never floats."""
+
+    min: Decimal
+    max: Decimal
+
+
+@dataclass(frozen=True)
+class AdapterPermissions:
+    """Declaring an adapter allows reading it. ``allow_drive`` allows everything that changes the signal."""
+
+    allow_drive: bool = False
+
+
+@dataclass(frozen=True)
+class AdapterConfig:
+    """One signal source, driven through a local program that speaks SCPI on stdin and stdout.
+
+    ``limits`` is also the list of quantities the adapter may use: one it does
+    not name is not available. ``args`` is fixed here, and nothing of a tool
+    call is ever added to it."""
+
+    executable: str
+    resource_id: str
+    identity: AdapterIdentity
+    limits: dict[str, AdapterLimit]
+    args: tuple[str, ...] = ()
+    ranges: tuple[str, ...] = ()
+    faults: tuple[str, ...] = ()
+    permissions: AdapterPermissions = field(default_factory=AdapterPermissions)
+    start_timeout_s: float = 10.0
+    reply_timeout_s: float = 5.0
+    shutdown_timeout_s: float = 5.0
+    self_test_timeout_s: float = 30.0
+
+
+@dataclass(frozen=True)
 class ValidationConfig:
     require_existing_file: bool
     require_allowed_root: bool
@@ -706,6 +753,8 @@ class AgenticHILConfig:
     # The bench power supplies. Only a restart adopts this section: a description
     # reload carries the supplies parsed at startup over unchanged.
     power_supplies: dict[str, PowerSupplyConfig] = field(default_factory=dict)
+    # The SCPI adapters, adopted by a restart only, like the supplies.
+    adapters: dict[str, AdapterConfig] = field(default_factory=dict)
     server: ServerConfig | None = None
     # Runtime only, supplied by the trusted job launcher, never by YAML.
     bench_ownership: BenchOwnership | None = None
